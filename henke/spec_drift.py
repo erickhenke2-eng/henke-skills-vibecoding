@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Portão Mecânico de Spec Drift (PROTOCOLO v4.0, §3.1, §3.3 e §10).
+Portão Mecânico de Spec Drift (PROTOCOLO v5.0, §3.1, §3.3 e §10).
 Compara o diff real do Git contra o escopo declarado em docs/designs/<feature>.md
 e verifica a integridade do hash da especificação pós-aprovação.
 

@@ -56,8 +56,14 @@ def _cmd_goldfish(
                         derived, reasons = derive_run_outcome(data)
                         data["outcome"] = derived
                         data["reasons"] = reasons
-                    except Exception:
-                        pass  # mantém outcome anterior se a derivação estiver indisponível
+                    except (ImportError, ValueError, OSError) as exc:
+                        # V-02: engolir Exception apagava o porquê — registra a
+                        # falha de derivação no próprio registro da run.
+                        data["outcome_derivation_error"] = (
+                            f"{type(exc).__name__}: {exc}")
+                        print(f"AVISO: derive_run_outcome falhou "
+                              f"({exc}) — outcome anterior mantido.",
+                              file=sys.stderr)
                     _atomic_write_json(run_path, data)
                 print(f"Registrado review_status='goldfish_unavailable' em {run_path}")
             except Exception as exc:
@@ -203,7 +209,7 @@ def _cmd_setup(target_dir: Path) -> int:
             "|---|---|---|---|---|\n"
         ),
         "CONFIG.json": json.dumps({
-            "versao_protocolo": "4.0",
+            "versao_protocolo": "5.0",
             "stack": stack_txt,
             "economia_tokens": {
                 "caveman": "auto",

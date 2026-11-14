@@ -313,7 +313,7 @@ class AutoAuthorizationTests(unittest.TestCase):
         self.assertEqual(len(runs), len(variants))
         last = json.loads(runs[-1].read_text(encoding="utf-8"))
         self.assertTrue(last["requires_human_auth"])
-        self.assertEqual(last["review_status"], "pending")
+        self.assertEqual(last["human_approval"], "pending")
         self.assertEqual(last["outcome"], "blocked")
 
     def test_destructive_prompt_blocked_too(self):
@@ -462,7 +462,7 @@ class AutoResumeTests(unittest.TestCase):
             ))
         self.assertEqual(rc, 2)
         data2 = json.loads(rp.read_text(encoding="utf-8"))
-        self.assertEqual(data2["review_status"], "pending")  # nova aprovação exigida
+        self.assertEqual(data2["human_approval"], "pending")  # nova aprovação exigida
 
     def test_resume_flows_when_binding_intact(self):
         rp = self._blocked_run()

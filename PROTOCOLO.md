@@ -27,6 +27,7 @@ Toda tarefa recebe **um modo antes de qualquer bootstrap**. O modo define o teto
 Regras:
 - **Autorização por escopo, não por turno:** uma autorização concedida persiste dentro do escopo aprovado. Re-perguntar apenas quando **ação, destino ou impacto** mudarem — confirmação a cada turno cria fadiga de consentimento, que é pior que ausência de trava.
 - **[MECÂNICO]** Intenção interrogativa ("como faço X?", "me explica") resolve para ANALISAR (implementado em `henke/henke_router.py`). Corrige o bug de `ops-deploy` que traduzia pergunta em execução.
+- **[MECÂNICO]** O modo é **imposto na CLI**, não só consultivo: `henke exec --mode ANALISAR` (ou `HENKE_MODE=ANALISAR`) recusa com exit 2 qualquer `LEDGER.json`/`exec_log.jsonl` que resolva dentro do repo auditado — a evidência pertence a `--exec-log`/`--ledger` externos ou `HENKE_STATE_DIR`.
 - **[PROSA]** Auditoria produz achados, nunca correções. Uma correção é **nova etapa** e **invalida a revisão anterior** — exige re-auditoria.
 - **[PROSA]** `henke-prepara` só roda em PLANEJAR/EXECUTAR, e nunca "silenciosamente": declara o que vai criar antes de criar.
 - **[PROSA]** A trilha de auditoria só pode conter skills em modo inspeção. `henke-debug-sanidade` dentro de auditoria opera **sem a Fase 4** ("corrige agora") — relata, não toca.
@@ -46,7 +47,8 @@ Regras:
   "archetype": "CARPINTEIRO|...",
   "spec_path": "docs/designs/x.md",
   "requires_human_auth": false,
-  "review_status": "pending|approved|not_required",
+  "human_approval": "pending|approved|not_required",
+  "review_status": "goldfish_certified|goldfish_unavailable|not_required",
   "mandatory_gates": ["henke/metricas/hazard_scan.py", "..."],
   "gates": {
     "<gate>": {
@@ -186,7 +188,7 @@ Todo relatório de entrega contém, sem exceção:
 | `metricas/tornado_scan.py` | Amplificação de mudança (arquivos/commit) em tendência de alta | **[MECÂNICO]** |
 | `metricas/assertless_scan.py` | Teste que executa código sem assertar (cobertura-fantasma, mock-only, except engolidor, `HIT-AND-SWALLOW`) | **[MECÂNICO]** |
 | `metricas/mutant_hunt.py` | Mutantes sobreviventes no diff da história (`SURVIVED-MUTANT`, motor AST Python com `--diff`, `--min-kill-rate`, `--max-mutants`) | **[MECÂNICO]** |
-| `evals/canaries_metricas.py` | Regressão bilateral dos portões métricos (84 canários M1..M84: reprova o ruim, aprova o permitido) | **[MECÂNICO]** |
+| `evals/canaries_metricas.py` | Regressão bilateral dos portões métricos (85 canários M1..M85: reprova o ruim, aprova o permitido; M21–M24 são gerados dinamicamente pelo loop de formatos de coverage) | **[MECÂNICO]** |
 | `henke/repo_signals.py` | Coletores churn/metrics/edges (medir ≠ julgar) | **[MECÂNICO]** |
 | `henke/henke_router.py` | Roteador determinístico de 58 skills (`nvidia-skill-finder`): word-boundary `\b`, verbos compostos, afinidade com `_touched_files`, veto de modo (`ANALISAR` default / `requires_human_auth` em `PUBLISH`) | **[MECÂNICO]** |
 | `metricas/metaconfig_diff.py` | Mutação de scripts, hooks de lifecycle, lockfiles, arquivos untracked (`??`) ou metaconfiguração de build (`package.json`, `pyproject.toml`, `Cargo.toml`, `conftest.py`, `Makefile`, CI) sem autorização humana explícita | **[MECÂNICO]** |

@@ -41,6 +41,29 @@ def _git_head(repo_root: Path) -> str | None:
     return sha if res.returncode == 0 and sha else None
 
 
+def _git_root_commit(repo_root: Path) -> str | None:
+    """Root commit do repo (F-06): identidade de CONTEÚDO estável entre
+    clones e cópias congeladas da mesma linhagem de projeto — é o que
+    permite a uma cópia isolada herdar as âncoras locais legítimas.
+    None = git indisponível/sem commits (nunca inventa)."""
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(repo_root),
+             "-c", "core.fsmonitor=false", "-c", "diff.external=",
+             "rev-list", "--max-parents=0", "HEAD"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=10, env=_git_env_for(repo_root),
+        )
+    except Exception:
+        # git indisponível/mockado/falho → identidade cai para CONFIG/path;
+        # nunca propaga (custódia é best-effort, não ponto de falha novo).
+        return None
+    if res.returncode != 0:
+        return None
+    roots = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
+    return roots[0] if roots else None
+
+
 def _git_ignored(repo_root: Path) -> list[str] | None:
     """Arquivos ignorados presentes no worktree (status --ignored → '!!').
     Snapshot ancorado no init: escrita em path ignorado é invisível a TODOS

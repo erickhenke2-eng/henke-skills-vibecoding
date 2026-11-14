@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# henke — wrapper POSIX para a CLI global da Suíte Henke (v4.0).
+# henke — wrapper POSIX para a CLI global da Suíte Henke (v5.0).
 # Resolve henke/henke_cli.py instalado ao lado deste diretório bin/;
 # num wheel os scripts vivem em site-packages — cai no módulo instalado.
 set -eu

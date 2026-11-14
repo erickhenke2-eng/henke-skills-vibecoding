@@ -44,6 +44,7 @@ if str(_PKG_ROOT) not in sys.path:
     sys.path.insert(0, str(_PKG_ROOT))
 
 from henke._paths import suite_root as _suite_root  # noqa: E402
+from henke.rs_custody import human_approval_of  # noqa: E402
 
 SUITE_ROOT = _suite_root()  # checkout OU <prefix>/henke_data (wheel)
 
@@ -192,6 +193,7 @@ def render_run_report(repo_root: Path, run_ref: str) -> str:
     derived, reasons, origem = _derive_outcome(repo_root, run_path, data)
     declared = data.get("outcome")
     review_status = data.get("review_status")
+    human_approval = human_approval_of(data)
     run_id = str(data.get("run_id") or run_path.stem)
     gerado_em = datetime.now(timezone.utc).isoformat()
 
@@ -228,6 +230,7 @@ def render_run_report(repo_root: Path, run_ref: str) -> str:
         L.append(f"- **Autorização humana exigida:** `{bool(data.get('requires_human_auth'))}`")
     else:
         L.append("- **Autorização humana exigida:** não registrado")
+    L.append(f"- **human_approval:** `{human_approval}`")
     L.append(f"- **review_status:** `{review_status or 'não registrado'}`")
     mandatory = data.get("mandatory_gates") or data.get("gates_required")
     if isinstance(mandatory, list) and mandatory:
@@ -333,7 +336,7 @@ def render_run_report(repo_root: Path, run_ref: str) -> str:
         )
     if review_status == "goldfish_unavailable":
         nao_verificado.append("certificação Goldfish indisponível (revisão isolada não executada)")
-    elif review_status == "pending":
+    elif human_approval == "pending":
         nao_verificado.append("aprovação/revisão humana pendente")
     if ledger_erro:
         nao_verificado.append(f"`.henke/LEDGER.json` ilegível/corrompido: {ledger_erro}")
@@ -357,7 +360,7 @@ def render_run_report(repo_root: Path, run_ref: str) -> str:
     elif derived == "blocked":
         L.append("- Run `blocked` — destravar as pendências listadas acima:")
         L.append("  - registrar portões: `henke run record-gate <run_file> --gate <nome> --exit-code <N>`")
-        if review_status == "pending" or data.get("requires_human_auth"):
+        if human_approval == "pending" or data.get("requires_human_auth"):
             L.append("  - aprovar a run: `henke approve <run_file> --approver <nome>`")
     else:
         L.append("- Run `failed` — corrigir as falhas acima e re-executar os portões afetados.")

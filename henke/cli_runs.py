@@ -98,6 +98,7 @@ def _cmd_list_runs(repo_root: Path, as_json: bool = False) -> int:
             "archetype": str(data.get("archetype") or "não registrado"),
             "outcome_derived": _derive_outcome_safe(rp, data),
             "outcome_declared": str(data.get("outcome") or "não registrado"),
+            "human_approval": str(data.get("human_approval") or data.get("review_status") or "não registrado"),
             "review_status": str(data.get("review_status") or "não registrado"),
             "updated_at": str(data.get("updated_at") or "não registrado"),
         })
@@ -112,13 +113,15 @@ def _cmd_list_runs(repo_root: Path, as_json: bool = False) -> int:
         return 0
 
     print(f"Runs em {runs_dir} (outcome DERIVADO, não declarado):")
-    header = f"{'RUN_ID':<28} {'MODO':<10} {'DERIVADO':<10} {'DECLARADO':<10} {'REVIEW':<22} ATUALIZADO"
+    header = (f"{'RUN_ID':<28} {'MODO':<10} {'DERIVADO':<10} {'DECLARADO':<10} "
+              f"{'APROVAÇÃO':<14} {'REVIEW':<22} ATUALIZADO")
     print(header)
     print("-" * len(header))
     for r in rows:
         print(
             f"{r['run_id'][:28]:<28} {r['mode'][:10]:<10} {r['outcome_derived'][:10]:<10} "
-            f"{r['outcome_declared'][:10]:<10} {r['review_status'][:22]:<22} {r['updated_at']}"
+            f"{r['outcome_declared'][:10]:<10} {r['human_approval'][:14]:<14} "
+            f"{r['review_status'][:22]:<22} {r['updated_at']}"
         )
     return 0
 

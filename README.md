@@ -16,7 +16,7 @@ Quem cria sistemas com IA no fluxo de vibecoding conhece bem o ciclo da loucura:
 4. **O Chute Aleatório no Debug:** O servidor dá erro 500 e a IA tenta 7 chutes no escuro, quebrando o banco, o contrato front-back e a sua paciência.
 5. **A Vitória Teatral (Falso-Verde):** A IA afirma que "todos os testes passaram com 100% de sucesso", mas quando você vai ver, ela escreveu testes sem nenhuma asserção real (`assertless`), criou mocks circulares ou usou truques de CSS (`.sr-only`) para forçar o teste a passar.
 
-A **Suíte Henke v4.1** nasceu para aniquilar esses 5 problemas combinando **58 Macro-Skills especializadas**, a **CLI unificada `henke`** (`henke/henke_cli.py`) e **14 Portões Mecânicos determinísticos (fail-closed exit code)**.
+A **Suíte Henke v5.0** nasceu para aniquilar esses 5 problemas combinando **58 Macro-Skills especializadas**, a **CLI unificada `henke`** (`henke/henke_cli.py`) e **14 Portões Mecânicos determinísticos (fail-closed exit code)**.
 
 ---
 
@@ -95,12 +95,12 @@ Você **não precisa memorizar** 58 skills nem adivinhar qual chamar primeiro. B
 
 A eficácia da Suíte Henke é testada contra um corpus físico de **defeitos reais** e **controles legítimos**:
 
-| Métrica | Base Original (`f2f9c64`) | Wave 1 (`f847f25`) | **Wave 5 (v4.1 Atual)** |
+| Métrica | Base Original (`f2f9c64`) | Wave 1 (`f847f25`) | **Atual (v5.0)** |
 |---|---|---|---|
 | **Cobertura Instrumental de Defeitos** | `3/15` (20,0%) | `11/15` (73,3%) | **`100,0%`** |
 | **Defeitos Detectados (Recall)** | `3/15` (20,0%) | `11/15` (73,3%) | **`100,0%`** |
 | **Controles Legítimos Aprovados (Zero Falso-Positivo)** | `0` | `1/1` (100%) | **`100%`** |
-| **Canários Bilaterais (`canaries_metricas.py`)** | `5/5` | `38/38` | **`84/84` (100% PASS)** |
+| **Canários Bilaterais (`canaries_metricas.py`)** | `5/5` | `38/38` | **`85/85` (100% PASS)** |
 | **Inventário Validado (`validate_skills.py`)** | `49/49` | `49/49` | **`58/58` (100% PASS)** |
 
 > **Prova física em monorepo real (`virusclip`):** O scanner varreu **491 arquivos** em segundos sem estourar limites, indexou **264 unidades de código** no `coverage_ledger.py` com SHA-256 e priorizou automaticamente as 3 superfícies mais perigosas sem nenhuma intervenção humana.
@@ -234,7 +234,7 @@ python henke/validate_skills.py
 # 2. Roda os 5 canários comportamentais do PROTOCOLO
 python evals/canaries.py
 
-# 3. Roda os 84 canários bilaterais dos portões métricos (reprova o ruim e aprova o bom)
+# 3. Roda os 85 canários bilaterais dos portões métricos (reprova o ruim e aprova o bom)
 python evals/canaries_metricas.py
 
 # 4. Executa a suíte de testes unitários de integração

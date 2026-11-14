@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-henke_cli.py — CLI Global Unificada da Suíte Henke (PROTOCOLO v4.0).
+henke_cli.py — CLI Global Unificada da Suíte Henke (PROTOCOLO v5.0).
 
 Resolve `SUITE_ROOT` automaticamente a partir da própria localização física do script,
 eliminando a dependência de CWD dos 14 portões mecânicos e fornecendo:
@@ -87,6 +87,7 @@ from henke.cli_runs import (
     _cmd_report,
 )
 from henke.cli_ops import (
+    _cmd_audit_copy,
     _cmd_install_hook,
     _cmd_report_html,
     _cmd_test_impact,
@@ -145,14 +146,49 @@ def main(argv: list[str] | None = None) -> int:
             "--timeout", type=float, default=None, metavar="N",
             help="Teto em segundos (default: timeout_sec de .henke/PROJECT.json, senão 180)",
         )
+        ap_exec.add_argument(
+            "--mode", default=None, choices=("ANALISAR", "PLANEJAR", "EXECUTAR"),
+            help="Modo declarado da sessão (default: HENKE_MODE). ANALISAR é "
+                 "imposto: a evidência NÃO pode ser gravada dentro do repo "
+                 "auditado — use --exec-log/--ledger externos ou HENKE_STATE_DIR.",
+        )
         ap_exec.add_argument("cmd", nargs=argparse.REMAINDER, help="Comando a executar (precedido por --)")
         try:
             ns = ap_exec.parse_args(raw_argv[1:])
         except SystemExit as exc:
             return exc.code if isinstance(exc.code, int) else 2
         repo_root = ns.repo.resolve()
-        ledger_p = ns.ledger.resolve() if ns.ledger else (repo_root / ".henke" / "LEDGER.json")
-        exec_log_p = ns.exec_log.resolve() if ns.exec_log else (repo_root / ".henke" / "exec_log.jsonl")
+        # F-07: defaults honram HENKE_STATE_DIR (mesma regra de event_store/
+        # runs) — antes, exec sempre caía em <repo>/.henke mesmo com o
+        # override apontando para fora.
+        from henke.state_paths import state_dir as _state_dir
+        try:
+            sdir = _state_dir(repo_root)
+        except ValueError as exc:
+            print(f"ERRO: {exc}", file=sys.stderr)
+            return 2
+        ledger_p = ns.ledger.resolve() if ns.ledger else (sdir / "LEDGER.json")
+        exec_log_p = ns.exec_log.resolve() if ns.exec_log else (sdir / "exec_log.jsonl")
+        mode = (ns.mode or os.environ.get("HENKE_MODE") or "").strip().upper()
+        if mode == "ANALISAR":
+            # F-07 (enforced): ANALISAR é read-only contra o objeto auditado
+            # (AGENTS.md §2 / PROTOCOLO §2). A evidência pertence a diretório
+            # externo — recusa qualquer caminho que resolva dentro do repo.
+            def _inside_repo(p: Path) -> bool:
+                try:
+                    p.resolve().relative_to(repo_root)
+                    return True
+                except (ValueError, OSError):
+                    return False
+            _bad = [str(p) for p in (ledger_p, exec_log_p) if _inside_repo(p)]
+            if _bad:
+                print("ERRO: modo ANALISAR não pode gravar evidência dentro "
+                      "do repo auditado:", file=sys.stderr)
+                for _b in _bad:
+                    print(f"  - {_b}", file=sys.stderr)
+                print("Aponte --ledger/--exec-log para fora (ex.: %TEMP%) ou "
+                      "defina HENKE_STATE_DIR absoluto.", file=sys.stderr)
+                return 2
         return _cmd_exec(repo_root, ledger_p, exec_log_p, ns.cmd, cli_timeout=ns.timeout)
 
     if head == "run":
@@ -160,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(
         prog="henke",
-        description="CLI Global Unificada da Suíte Henke (v4.0).",
+        description="CLI Global Unificada da Suíte Henke (v5.0).",
         epilog="Também disponíveis: 'henke exec [--timeout N] -- <cmd>', 'henke gate <portão>', "
                "'henke run <init|record-gate|amend-scope|approve|verify|list>'.",
     )
@@ -240,6 +276,13 @@ def main(argv: list[str] | None = None) -> int:
     p_watch.add_argument("--quiet", action="store_true", help="Suprime repetições verdes idênticas")
     p_watch.add_argument("--poll-interval", type=float, default=0.75, help="Intervalo de polling (s)")
     p_watch.add_argument("--debounce", type=float, default=0.30, help="Janela de debounce (s)")
+
+    p_acopy = sub.add_parser(
+        "audit-copy",
+        help="Materializa cópia isolada congelada (PROTOCOLO §2/§6) com manifesto tree_sha256")
+    p_acopy.add_argument("--repo", type=Path, default=Path("."), help="Repositório alvo")
+    p_acopy.add_argument("--out", type=Path, required=True,
+                         help="Diretório novo (fora do repo) que recebe a cópia")
 
     p_clean = sub.add_parser("clean", help="Faxina allowlist: dry-run padrão; --execute move para quarentena")
     p_clean.add_argument("--repo", type=Path, default=Path("."), help="Repositório alvo")
@@ -416,6 +459,9 @@ def main(argv: list[str] | None = None) -> int:
             "--reason",
             args.reason,
         ])
+
+    if args.subcmd == "audit-copy":
+        return _cmd_audit_copy(args.repo.resolve(), args.out)
 
     if args.subcmd == "install-hook":
         return _cmd_install_hook(args.repo.resolve(), force=args.force)

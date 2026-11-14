@@ -2,10 +2,71 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
 import json
 from pathlib import Path
+import shutil
 import sys
 from henke.cli_exec import _cmd_exec
+
+
+def _cmd_audit_copy(repo_root: Path, out_dir: Path) -> int:
+    """Materializa a cópia isolada congelada de PROTOCOLO §2/§6: copia a
+    árvore (incluindo .git — o root commit ancora a identidade F-06) e grava
+    `<out>.manifest.json` com contagem de arquivos e `tree_sha256` — o hash
+    registrado no ato da cópia que prova congelamento antes/depois."""
+    out_dir = out_dir.resolve()
+    if out_dir.exists():
+        print(f"ERRO: destino já existe: {out_dir} (cópia isolada exige diretório novo).",
+              file=sys.stderr)
+        return 2
+    try:
+        out_dir.relative_to(repo_root)
+        print("ERRO: a cópia isolada não pode ficar dentro do repo auditado.",
+              file=sys.stderr)
+        return 2
+    except ValueError:
+        pass
+
+    def _ignore(_dir: str, names: list[str]) -> set[str]:
+        return {n for n in names if n in ("__pycache__", ".pytest_cache",
+                                          ".workbuddy-ai", "node_modules")}
+
+    try:
+        shutil.copytree(repo_root, out_dir, ignore=_ignore, symlinks=True)
+    except (OSError, shutil.Error) as exc:
+        print(f"ERRO: falha ao materializar cópia isolada: {exc}", file=sys.stderr)
+        return 2
+
+    h = hashlib.sha256()
+    count = 0
+    for p in sorted(out_dir.rglob("*")):
+        if not p.is_file() or p.is_symlink():
+            continue
+        rel = p.relative_to(out_dir).as_posix()
+        h.update(rel.encode("utf-8") + b"\0" + str(p.stat().st_size).encode() + b"\0")
+        h.update(p.read_bytes())
+        count += 1
+    tree_sha = h.hexdigest()
+    manifest = {
+        "source": str(repo_root),
+        "copy": str(out_dir),
+        "files": count,
+        "tree_sha256": tree_sha,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "note": "cópia isolada congelada — compare tree_sha256 antes/depois da auditoria",
+    }
+    manifest_p = out_dir.parent / f"{out_dir.name}.manifest.json"
+    try:
+        manifest_p.write_text(json.dumps(manifest, ensure_ascii=False, indent=2),
+                              encoding="utf-8")
+    except OSError as exc:
+        print(f"AVISO: cópia criada mas manifesto falhou: {exc}", file=sys.stderr)
+    print(json.dumps(manifest, ensure_ascii=False, indent=2))
+    return 0
+
+
+
 
 
 

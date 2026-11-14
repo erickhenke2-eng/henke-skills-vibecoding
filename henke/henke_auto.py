@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-henke_auto.py — A "máquina de uma frase" da Suíte Henke (PROTOCOLO v4.0).
+henke_auto.py — A "máquina de uma frase" da Suíte Henke (PROTOCOLO v5.0).
 
 Implementa as propostas M1+M2+M8 da auditoria `r1-maquina-2026-11-09`
 (`03-gap-maquina.md` §3 e §4): transforma uma frase do usuário em execução

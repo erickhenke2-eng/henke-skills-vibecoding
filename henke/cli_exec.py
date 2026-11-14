@@ -281,9 +281,27 @@ def _cmd_exec(
             )
             entry_hash = hashlib.sha256(chain_payload.encode("utf-8")).hexdigest()
 
+            # F-05: schema verbatim de PROTOCOLO §6 — o comando digitado
+            # (`args`), o argv efetivamente executado e o executável
+            # resolvido são gravados; " ".join() era só display e perdia
+            # aspas/escapes (não reexecutável).
+            resolved_exe = exec_tokens[0] if exec_tokens else None
+            # snapshot = identidade de replay do que executou (argv resolvido
+            # + cwd + binário) — PROTOCOLO §6 exige o campo.
+            ctx_snapshot = hashlib.sha256(json.dumps({
+                "argv_resolvido": list(exec_tokens),
+                "cwd": str(repo_root),
+                "executavel_resolvido": resolved_exe,
+            }, sort_keys=True).encode("utf-8")).hexdigest()
             log_entry = {
                 "timestamp": _now_iso(),
                 "cmd": cmd_str,
+                "args": list(cmd_tokens),
+                "cwd": str(repo_root),
+                "shell": False,
+                "executavel_resolvido": resolved_exe,
+                "argv_resolvido": list(exec_tokens),
+                "snapshot": ctx_snapshot,
                 "exit": rc if not timed_out else 124,
                 "timed_out": timed_out,
                 "testes_descobertos": discovered,
@@ -331,8 +349,17 @@ def _cmd_exec(
                 # M6 (banca v15): entrada {tests:0} era gravada ANTES do check
                 # `discovered<=0` — run 0-testes envenenava o ledger pra sempre.
                 if _ledger_pre is not None and discovered > 0:
+                    # F-05: mesmo schema verbatim do exec_log
+                    # (PROTOCOLO §6: cmd,args,cwd,shell,executável,snapshot,
+                    # exit,evidência,testes_descobertos).
                     ledger_item = {
                         "cmd": cmd_str,
+                        "args": list(cmd_tokens),
+                        "cwd": str(repo_root),
+                        "shell": False,
+                        "executavel_resolvido": resolved_exe,
+                        "argv_resolvido": list(exec_tokens),
+                        "snapshot": ctx_snapshot,
                         "exit": rc,
                         "testes_descobertos": discovered,
                         "testes_passados": passed,

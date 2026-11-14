@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -20,6 +21,22 @@ TARGETS = (".agents/skills", ".gemini/config/skills", ".gemini/skills", ".claude
 
 def snapshot(root):
     return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def _run_resource_retry(command):
+    """F-09: sob a suíte completa, CreateProcess falha com WinError 1455
+    (page file) — flake de recurso do host, não defeito do instalador.
+    Retry curto torna o veredito determinístico sem mascarar falha real:
+    só WinError 8/1455 (memória/página) são elegíveis."""
+    for attempt in range(4):
+        try:
+            return subprocess.run(
+                command, capture_output=True, text=True, errors="replace")
+        except OSError as exc:
+            if getattr(exc, "winerror", None) not in (8, 1455) or attempt == 3:
+                raise
+            time.sleep(1.0 + attempt)
+    raise AssertionError("unreachable")
 
 
 class InstallTests(unittest.TestCase):
@@ -39,7 +56,7 @@ class InstallTests(unittest.TestCase):
             command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "install.ps1"), "-UserRoot", str(self.user)]
         else:
             command = ["bash", str(ROOT / "install.sh"), "--user-root", str(self.user)]
-        result = subprocess.run(command, capture_output=True, text=True, errors="replace")
+        result = _run_resource_retry(command)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for name in TARGETS:
             target = self.user / name

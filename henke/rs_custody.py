@@ -29,6 +29,28 @@ _ANCHORED_FIELDS = ("mode", "mandatory_gates", "requires_human_auth",
 # detectada antes do dispatch, não só no verify pós-execução.
 
 
+# Eixo 1 (aprovação humana) usa o campo `human_approval`; o eixo 2 (revisão
+# independente Goldfish) usa `review_status`. Runs legadas guardavam a
+# aprovação em `review_status` — o fallback preserva a leitura delas.
+_APPROVAL_VOCAB = frozenset({"pending", "approved", "not_required"})
+
+
+def human_approval_of(run_data: dict) -> str:
+    """Estado do eixo de aprovação humana da run.
+
+    `human_approval` prevalece; na ausência dele, aceita `review_status`
+    somente quando o valor pertence ao vocabulário de aprovação (legado).
+    Vocabulário Goldfish nunca vaza para o eixo humano."""
+    if isinstance(run_data, dict):
+        ha = run_data.get("human_approval")
+        if isinstance(ha, str) and ha in _APPROVAL_VOCAB:
+            return ha
+        rs = run_data.get("review_status")
+        if isinstance(rs, str) and rs in _APPROVAL_VOCAB:
+            return rs
+    return "not_required"
+
+
 def _binding_token(binding: dict) -> str:
     """Token determinístico do vínculo de aprovação: sha256 do binding
     canônico (head + scope_sha256 + driver + run_id). run_id impede que duas
@@ -75,34 +97,108 @@ def write_approval_token(binding: dict, approver: str, run_path: Path) -> Path |
         return None
 
 
+# Cache por processo: o root commit não muda dentro de uma execução, e cada
+# lookup de âncora spawnaria um `git rev-list` — O(1) depois do primeiro.
+_REPO_IDENTITY_CACHE: dict[str, str | None] = {}
+
+
+def repo_identity(repo_root: Path | str | None) -> str | None:
+    """Identidade de custódia por CONTEÚDO (F-06), não por caminho absoluto.
+
+    Ordem: (1) root commit git — uma cópia isolada congelada (PROTOCOLO §5/§6)
+    compartilha histórico e herda as âncoras locais legítimas; (2) sha256 de
+    `.henke/CONFIG.json` (repo sem git já inicializado); (3) None — o caller
+    cai no caminho resolvido como último recurso. O caminho era apenas proxy:
+    duas árvores com o mesmo root commit são a mesma linhagem de projeto."""
+    if repo_root is None:
+        return None
+    try:
+        root = Path(repo_root).resolve()
+    except (OSError, TypeError, ValueError):
+        return None
+    _cache_key = str(root)
+    if _cache_key in _REPO_IDENTITY_CACHE:
+        return _REPO_IDENTITY_CACHE[_cache_key]
+
+    def _compute() -> str | None:
+        try:
+            from henke.rs_git import _git_root_commit
+        except ImportError:
+            try:
+                from rs_git import _git_root_commit  # type: ignore[no-redef]
+            except ImportError:
+                _git_root_commit = None  # type: ignore[assignment]
+        if _git_root_commit is not None:
+            rc = _git_root_commit(root)
+            if rc:
+                return f"git:{rc}"
+        try:
+            cfg = root / ".henke" / "CONFIG.json"
+            if cfg.is_file():
+                return "cfg:" + hashlib.sha256(cfg.read_bytes()).hexdigest()
+        except OSError:
+            pass
+        return None
+
+    ident = _compute()
+    _REPO_IDENTITY_CACHE[_cache_key] = ident
+    return ident
+
+
+def _repo_anchor_key(repo_root: Path | str) -> str:
+    """Chave de âncora: identidade de conteúdo quando derivável; caminho
+    resolvido como último recurso (diretório sem git e sem CONFIG)."""
+    ident = repo_identity(repo_root)
+    if ident is not None:
+        return hashlib.sha256(ident.encode("utf-8")).hexdigest()[:32]
+    return _legacy_repo_key(repo_root)
+
+
+def _legacy_repo_key(repo_root: Path | str) -> str:
+    """Chave histórica (caminho absoluto) — usada só para LER âncoras
+    gravadas antes do F-06 e para dual-write de migração."""
+    return hashlib.sha256(str(Path(repo_root).resolve()).encode("utf-8")).hexdigest()[:32]
+
+
 def _exec_tip_path(repo_root: Path | str) -> Path:
     """Âncora LOCAL da ponta do exec_log: a cadeia de hashes prova só
     consistência interna — truncar/reescrever o rabinho produz cadeia válida.
     A ponta gravada fora do repo é a referência que a reescrita não alcança
-    (F-13 banca v7)."""
-    repo_key = hashlib.sha256(str(Path(repo_root).resolve()).encode("utf-8")).hexdigest()[:32]
-    return _config_dir() / "exec-tips" / f"{repo_key}.json"
+    (F-13 banca v7). Chaveada por identidade de conteúdo (F-06)."""
+    return _config_dir() / "exec-tips" / f"{_repo_anchor_key(repo_root)}.json"
+
+
+def _exec_tip_path_legacy(repo_root: Path | str) -> Path:
+    return _config_dir() / "exec-tips" / f"{_legacy_repo_key(repo_root)}.json"
 
 
 def record_exec_tip(repo_root: Path | str, tip: str) -> None:
-    p = _exec_tip_path(repo_root)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    _atomic_write_json(p, {
+    # F-06: dual-write durante a migração — a chave por identidade serve
+    # cópias isoladas; a chave legada por caminho mantém leitores antigos
+    # consistentes até a transição completar.
+    payload = {
         "repo": str(Path(repo_root).resolve()),
+        "repo_identity": repo_identity(repo_root),
         "tip": tip,
         "updated_at": _now_iso(),
-    })
+    }
+    for p in {_exec_tip_path(repo_root), _exec_tip_path_legacy(repo_root)}:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write_json(p, dict(payload))
 
 
 def load_exec_tip(repo_root: Path | str) -> str | None:
-    p = _exec_tip_path(repo_root)
-    if not p.is_file():
-        return None
-    try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-        return str(data.get("tip")) if data.get("tip") else None
-    except (OSError, json.JSONDecodeError, AttributeError):
-        return None
+    for p in (_exec_tip_path(repo_root), _exec_tip_path_legacy(repo_root)):
+        if not p.is_file():
+            continue
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            tip = str(data.get("tip")) if data.get("tip") else None
+            if tip:
+                return tip
+        except (OSError, json.JSONDecodeError, AttributeError):
+            continue
+    return None
 
 
 def verify_approval_token(run_data: dict, repo_root: Path | str | None = None) -> tuple[bool, str]:
@@ -231,16 +327,32 @@ def _load_evidence_manifest(run_id: str, run_path: Path | None = None) -> dict |
     return data if isinstance(entries, dict) else None
 
 
-def _anchor_filename(safe: str, repo_root: Path | str | None) -> str:
-    """Nome do sidecar: tag do repo + run_id (isolamento cross-repo)."""
+def _anchor_filename_candidates(safe: str, repo_root: Path | str | None) -> list[str]:
+    """Nomes candidatos do sidecar: identidade de conteúdo primeiro (F-06),
+    tag legada por caminho depois (migração), run puro por último."""
+    names: list[str] = []
     if repo_root is not None:
         try:
-            tag = hashlib.sha256(
-                str(Path(repo_root).resolve()).encode("utf-8")).hexdigest()[:12]
-            return f"{tag}-{safe}.json"
+            ident = repo_identity(repo_root)
+            if ident is not None:
+                names.append(
+                    f"{hashlib.sha256(ident.encode('utf-8')).hexdigest()[:12]}-{safe}.json")
+            names.append(
+                f"{hashlib.sha256(str(Path(repo_root).resolve()).encode('utf-8')).hexdigest()[:12]}"
+                f"-{safe}.json")
         except OSError:
             pass
-    return f"{safe}.json"
+    names.append(f"{safe}.json")
+    out: list[str] = []
+    for n in names:
+        if n not in out:
+            out.append(n)
+    return out
+
+
+def _anchor_filename(safe: str, repo_root: Path | str | None) -> str:
+    """Nome preferido do sidecar (identidade de conteúdo + run_id)."""
+    return _anchor_filename_candidates(safe, repo_root)[0]
 
 
 def write_anchor_sidecar(run_id: str, spec_path: str | None,
@@ -266,6 +378,7 @@ def write_anchor_sidecar(run_id: str, spec_path: str | None,
         payload = {
             "run_id": safe,
             "repo": str(Path(repo_root).resolve()) if repo_root is not None else None,
+            "repo_identity": repo_identity(repo_root),
             "spec_path": spec_path,
             "spec_sha256": spec_sha256,
             "head_start": head_start,
@@ -291,7 +404,12 @@ def amend_anchor_fields(run_id: str, repo_root: Path | str | None,
     safe = _safe_run_id(run_id)
     if not safe or not isinstance(patch, dict):
         return False
-    p = _config_dir() / "anchors" / _anchor_filename(safe, repo_root)
+    p = next(
+        (anchors_p for anchors_p in
+         (_config_dir() / "anchors" / n for n in _anchor_filename_candidates(safe, repo_root))
+         if anchors_p.is_file()),
+        _config_dir() / "anchors" / _anchor_filename(safe, repo_root),
+    )
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -314,7 +432,12 @@ def load_anchor_sidecar(run_id: str, repo_root: Path | str | None = None) -> dic
     if not safe:
         return None
     anchors_d = _config_dir() / "anchors"
-    p = anchors_d / _anchor_filename(safe, repo_root)
+    p = next(
+        (cand for cand in
+         (anchors_d / n for n in _anchor_filename_candidates(safe, repo_root))
+         if cand.is_file()),
+        anchors_d / _anchor_filename(safe, repo_root),
+    )
     if repo_root is None and not p.is_file():
         # Legado/fallback sem repo: aceita <tag>-<run>.json ou <run>.json.
         for cand in sorted(anchors_d.glob(f"*-{safe}.json")) + [anchors_d / f"{safe}.json"]:
@@ -330,12 +453,23 @@ def load_anchor_sidecar(run_id: str, repo_root: Path | str | None = None) -> dic
     # A10 (banca v12): sidecar sem 'repo' era âncora-curinga — aceita por
     # qualquer repo_root. Quando o verificador informa repo, o campo é exigido.
     if repo_root is not None:
-        _sc_repo = data.get("repo")
-        if not _sc_repo:
-            return None
-        try:
-            if str(Path(repo_root).resolve()) != str(_sc_repo):
+        _sc_ident = data.get("repo_identity")
+        if _sc_ident:
+            # F-06: identidade de conteúdo decide — cópia isolada congelada
+            # da mesma linhagem compartilha o root commit e herda a âncora.
+            if _sc_ident != repo_identity(repo_root):
                 return None
-        except OSError:
-            return None
+        else:
+            # Legado (sem repo_identity): caminho idêntico, ou caminho gravado
+            # ainda acessível com identidade idêntica, provam o mesmo repo.
+            _sc_repo = data.get("repo")
+            if not _sc_repo:
+                return None
+            try:
+                if str(Path(repo_root).resolve()) != str(_sc_repo):
+                    _alt = repo_identity(Path(_sc_repo))
+                    if _alt is None or _alt != repo_identity(repo_root):
+                        return None
+            except OSError:
+                return None
     return data

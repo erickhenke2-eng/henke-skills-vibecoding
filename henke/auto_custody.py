@@ -17,6 +17,7 @@ from henke.auto_kernel import (
     _record_stage,
     _tracked_dirty_snapshot,
     amend_anchor_fields,
+    human_approval_of,
     init_run,
     load_anchor_sidecar,
     verify_approval_token,
@@ -60,7 +61,7 @@ def _validate_resume(
     except (OSError, ValueError):
         print("ERRO: run ilegível/corrompida.", file=sys.stderr)
         return None, None, 2
-    if resumed.get("review_status") != "approved":
+    if human_approval_of(resumed) != "approved":
         print("ERRO: run não aprovada. Rode primeiro:", file=sys.stderr)
         print(f"  henke approve {cand}", file=sys.stderr)
         return None, None, 2
@@ -111,7 +112,7 @@ def _validate_resume(
         _record_stage(cand, "resume_bind", "RETOMADA RECUSADA: " + "; ".join(stale))
 
         def _unstale(d: dict) -> None:
-            d["review_status"] = "pending"
+            d["human_approval"] = "pending"
             # MÉDIO-3 (banca v13): drift de test_cmd/policy entre init e
             # approve virava wedge — approve re-ancorava só head, e o
             # escopo divergido recusava para sempre. O fingerprint do

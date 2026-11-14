@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-contract_closure.py — Portão mecânico do Carpinteiro ("nem código de menos, nem ponte quebrada", PROTOCOLO v4.0).
+contract_closure.py — Portão mecânico do Carpinteiro ("nem código de menos, nem ponte quebrada", PROTOCOLO v5.0).
 
 Complementa `spec_drift.py`:
   - Enquanto `spec_drift.py` prova `touched ⊆ declared` ("não escreveu de mais"),

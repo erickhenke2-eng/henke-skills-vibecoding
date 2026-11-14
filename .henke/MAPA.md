@@ -29,7 +29,7 @@ Repositório central de governança, memória e automação para desenvolvimento
 - `henke-ops-*` (4 skills): Gestão de `.env`, preflight de produção, observabilidade estruturada/telemetria e deploy controlado com trava PUBLISH.
 
 ## 3. Arquivos de Entrada e Governança Vitais
-- `PROTOCOLO.md`: A constituição operacional v4.0 definindo os portões mecânicos e regras de custódia.
+- `PROTOCOLO.md`: A constituição operacional v5.0 definindo os portões mecânicos e regras de custódia.
 - `README.md`: Documentação geral da suíte e manual de instalação.
 - `henke/henke_cli.py`: CLI global unificada `henke` (`doctor`, `init`, `route`, `exec`, `check`, `approve`, `scope`, `goldfish`, `install-hook`, `report-html`, `test-impact`, `watch`, `clean`, `session`, `gate`, `run`, `report`, `status`, `setup`, `auto`, `trigger`) — dona do `GATE_MAP` com os 14 portões executáveis; fatiada em `cli_kernel`, `cli_base`, `cli_exec`, `cli_exec_proc`, `cli_check`, `cli_runs`, `cli_ops` e `cli_pipeline`.
 - `henke/run_state.py`: Máquina de estados executável de `.henke/runs/<run_id>.json`, derivando `outcome` (`verified|failed|blocked|unverified`) dos portões reais; fatiada em `rs_io`, `rs_custody`, `rs_git`, `rs_verify` e `rs_mutations`.

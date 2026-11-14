@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Portão mecânico de custódia de baseline (PROTOCOLO v4.0, §5 e §10).
+"""Portão mecânico de custódia de baseline (PROTOCOLO v5.0, §5 e §10).
 
 Uso:
   henke_gate.py baseline [--out CAMINHO]     — grava o baseline no início da tarefa

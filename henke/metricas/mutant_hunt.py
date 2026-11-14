@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-mutant_hunt.py — Motor AST de testes de mutação diff-scoped para Python (PROTOCOLO v4.0, §10).
+mutant_hunt.py — Motor AST de testes de mutação diff-scoped para Python (PROTOCOLO v5.0, §10).
 
 Gera mutantes cirúrgicos na AST (operadores aritméticos, comparadores, constantes booleanas
 e retornos não-nulos) e executa o comando de teste para cada mutante — sempre sobre uma

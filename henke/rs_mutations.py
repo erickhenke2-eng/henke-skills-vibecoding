@@ -91,7 +91,10 @@ def init_run(
         "created_at": now,
         "updated_at": now,
         "requires_human_auth": bool(requires_human_auth),
-        "review_status": "pending" if requires_human_auth else "not_required",
+        # Dois eixos separados (F-04): aprovação humana vive em
+        # `human_approval`; `review_status` é só o eixo Goldfish.
+        "human_approval": "pending" if requires_human_auth else "not_required",
+        "review_status": "not_required",
         "gates": {},
         "scope_amendments": [],
     }
@@ -264,6 +267,13 @@ def record_gate(
                 f"falha ao gravar manifesto de evidência local: {exc}"
             ) from exc
         gates[gate_name] = entry
+        # F-04 (eixo 2): o veredito do revisor Goldfish isolado chega como
+        # portão físico — `goldfish_review` com tríade de evidência e exit 0
+        # certifica a run. Atestação manual (sem evidência) NUNCA certifica.
+        if (Path(str(gate_name)).stem == "goldfish_review"
+                and int(exit_code) == 0 and evidence_sha is not None
+                and not manual):
+            data["review_status"] = "goldfish_certified"
         derived, reasons = derive_run_outcome(data)
         data["outcome"] = derived
         data["reasons"] = reasons
@@ -367,7 +377,7 @@ def approve_run(run_path: Path, approver: str = "human",
         _BINDING_KEYS = {"head", "scope_sha256", "driver", "run_id", "repo",
                          "bound_at", "dirty_start"}
         data["approval_binding"] = {k: v for k, v in _b.items() if k in _BINDING_KEYS}
-        data["review_status"] = "approved"
+        data["human_approval"] = "approved"
         data["approved_by"] = approver.strip() or "human"
         data["approved_at"] = _now_iso()
         repo_root = _repo_root_for_run(run_path)

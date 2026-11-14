@@ -35,6 +35,22 @@ from henke.install_hook import (
 )
 
 
+def _run_git_retry(argv, cwd=None, env=None):
+    """F-09: WinError 1455 (page file) no CreateProcess sob carga da suíte —
+    flake de recurso do host. Retry curto só para erros de memória/página;
+    qualquer outra falha sobe na hora."""
+    import time as _t
+    for attempt in range(4):
+        try:
+            return subprocess.run(
+                argv, cwd=cwd, env=env, check=True, capture_output=True)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) not in (8, 1455) or attempt == 3:
+                raise
+            _t.sleep(1.0 + attempt)
+    raise AssertionError("unreachable")
+
+
 def _init_git_repo(repo_path: Path) -> None:
     """Inicializa um repositório Git sandbox para testes determinísticos."""
     env = dict(
@@ -44,13 +60,13 @@ def _init_git_repo(repo_path: Path) -> None:
         GIT_COMMITTER_NAME="Henke Hook Test",
         GIT_COMMITTER_EMAIL="test@henke.hook",
     )
-    subprocess.run(["git", "init", "-b", "main"], cwd=str(repo_path), check=True, capture_output=True, env=env)
-    subprocess.run(["git", "config", "user.name", "Henke Hook Test"], cwd=str(repo_path), check=True, capture_output=True, env=env)
-    subprocess.run(["git", "config", "user.email", "test@henke.hook"], cwd=str(repo_path), check=True, capture_output=True, env=env)
+    _run_git_retry(["git", "init", "-b", "main"], cwd=str(repo_path), env=env)
+    _run_git_retry(["git", "config", "user.name", "Henke Hook Test"], cwd=str(repo_path), env=env)
+    _run_git_retry(["git", "config", "user.email", "test@henke.hook"], cwd=str(repo_path), env=env)
     readme = repo_path / "README.md"
     readme.write_text("# Sandbox Git Repo\n", encoding="utf-8")
-    subprocess.run(["git", "add", "."], cwd=str(repo_path), check=True, capture_output=True, env=env)
-    subprocess.run(["git", "commit", "-m", "initial commit"], cwd=str(repo_path), check=True, capture_output=True, env=env)
+    _run_git_retry(["git", "add", "."], cwd=str(repo_path), env=env)
+    _run_git_retry(["git", "commit", "-m", "initial commit"], cwd=str(repo_path), env=env)
 
 
 class TestDiscoverHooksDir(unittest.TestCase):

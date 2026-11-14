@@ -9,6 +9,7 @@ from henke.rs_custody import (
     _ANCHORED_FIELDS,
     _EVIDENCE_MAX_BYTES,
     _load_evidence_manifest,
+    human_approval_of,
     load_anchor_sidecar,
     verify_approval_token,
 )
@@ -217,8 +218,8 @@ def derive_run_outcome(run_data: dict, repo_root: Path | None = None) -> tuple[s
             return "blocked", missing_mandatory
 
     # 3. Verifica trava de autorização humana para operações sensíveis/PUBLISH
-    if run_data.get("requires_human_auth") is True and run_data.get("review_status") != "approved":
-        return "blocked", ["HUMAN-AUTH-REQUIRED: review_status pendente de aprovação humana"]
+    if run_data.get("requires_human_auth") is True and human_approval_of(run_data) != "approved":
+        return "blocked", ["HUMAN-AUTH-REQUIRED: human_approval pendente de aprovação humana"]
 
     return "verified", []
 
@@ -476,7 +477,7 @@ def verify_run_file(run_path: Path) -> tuple[bool, list[str]]:
     # nenhuma aprovação real nesta máquina (banca v7 — A4). Só quando a run
     # DECLARA aprovação: approval_binding existe em toda run fresca como
     # forward-binding de --resume e não pode exigir token por si.
-    if (data.get("review_status") == "approved"
+    if (human_approval_of(data) == "approved"
             or data.get("approved_head") or data.get("approved_at")):
         if not isinstance(data.get("approval_binding"), dict):
             # F-01 (banca v8): aprovação declarada SEM binding é vacuosa —

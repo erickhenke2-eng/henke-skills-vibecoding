@@ -35,7 +35,9 @@ Antes de executar qualquer ação, determine o modo da sessão (registrado em `.
 | **`PLANEJAR`** | Concepção, desenho de arquitetura, histórias, MVP. | **APENAS** em `docs/designs/` e `.henke/`. Proibido alterar código-fonte (`src/`, `packages/`). | `spec_drift.py`, `contract_closure.py`, `fence_check.py` |
 | **`EXECUTAR`** | Implementação cirúrgica, correção de bugs, integrações LLM, observabilidade, testes. | **APENAS nos arquivos declarados** em `## 4. Escopo Declarado` da spec aprovada. | `spec_drift.py`, `ratchet.py`, `hazard_scan.py`, `assertless_scan.py`, `fence_check.py`, `contract_closure.py`, `metaconfig_diff.py`, `a11y_scan.py`, `mutant_hunt.py` |
 
-> A tabela acima é o **espelho documental de `MODE_GATES`** em `henke/henke_router.py` — a fonte única da matriz. `a11y_scan.py` e `mutant_hunt.py` entram com veredito **n/a** (exit 3): o portão rodou e declarou "nada a verificar" quando não há arquivo de UI / .py no diff — conta como veredito físico, nunca como verde (a run exige ≥1 exit 0 real); `run_state.py` orquestra a run, não é portão executável.
+> A tabela acima é o **espelho documental de `MODE_GATES`** em `henke/henke_router.py` — a fonte única da matriz, que inclui ainda uma **4ª chave `EXECUTAR_COMPOUND`** (verbo composto "audita e corrige": mesmos portões de EXECUTAR + `repo_signals.py` na cabeça; o `mode` retornado segue `EXECUTAR`). `a11y_scan.py` e `mutant_hunt.py` entram com veredito **n/a** (exit 3): o portão rodou e declarou "nada a verificar" quando não há arquivo de UI / .py no diff — conta como veredito físico, nunca como verde (a run exige ≥1 exit 0 real); `run_state.py` orquestra a run, não é portão executável.
+
+> **Modo imposto na CLI (não só consultivo):** `henke exec --mode ANALISAR` recusa gravar `LEDGER.json`/`exec_log.jsonl` dentro do repo auditado (exit 2) — a evidência pertence a `--exec-log`/`--ledger` externos ou `HENKE_STATE_DIR`. `HENKE_MODE` vale como default quando `--mode` não é passado.
 
 > ⚠️ **Trava de PUBLISH:**  
 > Ações destrutivas ou de publicação (`deploy`, `push --force`, remoção em massa de arquivos, `drop table`, `rollback`) exigem **autorização humana prévia e explícita** com alvo e comando confirmados.
@@ -104,7 +106,16 @@ python henke/run_state.py verify --run .henke/runs/<run_id>.json
 python henke/audit_ledger.py --ledger .henke/LEDGER.json --require-exec-log
 ```
 
-Se qualquer um desses scripts retornar **código diferente de 0**, a tarefa **NÃO ESTÁ PRONTA**. Corrija a raiz da falha em vez de tentar contornar a verificação.
+Tabela de vereditos por exit code (idêntica ao que `rs_verify.py` aplica mecanicamente):
+
+| Exit | Significado | Conta como |
+|---|---|---|
+| **0** | Veredito físico **verde** | Portão passou de verdade |
+| **1** | Veredito físico **vermelho** | Falha — corrija a raiz, nunca contorne |
+| **2** | **Não-veredito** (erro de uso/entrada malformada/recusa de segurança) | Não é verde nem vermelho — a run não fecha |
+| **3** | **n/a** — portão rodou e declarou "nada a verificar" (ex.: sem arquivos de UI no escopo) | Veredito físico n/a, **nunca verde** |
+
+Regra de fechamento: a run exige **≥1 portão com exit 0 real**; todo exit **1** reprova; exits **2** e **3** não reprovam por si só, mas uma run sem nenhum verde verdadeiro fica `blocked` (`ALL-GATES-N/A`). Corrija a raiz da falha em vez de tentar contornar a verificação.
 
 ---
 

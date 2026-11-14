@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-gate_cache.py — Smart Gate Cache with Windows 500 MB RAM Ceiling (PROTOCOLO v4.0).
+gate_cache.py — Smart Gate Cache with Windows 500 MB RAM Ceiling (PROTOCOLO v5.0).
 
 Features:
   - Deterministic Merkle cache key generation based on gate identity, script hash,

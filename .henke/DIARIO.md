@@ -1,5 +1,20 @@
 # DIÁRIO DE BORDO VIVO — SUÍTE HENKE
 
+## [2026-11-14] — Correção dos 9 achados da autoauditoria 2026-11-13 (F-01..F-09 + V-02)
+- **Autor:** Devin (execução sob spec `docs/designs/selfaudit-fixes-2026-11-14.md`)
+- **Fase:** EXECUTAR — correção cirúrgica da máquina de custódia/evidência
+- **Ações Realizadas:**
+  1. **F-01/F-08 (docs):** `AGENTS.md` ganhou a tabela de exits 0/1/2/3 (exit 3 = n/a físico, nunca verde) e a nota do 4º modo `EXECUTAR_COMPOUND`; a linha "qualquer exit ≠ 0 reprova" foi limitada a portões não-n/a.
+  2. **F-02 (docs):** contagens de canários alinhadas a **85** em `PROTOCOLO.md`, `README.md`, `ci.yml` e `henke-skills/SKILL.md` (81 literais + M21–M24 dinâmicos + M85).
+  3. **F-03 (versão):** fonte única **v5.0** em `henke_cli.py`, `cli_pipeline.py`, `mission_classifier.py`, `pyproject.toml`, `docs/BRIDGES.md`, `CONFIG.json`, `MAPA.md`, instaladores e docstrings de 19 módulos.
+  4. **F-04 (eixos):** `human_approval` (`pending|approved|not_required`) separado de `review_status` (só Goldfish); `record_gate` minta `goldfish_certified` somente com portão físico `goldfish_review` exit 0 + tríade — atestação manual nunca certifica (provado em smoke test).
+  5. **F-05 (evidência):** `exec_log`/`LEDGER` gravam `args` verbatim, `cwd`, `shell`, `executavel_resolvido`, `argv_resolvido`, `snapshot` — fórmula da cadeia inalterada (compat).
+  6. **F-06 (custódia):** `repo_identity()` = root commit git → CONFIG.json → path; tips/sidecars chaveados por conteúdo com dual-write/dual-read de migração. Cópia isolada herda âncoras (smoke: `git:d387…` idêntico nos dois caminhos); cross-repo segue bloqueado.
+  7. **F-07 (modo imposto):** `henke exec --mode ANALISAR` (ou `HENKE_MODE`) recusa exit 2 com evidência dentro do repo; defaults honram `HENKE_STATE_DIR`; novo `henke audit-copy --out <dir>` materializa a cópia congelada com manifesto `tree_sha256`.
+  8. **F-09+V-02:** `sanitized_child_env` reintroduz `PATHEXT`/`ComSpec` com defaults do SO (install.ps1 resolvia `python`); testes de install com retry só para WinError 8/1455; `except: pass` do `derive_run_outcome` trocado por erro registrado na run.
+- **Evidência:** hazard 0 achados · assertless 0/668 · validate_skills 58/58 · canários 85/85 · smoke F-04/F-06/F-07 verde.
+- **Próximos Passos:** suíte completa em background; revisão adversarial do diff.
+
 ## [2026-10-30 00:41] — Inicialização de Governança e Setup de Memória (Dogfooding Henke)
 - **Autor:** Engenheiro de Execução Suíte Henke
 - **Fase:** Setup & Baseline de Custódia (Fase 1 / Mega-Sprint 360)

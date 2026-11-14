@@ -1,5 +1,5 @@
 @echo off
-rem henke.cmd - wrapper Windows para a CLI global da Suite Henke (v4.0).
+rem henke.cmd - wrapper Windows para a CLI global da Suite Henke (v5.0).
 rem Resolve henke\henke_cli.py ao lado do bin\; no wheel os scripts vivem
 rem em site-packages - cai no modulo instalado.
 setlocal

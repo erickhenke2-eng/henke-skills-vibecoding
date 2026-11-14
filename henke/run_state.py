@@ -2,7 +2,7 @@
 """
 run_state.py — Máquina de Estados determinística de execução (.henke/runs/<run_id>.json).
 
-Implementa o contrato mecânico do PROTOCOLO v4.0 (§2):
+Implementa o contrato mecânico do PROTOCOLO v5.0 (§2):
 - `outcome` ('verified' | 'failed' | 'blocked') é SEMPRE derivado dos portões executados,
   das emendas de escopo justificadas e do status de aprovação humana.
 - Rejeita `outcome: "verified"` declarado manualmente quando a derivação mecânica
@@ -59,6 +59,7 @@ from henke.rs_custody import (  # noqa: E402
     _exec_tip_path,
     _load_evidence_manifest,
     amend_anchor_fields,
+    human_approval_of,
     load_anchor_sidecar,
     load_exec_tip,
     record_exec_tip,

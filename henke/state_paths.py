@@ -1,4 +1,4 @@
-"""state_paths.py — resolução do diretório de estado Henke (PROTOCOLO v4.0, Wave 7).
+"""state_paths.py — resolução do diretório de estado Henke (PROTOCOLO v5.0, Wave 7).
 
 `HENKE_STATE_DIR`, quando definido como caminho absoluto, redireciona `.henke` para
 auditoria e testes. Sem ele, o estado fica em `<repo>/.henke`. Um override relativo
@@ -116,5 +116,17 @@ def sanitized_child_env(repo_root: Path | None = None) -> dict:
     # executa dentro do custodiante. Injeta aqui: uma linha cobre todos os
     # chamadores.
     env["NoDefaultCurrentDirectoryInExePath"] = "1"
+    if os.name == "nt":
+        # F-09: PATHEXT/ComSpec são variáveis de RESOLUÇÃO do SO, não
+        # loader-hooks — removê-las quebrava filhos legítimos (install.ps1
+        # não achava `python`; cmd não resolvia .exe). Reintroduz os defaults
+        # do SO: substituímos, não preservamos — nenhuma extensão/caminho
+        # injetado sobrevive à escova.
+        env.setdefault("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+        _sysroot = env.get("SystemRoot") or os.environ.get("SystemRoot")
+        env.setdefault(
+            "ComSpec",
+            str(Path(_sysroot) / "System32" / "cmd.exe") if _sysroot else "cmd.exe",
+        )
     return env
 

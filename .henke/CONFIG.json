@@ -1,5 +1,5 @@
 {
-  "versao_protocolo": "4.0",
+  "versao_protocolo": "5.0",
   "stack": "Python 3.12 (unittest) + Shell Scripts (PowerShell/Bash) + Agent Skills Spec (SKILL.md YAML)",
   "economia_tokens": {
     "caveman": "auto",

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-mission_classifier.py — Classificador de Missão e Pontes Multi-Framework (PROTOCOLO v4.0 / Wave 6 R1).
+mission_classifier.py — Classificador de Missão e Pontes Multi-Framework (PROTOCOLO v5.0 / Wave 6 R1).
 
 Detecta a stack tecnológica e linguagens do repositório inspecionado para disparar
 portões mecânicos e testes exclusivamente para as tecnologias ativas, ignorando
@@ -605,7 +605,7 @@ def prompt_unconfigured_stack(
     confirmed = ans.lower() in ("s", "sim", "y", "yes")
 
     # Load or initialize CONFIG.json
-    cfg_data: dict[str, Any] = {"versao_protocolo": "4.0", "stacks": {}}
+    cfg_data: dict[str, Any] = {"versao_protocolo": "5.0", "stacks": {}}
     if config_p.is_file():
         try:
             loaded = json.loads(config_p.read_text(encoding="utf-8"))

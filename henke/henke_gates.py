@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-henke_gates.py — Executor mecânico de portões da Suíte Henke (PROTOCOLO v4.0, proposta M3).
+henke_gates.py — Executor mecânico de portões da Suíte Henke (PROTOCOLO v5.0, proposta M3).
 
 Hoje cada portão roda isolado via `henke gate <nome>` e o loop de reparo é apenas
 prosa. Este módulo executa uma LISTA de portões em ordem, coleta evidência mecânica

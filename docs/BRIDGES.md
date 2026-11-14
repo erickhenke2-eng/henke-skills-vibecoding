@@ -1,6 +1,6 @@
 # Guia de Pontes Multi-Framework e Extensibilidade (`docs/BRIDGES.md`)
 
-Este documento especifica a arquitetura do **Classificador de Missão e Pontes Multi-Framework (Henke Toolkit Wave 6 / PROTOCOLO v4.0)** e fornece o manual técnico completo para desenvolvedores e equipes adaptarem as detecções, registrarem novas linguagens e customizarem os portões mecânicos e test runners do toolkit.
+Este documento especifica a arquitetura do **Classificador de Missão e Pontes Multi-Framework (Henke Toolkit Wave 6 / PROTOCOLO v5.0)** e fornece o manual técnico completo para desenvolvedores e equipes adaptarem as detecções, registrarem novas linguagens e customizarem os portões mecânicos e test runners do toolkit.
 
 ---
 
@@ -49,7 +49,7 @@ O arquivo `.henke/CONFIG.json` armazena o estado das stacks e as preferências d
 ```json
 {
   "$schema": "https://raw.githubusercontent.com/henke-toolkit/schemas/v4.0/config.schema.json",
-  "versao_protocolo": "4.0",
+  "versao_protocolo": "5.0",
   "stacks": {
     "python": {
       "enabled": true,

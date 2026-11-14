@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-henke_router.py — Roteador determinístico de catálogo da Suíte Henke (PROTOCOLO v4.0).
+henke_router.py — Roteador determinístico de catálogo da Suíte Henke (PROTOCOLO v5.0).
 
 Inspirado na disciplina do `nvidia-skill-finder` (NVIDIA/skills):
 - Lê os `SKILL.md` como fonte única da verdade (`description`, `## 2. Ponto de Partida`

@@ -60,36 +60,61 @@ def events_path(repo_root: Path | str) -> Path:
 
 def _tip_path(repo_root: Path | str) -> Path:
     """Âncora local da ponta do events.jsonl — mesma família de
-    exec-tips (fora do repo, chaveada por path do repo)."""
+    exec-tips (fora do repo, chaveada por identidade de conteúdo do repo:
+    root commit / CONFIG.json, com caminho só como último recurso — F-06)."""
     try:
         from henke.run_state import _config_dir
+        from henke.rs_custody import _legacy_repo_key, _repo_anchor_key
     except ImportError:
         from run_state import _config_dir  # type: ignore[no-redef]
-    repo_key = hashlib.sha256(
-        str(Path(repo_root).resolve()).encode("utf-8")).hexdigest()[:32]
-    return _config_dir() / "events-tips" / f"{repo_key}.json"
+        from rs_custody import _legacy_repo_key, _repo_anchor_key  # type: ignore[no-redef]
+    return _config_dir() / "events-tips" / f"{_repo_anchor_key(repo_root)}.json"
+
+
+def _tip_path_legacy(repo_root: Path | str) -> Path:
+    try:
+        from henke.run_state import _config_dir
+        from henke.rs_custody import _legacy_repo_key
+    except ImportError:
+        from run_state import _config_dir  # type: ignore[no-redef]
+        from rs_custody import _legacy_repo_key  # type: ignore[no-redef]
+    return _config_dir() / "events-tips" / f"{_legacy_repo_key(repo_root)}.json"
 
 
 def _record_tip(repo_root: Path | str, tip: str) -> None:
     from henke.run_state import _atomic_write_json
-    p = _tip_path(repo_root)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    _atomic_write_json(p, {
+    try:
+        from henke.rs_custody import repo_identity
+    except ImportError:
+        try:
+            from rs_custody import repo_identity  # type: ignore[no-redef]
+        except ImportError:
+            repo_identity = None  # type: ignore[assignment]
+    payload = {
         "repo": str(Path(repo_root).resolve()),
+        "repo_identity": repo_identity(repo_root) if repo_identity else None,
         "tip": tip,
         "updated_at": _now_iso(),
-    })
+    }
+    # F-06: dual-write — identidade serve cópias isoladas; caminho legado
+    # mantém leitores antigos consistentes durante a migração.
+    for p in {_tip_path(repo_root), _tip_path_legacy(repo_root)}:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write_json(p, dict(payload))
 
 
 def load_tip(repo_root: Path | str) -> str | None:
-    p = _tip_path(repo_root)
-    if not p.is_file():
-        return None
-    try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-        return str(data.get("tip")) if data.get("tip") else None
-    except (OSError, json.JSONDecodeError, AttributeError):
-        return None
+    for p in (_tip_path(repo_root), _tip_path_legacy(repo_root)):
+        if not p.is_file():
+            continue
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            tip = str(data.get("tip")) if data.get("tip") else None
+            if tip:
+                return tip
+        except (OSError, json.JSONDecodeError, AttributeError):
+            continue
+    return None
 
 
 def _iter_events(path: Path):

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-a11y_scan.py — Portão mecânico standalone de acessibilidade e anti-cheat .sr-only (PROTOCOLO v4.0, §4).
+a11y_scan.py — Portão mecânico standalone de acessibilidade e anti-cheat .sr-only (PROTOCOLO v5.0, §4).
 
 Escaneia arquivos de interface (.html, .tsx, .jsx, .vue, .svelte) caçando:
   1. A11Y-SR-ONLY-DUPLICATE: `.sr-only` / `.visually-hidden` vazio ou duplicando texto visível

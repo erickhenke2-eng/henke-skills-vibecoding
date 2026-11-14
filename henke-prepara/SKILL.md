@@ -62,7 +62,7 @@ Crie a pasta `.henke/` na raiz do projeto (se não existir) com os 4 artefatos f
 4. **`.henke/CONFIG.json`** (Configurações do Runtime Henke):
    ```json
    {
-     "versao_protocolo": "3.1.1",
+     "versao_protocolo": "5.0",
      "stack": "detectada automaticamente",
      "economia_tokens": {
        "caveman": "auto",

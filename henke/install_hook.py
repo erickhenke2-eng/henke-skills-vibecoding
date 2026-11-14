@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-install_hook.py — Instalador nativo de hook Git de 1 comando (PROTOCOLO v4.0 - Wave 6 / R2).
+install_hook.py — Instalador nativo de hook Git de 1 comando (PROTOCOLO v5.0 - Wave 6 / R2).
 
 Permite instalar pre-commit hooks compatíveis com Windows (Git Bash / MSYS2 / sh.exe)
 e ambientes POSIX com descoberta dinâmica do diretório de hooks via `git rev-parse --git-path hooks`.

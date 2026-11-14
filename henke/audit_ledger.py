@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Portão Mecânico de Auditoria do Ledger Executável (PROTOCOLO v4.0, §6 e §10).
+Portão Mecânico de Auditoria do Ledger Executável (PROTOCOLO v5.0, §6 e §10).
 Inspeciona comandos executados contra denylist de risco, verifica resolução
 de scripts efetivos, valida evidência criptográfica (`exec_log.jsonl`) e
 barra vitória por tautologia (0 testes descobertos).
