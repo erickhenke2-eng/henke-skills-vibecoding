@@ -349,3 +349,22 @@ class TestWave7HookFlags(unittest.TestCase):
     def test_static_template_strict(self):
         from henke.install_hook import HOOK_SCRIPT_TEMPLATE
         self.assertIn("--staged --no-cache --full", HOOK_SCRIPT_TEMPLATE)
+
+
+class TestProtoSandboxHook(unittest.TestCase):
+    def test_live_hook_blocks_henke_proto_in_staged_commit(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            _init_git_repo(repo)
+            ok, msg = install_hook(repo)
+            self.assertTrue(ok, msg)
+            proto = repo / "x" / "__henke_proto__" / "demo.py"
+            proto.parent.mkdir(parents=True)
+            proto.write_text("print('proto')\n", encoding="utf-8")
+            subprocess.run(["git", "add", "x/__henke_proto__/demo.py"], cwd=str(repo), check=True, capture_output=True)
+            res = subprocess.run(
+                ["git", "commit", "-m", "proto nao pode entrar"],
+                cwd=str(repo), capture_output=True, text=True,
+                encoding="utf-8", errors="replace")
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("PROTO-SANDBOX-STAGED", (res.stdout or "") + (res.stderr or ""))

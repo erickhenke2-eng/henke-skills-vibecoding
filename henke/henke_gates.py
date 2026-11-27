@@ -87,7 +87,7 @@ except Exception:  # pragma: no cover - fallback subprocess
 MAX_REWORK = 2  # máximo de ciclos de reparo do loop M3 (contrato público)
 
 _STDERR_TAIL_CHARS = 4000
-_GATES_COM_REPO_ARG = ("hazard", "a11y")
+_GATES_COM_REPO_ARG = ("hazard", "a11y", "ui-craft")
 # Portões que consomem artefatos gerados (ratchet←metrics TSV, fence←edges.json):
 # o cmd resolvido aponta para gate_pipeline.py (coletor→portão), mas o id
 # canônico continua sendo o do portão real — mandatory_gates casa com a matriz.

@@ -15,7 +15,11 @@ Arquitetura de 2 passes por arquivo (alinhada com swe-2-max):
       * UNBOUNDED-CONCURRENCY (`Promise.all`/`asyncio.gather` disparando `exec`/`spawn`/`ffmpeg` sem semáforo)
       * UNSAFE-DESERIALIZE (`eval(`, `new Function(`, `pickle.loads(`, `yaml.load(` sem `SafeLoader`)
       * XSS-RAW-HTML (`dangerouslySetInnerHTML`, `.innerHTML =`, `v-html=`, `{@html` sem sanitizador)
-      * ELECTRON-INSECURE-CONFIG (`nodeIntegration: true`, `contextIsolation: false`)
+      * ELECTRON-INSECURE-CONFIG (`nodeIntegration: true`, `contextIsolation: false`, `sandbox: false`,
+        `webSecurity: false`, `allowRunningInsecureContent: true`, `enableRemoteModule: true`, `experimentalFeatures: true`)
+      * ELECTRON-DEVTOOLS-PROD (`openDevTools()` sem guarda explícita de ambiente/desenvolvimento)
+      * DESKTOP-WILDCARD-BIND (listen/bind/serve local em wildcard IPv4)
+      * CLIENT-LICENSE-TRUST (flags de licença/entitlement confiadas a Web Storage ou env pública do renderer)
   - Pass 2 (texto RAW com comentários removidos via `tokenize` em `.py` e `mask_comments_only` em C-like):
       * HARDCODED-SECRET (chaves reais `sk-`, `ghp_`, `AKIA` != EXAMPLE, `AIza`, `PRIVATE KEY`, ou `VITE_`/`NEXT_PUBLIC_` expondo segredo)
       * URL-CRED (`https://user:pass@host`)
@@ -326,7 +330,194 @@ _XSS_HTML_RE = re.compile(
 # Decoy-token: `let sanitize;` não isenta — a regra exige a CHAMADA do
 # sanitizador (banca v7 — A8).
 _SANITIZER_RE = re.compile(r"(?i)\b(?:DOMPurify|sanitize|escapeHtml)[\w$.]*\s*\(")
-_ELECTRON_INSEC_RE = re.compile(r"\bnodeIntegration\s*:\s*true\b|\bcontextIsolation\s*:\s*false\b")
+_ELECTRON_INSEC_RE = re.compile(
+    r"\bnodeIntegration\s*:\s*true\b|\bcontextIsolation\s*:\s*false\b"
+    r"|\bsandbox\s*:\s*false\b|\bwebSecurity\s*:\s*false\b"
+    r"|\ballowRunningInsecureContent\s*:\s*true\b|\benableRemoteModule\s*:\s*true\b"
+    r"|\bexperimentalFeatures\s*:\s*true\b"
+)
+_ELECTRON_QUOTED_PREF_RE = re.compile(
+    r"(?P<quote>['\"])(?P<key>nodeIntegration|contextIsolation|sandbox|webSecurity|"
+    r"allowRunningInsecureContent|enableRemoteModule|experimentalFeatures)(?P=quote)"
+    r"(?P<assignment>\s*:\s*(?:true|false)\b)"
+)
+
+# Wave 9 — hardening desktop defensivo. As regras abaixo são conservadoras,
+# determinísticas e suppressíveis individualmente por `hazard-ok: RULE — motivo`.
+_ELECTRON_UI_EXTS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".vue", ".svelte"}
+_DEVTOOLS_CALL_RE = re.compile(r"(?<![\w$.])(?:[\w$]+\s*(?:\?\.|\.)\s*)*openDevTools\s*\(")
+_DEVTOOLS_IF_RE = re.compile(r"\bif\s*\(")
+_DEVTOOLS_DEV_TEST_RE = re.compile(
+    r"(?:!\s*(?:\w+\s*\.\s*)?app\s*\.\s*isPackaged"
+    r"|(?:\w+\s*\.\s*)?app\s*\.\s*isPackaged\s*={2,3}\s*false"
+    r"|(?:process\s*\.\s*env\s*\.\s*)?NODE_ENV\s*={2,3}\s*['\"]development['\"]"
+    r"|import\s*\.\s*meta\s*\.\s*env\s*\.\s*(?:DEV|MODE\s*={2,3}\s*['\"]development['\"])"
+    r"|isDev|devMode)"
+)
+_DEVTOOLS_CONDITION_TOKEN_RE = re.compile(
+    r"[()[\]{}]|&&|\?\.|={2,3}|!={1,2}|[<>]=|[|?,:;=]|(?<![\w$.])yield(?![\w$])"
+)
+_DEVTOOLS_PROD_TEST_RE = re.compile(
+    r"(?:\w+\s*\.\s*)?app\s*\.\s*isPackaged(?:\s*={2,3}\s*true)?"
+    r"|(?:process\s*\.\s*env\s*\.\s*)?NODE_ENV\s*(?:!={1,2}\s*['\"]development['\"]"
+    r"|={2,3}\s*['\"]production['\"])"
+    r"|!\s*(?:import\s*\.\s*meta\s*\.\s*env\s*\.\s*DEV|isDev|devMode)"
+)
+_DEVTOOLS_BARE_RETURN_RE = re.compile(r"return[ \t]*(?:;|(?=[\n}]))")
+_BRACE_RE = re.compile(r"[{}]")
+_ZERO_WIDE_HOST = "0" + ".0.0.0"
+_ZERO_WIDE_HOST_RE = re.compile(r"(?<=[\"'`])" + re.escape(_ZERO_WIDE_HOST) + r"(?=(?::\d+)?[\"'`])")
+_BIND_CALL_RE = re.compile(
+    r"(?i)\b(?:uvicorn\s*\.\s*run|(?:net|http)\s*\.\s*Listen(?:AndServe)?"
+    r"|listen|bind|serve)\s*\("
+)
+_LICENSE_STORAGE_READ_RE = re.compile(
+    r"\b(?:localStorage|sessionStorage)\s*\.\s*getItem\s*\(\s*['\"`]([^'\"`]+)['\"`]"
+)
+_LICENSE_STORAGE_PROP_RE = re.compile(
+    r"\b(?:localStorage|sessionStorage)\s*"
+    r"(?:\.\s*([A-Za-z_$][\w$]*)|\[\s*['\"`]([^'\"`]+)['\"`]\s*\])"
+)
+_LICENSE_STORAGE_WRITE_RE = re.compile(r"\s*=(?!=|>)")
+_LICENSE_ENV_RE = re.compile(
+    r"\b(import\s*\.\s*meta\s*\.\s*env|process\s*\.\s*env)\s*"
+    r"(?:\.\s*([A-Za-z_$][\w$]*)|\[\s*['\"`]([^'\"`]+)['\"`]\s*\])"
+)
+_LICENSE_PUBLIC_ENV_PREFIX_RE = re.compile(r"(?i)^(?:VITE_|NEXT_PUBLIC_|PUBLIC_|REACT_APP_)")
+_RISKY_LICENSE_KEYS = frozenset({
+    "ispro", "licensevalid", "ispremium", "plantype", "ispaid",
+    "licenseactive", "licensestatus", "licensed", "islicensed",
+    "subscriptionactive", "subscriptionstatus", "entitlementstatus",
+    "userplan", "plantier", "proplan", "premiumplan",
+})
+
+
+def _license_key_normalized(name: str) -> str:
+    """Normaliza chaves de entitlement removendo pontuação e prefixos públicos."""
+    n = re.sub(r"[^a-z0-9]", "", name.lower())
+    changed = True
+    while changed:
+        changed = False
+        for prefix in ("vite", "nextpublic", "public", "reactapp"):
+            if n.startswith(prefix) and len(n) > len(prefix):
+                n = n[len(prefix):]
+                changed = True
+    return n
+
+
+def _is_risky_license_key(name: str) -> bool:
+    return _license_key_normalized(name) in _RISKY_LICENSE_KEYS
+
+
+def _devtools_same_scope_after(masked: str, start: int) -> list[tuple[int, int]]:
+    """Encerra no bloco atual e ignora os corpos dos blocos filhos."""
+    ranges: list[tuple[int, int]] = []
+    for brace in _BRACE_RE.finditer(masked, start):
+        if brace.start() < start:
+            continue
+        ranges.append((start, brace.start()))
+        if brace[0] == "}":
+            return ranges
+        close = _pg._brace_end(masked, brace.start())
+        if close == -1:
+            break
+        start = close + 1
+    return []
+
+
+def _devtools_has_development_guard(masked: str, condition: str) -> bool:
+    closing = {"(": ")", "[": "]", "{": "}"}
+    stack: list[tuple[str, int]] = []
+    group_ends: dict[int, int] = {}
+    for token in _DEVTOOLS_CONDITION_TOKEN_RE.finditer(masked):
+        char = token[0]
+        if char in closing:
+            stack.append((closing[char], token.start()))
+        elif char in (")", "]", "}"):
+            if not stack or stack[-1][0] != char:
+                return False
+            _, start = stack.pop()
+            group_ends[start] = token.start()
+    if stack:
+        return False
+
+    def unwrap(start: int, end: int) -> tuple[int, int]:
+        while start < end:
+            while start < end and condition[start].isspace():
+                start += 1
+            while start < end and condition[end - 1].isspace():
+                end -= 1
+            if group_ends.get(start) != end - 1 or condition[start] != "(":
+                break
+            start, end = start + 1, end - 1
+        return start, end
+
+    def split_conjuncts(start: int, end: int) -> list[tuple[int, int]]:
+        parts: list[tuple[int, int]] = []
+        cursor = start
+        while token := _DEVTOOLS_CONDITION_TOKEN_RE.search(masked, cursor, end):
+            position = token.start()
+            cursor = token.end()
+            if position in group_ends:
+                cursor = group_ends[position] + 1
+            elif token[0] == "&&":
+                parts.append(unwrap(start, position))
+                start = cursor
+            elif token[0] in ("|", "?", ",", ":", ";", "=", "yield"):
+                return []
+        parts.append(unwrap(start, end))
+        return parts
+
+    pending = [unwrap(0, len(condition))]
+    while pending:
+        start, end = pending.pop()
+        if _DEVTOOLS_DEV_TEST_RE.fullmatch(condition, start, end):
+            return True
+        conjuncts = split_conjuncts(start, end)
+        if len(conjuncts) > 1 and all(lo < hi for lo, hi in conjuncts):
+            pending.extend(conjuncts)
+    return False
+
+
+def _devtools_guarded_ranges(masked: str, no_comments: str) -> list[tuple[int, int]]:
+    ranges: list[tuple[int, int]] = []
+    for guard in _DEVTOOLS_IF_RE.finditer(masked):
+        close = _pg._paren_end(masked, guard.end() - 1)
+        if close == -1:
+            continue
+        condition = no_comments[guard.end():close]
+        development = _devtools_has_development_guard(masked[guard.end():close], condition)
+        production = _DEVTOOLS_PROD_TEST_RE.fullmatch(condition.strip())
+        if not (development or production):
+            continue
+        body = re.compile(r"\s*([^\s])").match(masked, close + 1)
+        if body is None:
+            continue
+        start = body.start(1)
+        block = body[1] == "{"
+        end = _pg._brace_end(masked, start) if block else _stmt_end_offset(masked, start)
+        if development and end != -1:
+            ranges.append((start, end))
+        # Exige posição de instrução, evitando tomar um `if` sem chaves
+        # subordinado a outra condição como saída incondicional do escopo.
+        if not production or not masked[:guard.start()].rstrip().endswith(("{", "}", ";")):
+            continue
+        if block and end != -1 and re.fullmatch(r"\s*return\s*;?\s*", masked[start + 1:end]):
+            ranges.extend(_devtools_same_scope_after(masked, end + 1))
+        elif not block and (early_return := _DEVTOOLS_BARE_RETURN_RE.match(masked, start)):
+            ranges.extend(_devtools_same_scope_after(masked, early_return.end()))
+    return ranges
+
+
+def _devtools_call_guarded(masked: str, no_comments: str, start: int,
+                           ranges: list[tuple[int, int]]) -> bool:
+    if any(lo <= start < hi for lo, hi in ranges):
+        return True
+    statement = max(masked.rfind(mark, 0, start) for mark in "\n;{}") + 1
+    prefix = masked[statement:start].rstrip()
+    return prefix.endswith("&&") and _devtools_has_development_guard(
+        prefix[:-2], no_comments[statement:statement + len(prefix) - 2]
+    )
 
 # Regras Wave 2.5: Multi-Cloud (AWS/GCP/Cloudflare/Docker) & Pentest Red Team
 _CLOUD_IAM_WILDCARD_RE = re.compile(
@@ -561,6 +752,8 @@ def _load_manifest_pairs(m_path: Path) -> set[tuple[str, str]]:
     if key not in _MANIFEST_CACHE:
         try:
             data = json.loads(m_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                data = data.get("exemptions", [])
             exempts = set()
             for item in data if isinstance(data, list) else []:
                 f = item.get("file", "").replace("\\", "/").strip()
@@ -1256,6 +1449,62 @@ def scan_file(path: Path, extra_exts: set | None = None,
         lineno = masked.count("\n", 0, m.start()) + 1
         add("ELECTRON-INSECURE-CONFIG", lineno, f"line:{lineno}", f"insecure Electron webPreferences ({m.group(0).strip()})")
 
+    if ext in _ELECTRON_UI_EXTS:
+        for pref in _ELECTRON_QUOTED_PREF_RE.finditer(no_comments):
+            # O lexer mascara a chave, mas deixa os dois-pontos e o booleano no código.
+            assignment = pref["assignment"]
+            if (masked[pref.start("assignment"):pref.end()] == assignment
+                    and _ELECTRON_INSEC_RE.fullmatch(pref["key"] + assignment)):
+                lineno = masked.count("\n", 0, pref.start()) + 1
+                add("ELECTRON-INSECURE-CONFIG", lineno, f"line:{lineno}", f"insecure Electron webPreferences ({pref[0]})")
+
+    # Wave 9 — DevTools precisa estar sob uma condição de desenvolvimento.
+    if ext in _ELECTRON_UI_EXTS and (dev_calls := list(_DEVTOOLS_CALL_RE.finditer(masked))):
+        guarded_ranges = _devtools_guarded_ranges(masked, no_comments)
+        for m_dev in dev_calls:
+            lineno = masked.count("\n", 0, m_dev.start()) + 1
+            close = _pg._paren_end(masked, m_dev.end() - 1)
+            if (close != -1 and m_dev[0].startswith("openDevTools")
+                    and masked[close + 1:].lstrip().startswith((":", "{"))):
+                continue  # declaração de método/tipo, não invocação
+            if not _devtools_call_guarded(masked, no_comments, m_dev.start(), guarded_ranges):
+                add("ELECTRON-DEVTOOLS-PROD", lineno, f"line:{lineno}",
+                    "openDevTools() without explicit development/environment guard")
+
+    # Wave 9 — o endereço deve aparecer nos argumentos da chamada de rede.
+    for bind in _BIND_CALL_RE.finditer(masked):
+        if (close := _pg._paren_end(masked, bind.end() - 1)) == -1:
+            continue
+        if match := _ZERO_WIDE_HOST_RE.search(no_comments, bind.end(), close):
+            lineno = no_comments.count("\n", 0, match.start()) + 1
+            add("DESKTOP-WILDCARD-BIND", lineno, f"line:{lineno}",
+                "local desktop/server socket bound to wildcard 0.0.0.0; prefer loopback unless exposure is intentional")
+
+    # Confirma o início da leitura no código e extrai a chave da visão com literais.
+    for m_lic in _LICENSE_STORAGE_READ_RE.finditer(no_comments):
+        key = m_lic.group(1)
+        if not masked[m_lic.start()].isspace() and _is_risky_license_key(key):
+            lineno = no_comments.count("\n", 0, m_lic.start()) + 1
+            add("CLIENT-LICENSE-TRUST", lineno, f"line:{lineno}",
+                f"client-controlled entitlement key '{key}' read from renderer storage")
+    for m_prop in _LICENSE_STORAGE_PROP_RE.finditer(no_comments):
+        prop = m_prop.group(1) or m_prop.group(2)
+        if (not masked[m_prop.start()].isspace() and _is_risky_license_key(prop)
+                and not _LICENSE_STORAGE_WRITE_RE.match(no_comments, m_prop.end())):
+            lineno = no_comments.count("\n", 0, m_prop.start()) + 1
+            add("CLIENT-LICENSE-TRUST", lineno, f"line:{lineno}",
+                f"client-controlled entitlement property '{prop}' read from renderer storage")
+    for m_env in _LICENSE_ENV_RE.finditer(no_comments):
+        env_base, env_key = m_env.group(1), (m_env.group(2) or m_env.group(3) or "")
+        if not env_key or masked[m_env.start()].isspace():
+            continue
+        if env_base.startswith("process") and not _LICENSE_PUBLIC_ENV_PREFIX_RE.match(env_key):
+            continue  # env Node privada de backend não é evidência de trust no renderer
+        if _is_risky_license_key(env_key):
+            lineno = no_comments.count("\n", 0, m_env.start()) + 1
+            add("CLIENT-LICENSE-TRUST", lineno, f"line:{lineno}",
+                f"renderer-public environment entitlement flag '{env_key}' trusted by client")
+
     if legacy_file_scope:
         if not _SANITIZER_RE.search(no_comments):
             for m in _XSS_HTML_RE.finditer(masked):
@@ -1455,16 +1704,46 @@ def _check_env_committed(target: Path) -> list[tuple[str, str, str, str]]:
     return out
 
 
+def _load_scan_excludes(target: Path, extra_excludes: list[str] | None = None) -> list[str]:
+    excludes = list(extra_excludes or [])
+    curr = target.resolve() if target.is_dir() else target.resolve().parent
+    for p in [curr, *curr.parents]:
+        f = p / ".henke" / "scan-excludes"
+        if f.is_file():
+            try:
+                for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+                    s = line.strip()
+                    if s and not s.startswith("#"):
+                        excludes.append(s)
+                break
+            except Exception:
+                pass
+    return excludes
+
+
+def _is_excluded(rel_str: str, excludes: list[str]) -> bool:
+    rel_norm = rel_str.replace("\\", "/").strip("/")
+    for pat in excludes:
+        p_clean = pat.strip("/").replace("\\", "/")
+        if fnmatch.fnmatch(rel_norm, p_clean) or fnmatch.fnmatch(rel_norm, f"{p_clean}/*") or fnmatch.fnmatch(rel_norm, f"*/{p_clean}/*"):
+            return True
+        if p_clean in rel_norm.split("/"):
+            return True
+    return False
+
+
 def scan_path(target: Path, dist_mode: bool = False,
               legacy_file_scope: bool = False,
               fixtures_manifest: Path | None = None,
-              suppressed_log: list[tuple[str, str, int, str]] | None = None
+              suppressed_log: list[tuple[str, str, int, str]] | None = None,
+              excludes: list[str] | None = None
               ) -> tuple[int, list[tuple[str, str, str, str]], int]:
     """Escaneia arquivo ou diretório. Retorna (files_scanned, findings, oversize_skipped).
     `dist_mode` amplia extensões para bundles compilados (.js/.mjs/.cjs/.map/.html/.json)
     e eleva o teto para 8MB por arquivo."""
     if not target.exists():
         return 0, [], 0
+    all_excludes = _load_scan_excludes(target, excludes)
     if target.is_file():
         sc, fnd, ov = scan_file(target, DIST_EXTS if dist_mode else None,
                                 DIST_MAX_FILE_BYTES if dist_mode else MAX_FILE_BYTES,
@@ -1478,13 +1757,29 @@ def scan_path(target: Path, dist_mode: bool = False,
     oversize = 0
     all_findings.extend(_check_env_committed(target))
 
+    target_res = target.resolve()
     for dirpath, dirnames, filenames in os.walk(target):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         dirnames[:] = [d for d in dirnames
                        if not _is_reparse_dir(Path(dirpath) / d)]
+        if all_excludes:
+            dirnames[:] = [
+                d for d in dirnames
+                if not _is_excluded(
+                    str((Path(dirpath) / d).resolve().relative_to(target_res)),
+                    all_excludes
+                )
+            ]
 
         for fn in sorted(filenames):
             p = Path(dirpath) / fn
+            if all_excludes:
+                try:
+                    rel_p = str(p.resolve().relative_to(target_res))
+                    if _is_excluded(rel_p, all_excludes):
+                        continue
+                except ValueError:
+                    pass
             if p.suffix.lower() not in SCAN_EXTS and not (dist_mode and p.suffix.lower() in DIST_EXTS) and not _is_config_file(p):
                 continue
             sc, fnd, ov = scan_file(p, DIST_EXTS if dist_mode else None,
@@ -1511,6 +1806,8 @@ def main() -> None:
     ap.add_argument("--allow-oversize", action="store_true",
                     help="Aceita EXPLICITAMENTE a lacuna de cobertura de arquivos pulados "
                          "por tamanho/legibilidade (oversize). Sem a flag, oversize>0 -> exit 2.")
+    ap.add_argument("--exclude", action="append", default=[],
+                    help="Padrões adicionais de exclusão")
     ap.add_argument("--json", action="store_true", help="Emite saída em JSON")
     try:
         args = ap.parse_args()
@@ -1538,7 +1835,8 @@ def main() -> None:
         sc, fnd, ov = scan_path(p, dist_mode=dist_mode,
                                 legacy_file_scope=args.legacy_file_scope,
                                 fixtures_manifest=args.fixtures_manifest,
-                                suppressed_log=suppressed_log)
+                                suppressed_log=suppressed_log,
+                                excludes=args.exclude)
         total_files += sc
         findings.extend(fnd)
         oversize += ov

@@ -1,0 +1,508 @@
+#!/usr/bin/env python3
+"""Wave 9 — provas focadas P1/P2/P3/P4/P6 em repositórios temporários."""
+from __future__ import annotations
+
+import io
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from henke.henke_router import route_request
+from henke.install_skills import inventory
+from henke.skills_manifest import SKILL_MANIFEST, expected_skill_count
+from henke.spec_drift import compute_spec_hash
+
+
+def run_cmd(args, cwd=None, env=None):
+    return subprocess.run(args, cwd=str(cwd or ROOT), capture_output=True,
+                          text=True, encoding="utf-8", errors="replace", timeout=90, env=env)
+
+
+def git(repo: Path, *args: str):
+    res = run_cmd(["git", *args], cwd=repo)
+    if res.returncode != 0:
+        raise AssertionError(f"git {' '.join(args)} falhou: {res.stderr}")
+    return res.stdout.strip()
+
+
+class TempRepo:
+    def __enter__(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name)
+        git(self.path, "init", "-q")
+        git(self.path, "config", "user.email", "wave9@example.test")
+        git(self.path, "config", "user.name", "Wave9")
+        (self.path / ".gitignore").write_text(".henke/gate-baseline.json\n", encoding="utf-8")
+        (self.path / "src").mkdir()
+        (self.path / "src" / "allowed.txt").write_text("base\n", encoding="utf-8")
+        (self.path / "docs" / "designs").mkdir(parents=True)
+        spec = self.path / "docs" / "designs" / "wave9.md"
+        spec.write_text(
+            "# Spec\n\n## 4. Escopo Declarado\n- src/allowed.txt\n",
+            encoding="utf-8")
+        self.spec = spec
+        git(self.path, "add", ".")
+        git(self.path, "commit", "-qm", "base")
+        self.head = git(self.path, "rev-parse", "HEAD")
+        return self
+
+    def __exit__(self, *exc):
+        self.tmp.cleanup()
+        return False
+
+
+class TestWave9Router(unittest.TestCase):
+    def test_compound_prototype_and_app_hardening_routing(self):
+        compound = route_request("crie o plano, audite e integre")
+        self.assertEqual(compound["mode"], "EXECUTAR")
+        proto = route_request("prototipa a tela")
+        self.assertEqual(proto["mode"], "EXECUTAR")
+        generic = route_request("jornada do usuário do app")
+        self.assertNotIn("henke-app-hardening", [s["name"] for s in generic["skills"]])
+        specific = route_request("monta hardening defensivo para app desktop híbrido com backend de licença")
+        self.assertEqual(specific["skills"][0]["name"], "henke-app-hardening")
+
+    def test_layout_estoura_is_not_destructive(self):
+        res = route_request("verifica onde o layout estoura")
+        self.assertFalse(res["requires_human_auth"])
+        destructive = route_request("estoura o banco de dados agora")
+        self.assertTrue(destructive["requires_human_auth"])
+
+
+class TestWave9Manifest(unittest.TestCase):
+    def test_manifest_count_disk_and_install_inventory(self):
+        self.assertEqual(expected_skill_count(), 61)
+        disk = {p.parent.name for p in ROOT.glob("henke-*/SKILL.md")}
+        self.assertEqual(disk, set(SKILL_MANIFEST))
+        rels = {p.as_posix() for p in inventory(ROOT)}
+        self.assertIn("henke/skills_manifest.py", rels)
+        self.assertIn("henke-ui-desktop/SKILL.md", rels)
+        self.assertIn("henke-ui-estresse/SKILL.md", rels)
+        self.assertIn("henke-app-hardening/SKILL.md", rels)
+
+
+class TestWave9ProtoSandbox(unittest.TestCase):
+    def test_proto_requires_allow_but_staged_always_blocks(self):
+        with TempRepo() as tr:
+            proto = tr.path / "experiments" / "__henke_proto__" / "demo.py"
+            proto.parent.mkdir(parents=True)
+            proto.write_text("print('proto')\n", encoding="utf-8")
+            sha = compute_spec_hash(tr.spec)
+            base = [sys.executable, str(ROOT / "henke" / "spec_drift.py"),
+                    "--repo", str(tr.path), "--spec", str(tr.spec),
+                    "--expected-hash", sha, "--against", tr.head]
+            denied = run_cmd(base)
+            self.assertEqual(denied.returncode, 1, denied.stderr)
+            self.assertIn("PROTO-SANDBOX-FORBIDDEN", denied.stderr)
+            allowed = run_cmd(base + ["--allow-proto", "--json"])
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
+            payload = json.loads(allowed.stdout)
+            self.assertEqual(payload["proto_sandbox_files"], ["experiments/__henke_proto__/demo.py"])
+            git(tr.path, "add", "experiments/__henke_proto__/demo.py")
+            staged = run_cmd(base + ["--staged-index", "--allow-proto"])
+            self.assertEqual(staged.returncode, 1, staged.stderr)
+            self.assertIn("PROTO-SANDBOX-STAGED", staged.stderr)
+            command = [
+                sys.executable, str(ROOT / "henke" / "henke_cli.py"),
+                "check", "--repo", str(tr.path), "--staged", "--allow-proto",
+            ]
+            standard_index = git(tr.path, "rev-parse", "--path-format=absolute", "--git-path", "index")
+            cli = run_cmd(command, env=dict(os.environ, GIT_INDEX_FILE=standard_index))
+            self.assertEqual(cli.returncode, 1, cli.stderr)
+            self.assertIn("PROTO-SANDBOX-STAGED", cli.stderr)
+
+    def test_check_refuses_an_unverifiable_staged_index_configuration(self):
+        with TempRepo() as tr:
+            command = [
+                sys.executable, str(ROOT / "henke" / "henke_cli.py"),
+                "check", "--repo", str(tr.path), "--staged",
+            ]
+            canonical = Path(git(tr.path, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+            alternative = canonical.with_name("custom-index.lock")
+            alternative.write_bytes(canonical.read_bytes())
+            for index in (alternative, canonical.with_suffix(".lock")):
+                with self.subTest(index=index.name):
+                    cli = run_cmd(command, env=dict(os.environ, GIT_INDEX_FILE=str(index)))
+                    self.assertEqual(cli.returncode, 1, cli.stdout + cli.stderr)
+                    self.assertIn("STAGED-INDEX-UNSUPPORTED", cli.stderr)
+
+    def test_staged_hazard_scan_uses_manifest_from_the_same_snapshot(self):
+        with TempRepo() as tr:
+            fixture = tr.path / "src" / "fixture.py"
+            fixture.write_text("answer = 42\n", encoding="utf-8")
+            with tr.spec.open("a", encoding="utf-8") as spec:
+                spec.write("- src/fixture.py\n")
+                spec.write("- evals/hazard_fixtures_manifest.json\n")
+            manifest = tr.path / "evals" / "hazard_fixtures_manifest.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(json.dumps({
+                "exemptions": [{
+                    "file": "src/fixture.py",
+                    "rule": "SHELL-INJECTION",
+                    "reason": "isolated fixture for staged snapshot regression",
+                }],
+            }), encoding="utf-8")
+            git(tr.path, "add", "docs/designs/wave9.md", "src/fixture.py",
+                "evals/hazard_fixtures_manifest.json")
+            git(tr.path, "commit", "-qm", "Add staged hazard fixture baseline")
+
+            fixture.write_text(
+                "import subprocess\n"
+                "subprocess.run([\"echo\", value], shell=True)\n",
+                encoding="utf-8",
+            )
+            git(tr.path, "add", "src/fixture.py")
+
+            import henke.cli_check as cli_check
+            from contextlib import nullcontext, redirect_stderr, redirect_stdout
+            from unittest.mock import patch
+
+            def check(*, suite_root=None):
+                stdout, stderr = io.StringIO(), io.StringIO()
+                patcher = (patch.object(cli_check, "SUITE_ROOT", suite_root)
+                           if suite_root is not None else nullcontext())
+                with patcher, redirect_stdout(stdout), redirect_stderr(stderr):
+                    code = cli_check._cmd_check(
+                        tr.path,
+                        spec_path="docs/designs/wave9.md",
+                        full=True,
+                        no_cache=True,
+                        staged=True,
+                        expected_hash=compute_spec_hash(tr.spec),
+                    )
+                return code, stdout.getvalue() + stderr.getvalue()
+
+            # An external repository's otherwise regular manifest is ignored.
+            external_code, external_output = check()
+            self.assertEqual(external_code, 1, external_output)
+            self.assertIn("SHELL-INJECTION", external_output)
+
+            # In the Henke suite, a regular staged blob supplies its own
+            # exemptions even though the scan root is the temporary snapshot.
+            suite_code, suite_output = check(suite_root=tr.path)
+            self.assertEqual(suite_code, 0, suite_output)
+            self.assertIn("[PASS] hazard_scan (exit 0)", suite_output)
+
+            # A symlink mode in the index must not become trusted just because
+            # ZIP extraction materializes it as a regular file on Windows.
+            blob = subprocess.run(
+                ["git", "hash-object", "-w", "--stdin"],
+                cwd=tr.path,
+                input=manifest.read_bytes(),
+                capture_output=True,
+                check=True,
+            ).stdout.decode("ascii").strip()
+            git(tr.path, "update-index", "--add", "--cacheinfo",
+                f"120000,{blob},evals/hazard_fixtures_manifest.json")
+            self.assertTrue(git(tr.path, "ls-files", "--stage",
+                                "--", "evals/hazard_fixtures_manifest.json").startswith("120000 "))
+            symlink_code, symlink_output = check(suite_root=tr.path)
+            self.assertEqual(symlink_code, 1, symlink_output)
+            self.assertIn("SHELL-INJECTION", symlink_output)
+
+    def test_commit_all_checks_proto_scanners_and_spec_against_proposed_index(self):
+        # Wave 9 §2 P6 e §3.4: todos os portões usam os dados propostos pelo Git.
+        with TempRepo() as tr:
+            proto = tr.path / "__henke_proto__" / "draft.md"
+            proto.parent.mkdir()
+            proto.write_text("draft\n", encoding="utf-8")
+            css = tr.path / "src" / "styles.css"
+            css.write_text("button { color: black; }\n", encoding="utf-8")
+            (tr.path / "src" / "app.py").write_text("answer = 42\n", encoding="utf-8")
+            outside = tr.path / "src" / "outside.txt"
+            outside.write_text("base\n", encoding="utf-8")
+            with tr.spec.open("a", encoding="utf-8") as spec:
+                spec.write("- src/styles.css\n")
+            git(tr.path, "add", ".")
+            git(tr.path, "commit", "-qm", "Track test inputs")
+
+            script = ROOT / "henke" / "henke_cli.py"
+            hook = tr.path / ".git" / "hooks" / "pre-commit"
+            command = [
+                Path(sys.executable).as_posix(), script.as_posix(),
+                "check", "--repo", ".", "--staged", "--no-cache", "--full",
+                "--spec", tr.spec.relative_to(tr.path).as_posix(),
+                "--expected-hash", compute_spec_hash(tr.spec),
+            ]
+            hook.write_bytes(("#!/bin/sh\nexec " + shlex.join(command) + "\n").encode("utf-8"))
+            hook.chmod(0o755)
+
+            commit = ["git", "commit", "--all", "-m", "Update tracked files"]
+            for path, content, marker in (
+                (proto, "edited draft\n", "PROTO-SANDBOX-STAGED"),
+                (css, "button { transition: all 200ms; }\n", "UI-TRANSITION-ALL"),
+                (outside, "outside scope\n", "fora do escopo declarado"),
+            ):
+                with self.subTest(path=path.name):
+                    original = path.read_bytes()
+                    path.write_text(content, encoding="utf-8")
+                    blocked = run_cmd(commit, cwd=tr.path)
+                    self.assertEqual(blocked.returncode, 1, blocked.stdout + blocked.stderr)
+                    self.assertIn(marker, blocked.stdout + blocked.stderr)
+                    path.write_bytes(original)
+
+            css.write_text("button { color: blue; }\n", encoding="utf-8")
+            allowed = run_cmd(commit, cwd=tr.path)
+            self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+            self.assertIn("[PASS] spec_drift", allowed.stdout + allowed.stderr)
+            self.assertEqual(git(tr.path, "show", "HEAD:src/styles.css"), "button { color: blue; }")
+
+
+class TestWave9BaselineMetaconfig(unittest.TestCase):
+    def test_init_captures_synchronized_entrypoints_in_clean_repo(self):
+        from henke.agent_bootstrap import ENTRYPOINTS
+
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as external_state:
+            git(tr.path, "rm", ".gitignore")
+            with tr.spec.open("a", encoding="utf-8") as spec:
+                for path in (*ENTRYPOINTS, ".henke/POLICY.json", "docs/designs/TEMPLATE.md"):
+                    spec.write(f"- {path}\n")
+            git(tr.path, "add", str(tr.spec))
+            git(tr.path, "commit", "-qm", "repo without local ignore rules")
+            self.assertEqual(git(tr.path, "status", "--porcelain"), "")
+            exclude = tr.path / ".git/info/exclude"
+            original_rules = b"# Custom rule \xff\r\n/my-private-cache"
+            exclude.write_bytes(original_rules)
+            env = dict(os.environ, HENKE_SECRET_DIR=external_state)
+            cli = [sys.executable, str(ROOT / "henke/henke_cli.py")]
+            init = run_cmd([
+                *cli, "init", "--repo", str(tr.path),
+            ], env=env)
+            self.assertEqual(init.returncode, 0, init.stdout + init.stderr)
+            self.assertFalse((tr.path / ".gitignore").exists())
+            self.assertEqual(exclude.read_bytes(), original_rules +
+                             b"\n/.henke/gate-baseline.json\n/.henke/session_ack.json\n")
+
+            baseline = json.loads((tr.path / ".henke/gate-baseline.json").read_bytes())
+            self.assertLessEqual(set(ENTRYPOINTS), set(baseline["dirty"]))
+            ack = run_cmd([*cli, "ack", "--repo", str(tr.path), "--agent", "wave9", "--mode", "EXECUTAR"], env=env)
+            self.assertEqual(ack.returncode, 0, ack.stdout + ack.stderr)
+            self.assertTrue((tr.path / ".henke/session_ack.json").is_file())
+            self.assertEqual(
+                git(tr.path, "check-ignore", "--", ".henke/gate-baseline.json", ".henke/session_ack.json"),
+                ".henke/gate-baseline.json\n.henke/session_ack.json",
+            )
+            drift = run_cmd([
+                sys.executable, str(ROOT / "henke/spec_drift.py"), "--repo", str(tr.path),
+                "--spec", str(tr.spec), "--expected-hash", compute_spec_hash(tr.spec),
+            ], env=env)
+            self.assertEqual(drift.returncode, 0, drift.stdout + drift.stderr)
+            custody = run_cmd([
+                sys.executable, str(ROOT / "henke/henke_gate.py"), "check", "--repo", str(tr.path),
+            ], env=env)
+            self.assertEqual(custody.returncode, 0, custody.stdout + custody.stderr)
+            self.assertIn("PORTÃO APROVADO", custody.stdout)
+            (tr.path / ".henke/ANOTACOES.md").write_text("anotações\n", encoding="utf-8")
+            self.assertIn("?? .henke/ANOTACOES.md", git(tr.path, "status", "--porcelain", "-uall"))
+
+    def test_setup_in_linked_worktree_keeps_rules_and_registers_ack_exclusion_once(self):
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as external_state:
+            worktree = Path(external_state) / "worktree"
+            git(tr.path, "worktree", "add", "--detach", str(worktree), "HEAD")
+            env = dict(os.environ, HENKE_SECRET_DIR=str(Path(external_state) / "state"))
+            cli = [sys.executable, str(ROOT / "henke/henke_cli.py")]
+            ignore = worktree / ".gitignore"
+            exclude = tr.path / ".git/info/exclude"
+            original_ignore = ignore.read_bytes()
+            original_rules = exclude.read_bytes()
+            for _ in range(2):
+                setup = run_cmd([*cli, "setup", str(worktree)], env=env)
+                self.assertEqual(setup.returncode, 0, setup.stdout + setup.stderr)
+            ack = run_cmd([*cli, "ack", "--repo", str(worktree), "--agent", "wave9", "--mode", "EXECUTAR"], env=env)
+            self.assertEqual(ack.returncode, 0, ack.stdout + ack.stderr)
+            self.assertEqual(ignore.read_bytes(), original_ignore)
+            self.assertEqual(exclude.read_bytes(), original_rules + b"/.henke/session_ack.json\n")
+            self.assertEqual(git(worktree, "check-ignore", "--", ".henke/session_ack.json"), ".henke/session_ack.json")
+
+    def test_init_and_setup_refuse_tracked_state_or_an_effective_negation(self):
+        for tracked in (True, False):
+            with self.subTest(tracked=tracked), TempRepo() as tr:
+                deny = tr.path / ".gitignore"
+                deny.write_text("!/.henke/session_ack.json\n", encoding="utf-8")
+                git(tr.path, "add", ".gitignore")
+                ack = tr.path / ".henke/session_ack.json"
+                if tracked:
+                    ack.parent.mkdir()
+                    ack.write_bytes(b"owner's data\n")
+                    git(tr.path, "add", ".henke/session_ack.json")
+                for args, code in ((["init", "--repo", str(tr.path)], 1), (["setup", str(tr.path)], 2)):
+                    result = run_cmd([sys.executable, str(ROOT / "henke/henke_cli.py"), *args])
+                    self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                    self.assertIn(".henke/session_ack.json", result.stderr)
+                    self.assertIn("já rastreado" if tracked else "impedem a exclusão local", result.stderr)
+                self.assertFalse((tr.path / ".henke/POLICY.json").exists())
+                self.assertEqual(deny.read_text(encoding="utf-8"), "!/.henke/session_ack.json\n")
+                if tracked:
+                    self.assertEqual(ack.read_bytes(), b"owner's data\n")
+                    self.assertEqual(git(tr.path, "ls-files", "--", ".henke/session_ack.json"), ".henke/session_ack.json")
+
+    def test_init_supports_non_git_and_unborn_repositories(self):
+        for use_git in (False, True):
+            with self.subTest(use_git=use_git), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                if use_git:
+                    git(root, "init", "-q")
+                init = run_cmd([sys.executable, str(ROOT / "henke/henke_cli.py"), "init", "--repo", str(root)])
+                self.assertEqual(init.returncode, 0, init.stdout + init.stderr)
+                self.assertTrue((root / ".henke/POLICY.json").is_file())
+                self.assertFalse((root / ".henke/gate-baseline.json").exists())
+
+    def test_init_sync_failure_leaves_no_custody_baseline(self):
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as external_state:
+            (tr.path / "AGENTS.md").write_text("<!-- HENKE:PROTOCOLO:BEGIN -->\n", encoding="utf-8")
+            git(tr.path, "add", "AGENTS.md")
+            git(tr.path, "commit", "-qm", "existing agent instructions")
+            env = dict(os.environ, HENKE_SECRET_DIR=external_state)
+            init = run_cmd([
+                sys.executable, str(ROOT / "henke/henke_cli.py"), "init", "--repo", str(tr.path),
+            ], env=env)
+            self.assertEqual(init.returncode, 1, init.stdout + init.stderr)
+            self.assertIn("falha ao sincronizar entrypoints", init.stderr)
+            self.assertFalse((tr.path / ".henke/gate-baseline.json").exists())
+            self.assertEqual(list(Path(external_state).iterdir()), [])
+
+    def test_generated_baseline_ignored_but_tampered_anchor_fails(self):
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as external_state:
+            env = dict(os.environ, HENKE_SECRET_DIR=external_state)
+            # Segundo commit válido só para produzir uma âncora alternativa real.
+            (tr.path / "src" / "allowed.txt").write_text("base2\n", encoding="utf-8")
+            git(tr.path, "add", "src/allowed.txt")
+            git(tr.path, "commit", "-qm", "second")
+            current = git(tr.path, "rev-parse", "HEAD")
+            custody_cli = [sys.executable, str(ROOT / "henke" / "henke_gate.py")]
+            baseline = run_cmd(custody_cli + ["baseline"], cwd=tr.path, env=env)
+            self.assertEqual(baseline.returncode, 0, baseline.stderr)
+            (tr.path / "src" / "allowed.txt").write_text("alteração no escopo\n", encoding="utf-8")
+            meta = [sys.executable, str(ROOT / "henke" / "metricas" / "metaconfig_diff.py"),
+                    "--repo", str(tr.path), "--against", current]
+            drift = [sys.executable, str(ROOT / "henke" / "spec_drift.py"),
+                     "--repo", str(tr.path), "--spec", str(tr.spec),
+                     "--expected-hash", compute_spec_hash(tr.spec)]
+            closure = [
+                sys.executable, str(ROOT / "henke" / "metricas" / "contract_closure.py"),
+                "--repo", str(tr.path), "--spec", str(tr.spec),
+                "--against", current, "--require-touched",
+            ]
+            custody = custody_cli + ["check", "--repo", str(tr.path), "--scope", "src/allowed.txt"]
+            for gate in (drift, closure, meta, custody):
+                clean = run_cmd(gate, env=env)
+                self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+            bp = tr.path / ".henke" / "gate-baseline.json"
+            data = json.loads(bp.read_bytes())
+            reformatted = json.dumps(data, separators=(",", ":"))
+            for submitted in (reformatted, json.dumps({**data, "head": tr.head})):
+                bp.write_text(submitted, encoding="utf-8")
+                for gate in (drift, closure, meta, custody):
+                    dirty = run_cmd(gate, env=env)
+                    self.assertEqual(dirty.returncode, 1, dirty.stdout + dirty.stderr)
+                    self.assertIn("GATE-BASELINE-INVALID", dirty.stdout + dirty.stderr)
+
+    def test_baseline_requires_explicit_recapture_for_a_legacy_file(self):
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as external_state:
+            env = dict(os.environ, HENKE_SECRET_DIR=external_state)
+            cli = [sys.executable, str(ROOT / "henke" / "henke_gate.py")]
+            legacy = Path(external_state) / "legacy.json"
+            created = run_cmd(cli + ["baseline", "--out", str(legacy)], cwd=tr.path, env=env)
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+            baseline = tr.path / ".henke/gate-baseline.json"
+            baseline.parent.mkdir()
+            baseline.write_bytes(legacy.read_bytes())
+            previous = baseline.read_bytes()
+
+            rejected = run_cmd(cli + ["check"], cwd=tr.path, env=env)
+            self.assertEqual(rejected.returncode, 1, rejected.stdout + rejected.stderr)
+            self.assertIn("GATE-BASELINE-INVALID", rejected.stderr)
+            no_force = run_cmd(cli + ["baseline"], cwd=tr.path, env=env)
+            self.assertEqual(no_force.returncode, 1, no_force.stdout + no_force.stderr)
+            self.assertEqual(baseline.read_bytes(), previous)
+
+            migrated = run_cmd(cli + ["baseline", "--force"], cwd=tr.path, env=env)
+            self.assertEqual(migrated.returncode, 0, migrated.stdout + migrated.stderr)
+            self.assertTrue(json.loads(baseline.read_bytes())["forced_recapture"])
+            valid = run_cmd(cli + ["check"], cwd=tr.path, env=env)
+            self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
+
+
+class TestWave9RecordRun(unittest.TestCase):
+    def test_check_record_run_writes_confined_physical_evidence(self):
+        with TempRepo() as tr:
+            (tr.path / "tests").mkdir()
+            (tr.path / "tests" / "test_ok.py").write_text(
+                "def f():\n    return 1\n\ndef test_ok():\n    assert f() == 1\n",
+                encoding="utf-8")
+            git(tr.path, "add", "tests/test_ok.py")
+            git(tr.path, "commit", "-qm", "add test")
+            cli = [sys.executable, str(ROOT / "henke" / "henke_cli.py")]
+            created = run_cmd(cli + [
+                "run", "init", "--repo", str(tr.path), "--run-id", "wave9run",
+                "--spec", str(tr.spec), "--mandatory-gates", "hazard_scan", "spec_drift",
+            ])
+            self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
+            run_path = tr.path / ".henke" / "runs" / "wave9run.json"
+            res = run_cmd(cli + ["check",
+                "--repo", str(tr.path), "--record-run", "wave9run", "--full",
+            ])
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertNotIn("falha ao gravar evidência", res.stderr)
+            run_data = json.loads(run_path.read_text(encoding="utf-8"))
+            self.assertEqual(run_data.get("outcome"), "verified", run_data.get("reasons"))
+            verify = run_cmd(cli + [
+                "run", "verify", "--run", str(run_path),
+            ])
+            self.assertEqual(verify.returncode, 0, verify.stdout + verify.stderr)
+            physical = {k: v for k, v in run_data["gates"].items()
+                        if isinstance(v, dict) and v.get("evidence_file")}
+            self.assertTrue(physical, "nenhum portão com evidência física")
+            for gate, info in physical.items():
+                self.assertFalse(info.get("manual"), gate)
+                self.assertIn("-Es", info.get("command", ""), gate)
+                ev = Path(info["evidence_file"])
+                self.assertTrue(ev.is_file(), gate)
+                self.assertIn(f".henke{os.sep}evidence{os.sep}wave9run", str(ev), gate)
+                text = ev.read_text(encoding="utf-8")
+                self.assertIn("--- stdout ---", text)
+                self.assertIn("--- stderr ---", text)
+
+
+class TestWave9MutationNamespace(unittest.TestCase):
+    def test_namespace_import_mutates_only_the_target_module(self):
+        from henke.metricas.mutant_hunt import run_mutant_hunt
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            namespace = root / "wave9_namespace"
+            namespace.mkdir()
+            target = namespace / "catalog.py"
+            source = "def count():\n    return 7\n"
+            target.write_text(source, encoding="utf-8")
+            other = root / "other_namespace"
+            other.mkdir()
+            (other / "catalog.py").write_text("def count():\n    return 13\n", encoding="utf-8")
+
+            for package, count, killed in (("wave9_namespace", 7, 1), ("other_namespace", 13, 0)):
+                check = f"from {package}.catalog import count\nassert count() == {count}"
+                report = run_mutant_hunt(target, [sys.executable, "-c", check], cwd=root)
+                self.assertEqual(report["baseline_exit"], 0, report)
+                self.assertEqual(report["total_mutants"], 1, report)
+                self.assertEqual(report["killed"], killed, report)
+            self.assertEqual(target.read_text(encoding="utf-8"), source)
+
+
+class TestWave9UiCraftDispatch(unittest.TestCase):
+    def test_henke_gates_gives_repo_arg_to_ui_craft(self):
+        from henke.henke_gates import _default_gate_args
+        self.assertEqual(_default_gate_args("ui-craft", ROOT), [str(ROOT)])
+
+
+if __name__ == "__main__":
+    import os  # noqa: PLC0415 - usado nos asserts de confinamento acima
+    unittest.main()

@@ -86,6 +86,8 @@ class TestMissionClassifier(unittest.TestCase):
         names_ts = [s.name for s in stacks_ts]
         self.assertIn("typescript", names_ts)
         self.assertNotIn("javascript", names_ts)
+        ts_stack = next(s for s in stacks_ts if s.name == "typescript")
+        self.assertIn("ui-craft", ts_stack.gate_targets)
 
     def test_detect_rust(self):
         """Detecta stack Rust a partir de Cargo.toml e fontes .rs."""
@@ -194,10 +196,15 @@ class TestMissionClassifier(unittest.TestCase):
         svelte_stack = next(s for s in stacks if s.name == "svelte")
         self.assertEqual(svelte_stack.category, "framework")
         self.assertIn("a11y", svelte_stack.gate_targets)
+        self.assertIn("ui-craft", svelte_stack.gate_targets)
+
+        vite_stack = next(s for s in stacks if s.name == "vite")
+        self.assertIn("ui-craft", vite_stack.gate_targets)
 
         tailwind_stack = next(s for s in stacks if s.name == "tailwind")
         self.assertEqual(tailwind_stack.category, "tooling")
         self.assertIn("a11y", tailwind_stack.gate_targets)
+        self.assertIn("ui-craft", tailwind_stack.gate_targets)
 
     def test_polyglot_repository(self):
         """Detecta múltiplas stacks simultaneamente em repositório híbrido poliglota."""

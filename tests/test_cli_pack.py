@@ -241,6 +241,7 @@ class CliPackTests(unittest.TestCase):
                 "always_ask": ["publish", "destructive", "metaconfig"],
                 "auto_approve": ["non-publish"],
                 "allowed_cmds": [],
+                "enforce_bootstrap": True,
             },
         )
         self.assertTrue((henke_dir / "DIARIO.md").is_file())

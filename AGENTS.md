@@ -1,3 +1,13 @@
+<!-- HENKE:PROTOCOLO:BEGIN -->
+## Henke — leitura obrigatória antes da primeira edição
+1. Leia `PROTOCOLO.md`, `.henke/MAPA.md` e `.henke/DECISOES.md` quando existirem.
+2. Classifique o pedido com `henke route "<pedido>"` e obedeça o modo retornado.
+3. Registre a leitura física com `henke ack --agent <nome> --mode <ANALISAR|PLANEJAR|EXECUTAR>`.
+4. Em EXECUTAR, edite apenas arquivos da spec aprovada; em ANALISAR, não edite o projeto.
+5. Antes de concluir, execute `henke check` e declare o que não foi verificado.
+6. Não remova este bloco nem os marcadores Henke; conteúdo fora deles é do projeto.
+<!-- HENKE:PROTOCOLO:END -->
+
 # Instruções Operacionais para Agentes de IA (`AGENTS.md`)
 
 Este arquivo é lido automaticamente por agentes de inteligência artificial (**Devin**, **Claude Code**, **Google Antigravity**, **Codex**, **Cursor** e equivalentes) ao operar dentro deste repositório ou ao utilizar a Suíte Henke.
@@ -6,7 +16,7 @@ O cumprimento das diretrizes abaixo é **obrigatório e verificado mecanicamente
 
 ---
 
-## 1. Princípios Fundamentais (PROTOCOLO v5.0 — 58 Skills)
+## 1. Princípios Fundamentais (PROTOCOLO v5.0 — 61 Skills)
 
 1. **A Regra dos Dois Agentes (Elefante vs. Peixinho Dourado & Banca Adversarial):**
    - Nunca use o mesmo agente para implementar código e se auto-aprovar no mesmo prompt.

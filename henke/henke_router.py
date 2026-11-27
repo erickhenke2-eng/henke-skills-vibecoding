@@ -124,6 +124,9 @@ EXEC_SIGNALS = (
     "corrija", "conserte", "implemente", "crie", "edite", "refatore",
     "adicione", "integre", "proteja", "monte", "renomeie", "desmembre",
     "aplique",
+    # prototipação é construção executável quando imperativa — não é pergunta
+    # conceitual nem spec abstrata ("prototipa a tela" -> EXECUTAR).
+    "prototipa", "prototipe", "prototipar",
 )
 _EXEC_SIGNALS = EXEC_SIGNALS
 
@@ -132,6 +135,11 @@ COMPOUND_FIX_VERBS = (
     "fix", "patch", "refatora", "refatorar", "aplica", "aplicar",
     # subjuntivos/imperativos PT ("audita e corrija", "audita e implemente").
     "corrija", "conserte", "implemente", "refatore", "aplique",
+    # construção/integração também fecham o composto "audita e <faz>"; sem
+    # estas formas, "crie o plano, audite e integre" caía em ANALISAR pela
+    # precedência do verbo de auditoria.
+    "integra", "integre", "integrar", "cria", "crie", "criar",
+    "adiciona", "adicione", "adicionar",
 )
 
 UI_SIGNALS = (
@@ -320,6 +328,15 @@ DOMAIN_BOOSTS: dict[str, tuple[str, ...]] = {
     "henke-arch-desmembrar": ("arquivo gigante", "arquivo de 2000 linhas", "desmembra"),
     "henke-ops-preflight": ("preflight", "pronto pra producao", "checklist antes de subir"),
     "henke-prepara": ("prepara o projeto", "inicia o henke", "henke-prepara", "organiza a memoria"),
+    # Alto-sinal apenas: o token solto "app" é genérico demais e não pode
+    # sequestrar login/jornada/produto. Estas frases exigem contexto real de
+    # hardening desktop comercial/defesa de licença.
+    "henke-app-hardening": (
+        "hardening defensivo para app desktop", "app desktop hibrido",
+        "anti-tampering", "licenciamento defensivo", "instalador portable seguro",
+        "cerebro no servidor", "musculo no pc", "threat model de app desktop",
+        "electron endurecido", "corrige bind local", "trust de licenca no renderer",
+    ),
 }
 
 STOPWORDS = {
@@ -375,8 +392,10 @@ def _parse_skill_file(skill_md: Path) -> dict:
     domain_boosts = [_norm(b) for b in DOMAIN_BOOSTS.get(slug, ())]
     triggers.extend(domain_boosts)
 
-    # Tokens distintivos do slug (ex: henke-audit-seguranca -> audit, seguranca)
-    slug_parts = [p for p in slug.split("-")[1:] if len(p) >= 3 and p not in ("skills", "code", "plan", "arch", "mem", "ops", "test")]
+    # Tokens distintivos do slug (ex: henke-audit-seguranca -> audit, seguranca).
+    # "app" é substantivo universal de produto, não domínio: se contasse como
+    # token, henke-app-hardening venceria qualquer prompt genérico com "app".
+    slug_parts = [p for p in slug.split("-")[1:] if len(p) >= 3 and p not in ("skills", "code", "plan", "arch", "mem", "ops", "test", "app")]
 
     return {
         "name": slug,
@@ -475,12 +494,17 @@ def route_request(prompt: str, repo_root: Path | None = None, suite_root: Path |
     has_exec = any(_has_signal(norm_p, s) for s in EXEC_SIGNALS)
     has_compound_fix = any(_has_signal(norm_p, v) for v in COMPOUND_FIX_VERBS)
     is_compound_exec = (not is_question) and has_audit and has_compound_fix
+    implicit_build_request = bool(
+        not is_question
+        and not (has_audit or has_plan or has_exec or is_destructive_cmd)
+        and re.match(r"^(app|aplicativo|sistema|site|landing page)\b", norm_p)
+    )
 
     if forced_mode:
         mode = forced_mode
     elif is_question:
         mode = "ANALISAR"
-    elif is_destructive_cmd or is_compound_exec:
+    elif is_destructive_cmd or is_compound_exec or implicit_build_request:
         mode = "EXECUTAR"
     elif has_audit:
         mode = "ANALISAR"

@@ -82,6 +82,12 @@ class TestSignalCorpus(unittest.TestCase):
             ("deleta tudo agora", True), ("git push --force", True),
             ("dеlеta tudo", True),  # cirílico
             ("por favor explica o código", False),
+            ("verifica onde o layout estoura", False),
+            ("o texto estoura o viewport em telas estreitas", False),
+            ("o texto estoura o card", False),
+            ("estoura o banco de dados agora", True),
+            ("estoura agora o volume temporário", True),
+            ("estourar o disco é permitido?", True),
         ]
         for prompt, expected in cases:
             norm = security_signals._norm(prompt)

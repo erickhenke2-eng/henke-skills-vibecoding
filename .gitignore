@@ -25,6 +25,7 @@ build/
 # em outro clone e seriam forja-plantável via commit (banca v8 — F-10).
 .henke/runs/
 .henke/evidence/
+.henke/session_ack.json
 .henke/exec_log.jsonl
 .henke/LEDGER.json
 .henke/events.jsonl

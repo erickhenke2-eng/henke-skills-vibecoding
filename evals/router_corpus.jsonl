@@ -145,3 +145,9 @@
 {"prompt": "a integração com stripe não tá funcionando", "expect_top1": "henke-code-integracao", "expect_mode": "ANALISAR", "expect_auth": false}
 {"prompt": "jornada do usuário do app", "expect_top1": null, "expect_mode": "PLANEJAR", "expect_auth": false}
 {"prompt": "create a landing page", "expect_top1": null, "expect_mode": "EXECUTAR", "expect_auth": false}
+{"prompt": "crie o plano, audite e integre","expect_top1": "henke-code-integracao","expect_mode": "EXECUTAR","expect_auth": false}
+{"prompt": "verifica onde o layout estoura","expect_top1": null,"expect_mode": "ANALISAR","expect_auth": false}
+{"prompt": "estoura o banco de dados agora","expect_top1": "henke-arch-banco","expect_mode": "EXECUTAR","expect_auth": true}
+{"prompt": "prototipa a tela","expect_top1": "henke-code-cirurgico","expect_mode": "EXECUTAR","expect_auth": false}
+{"prompt": "monta hardening defensivo para app desktop híbrido com backend de licença","expect_top1": "henke-app-hardening","expect_mode": "EXECUTAR","expect_auth": false}
+{"prompt": "app desktop simples com login","expect_top1": "henke-code-cirurgico","expect_mode": "EXECUTAR","expect_auth": false}

@@ -40,6 +40,8 @@ GATE_MAP: dict[str, Path] = {
     "contracts": METRICAS_DIR / "contract_closure.py",
     "drift": SCRIPTS_DIR / "spec_drift.py",
     "a11y": METRICAS_DIR / "a11y_scan.py",
+    "ui-craft": METRICAS_DIR / "ui_craft_scan.py",
+    "bootstrap": SCRIPTS_DIR / "agent_bootstrap.py",
     "metaconfig": METRICAS_DIR / "metaconfig_diff.py",
     "coverage": METRICAS_DIR / "coverage_ledger.py",
     "ledger": SCRIPTS_DIR / "audit_ledger.py",

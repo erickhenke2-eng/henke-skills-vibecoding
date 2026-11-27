@@ -1,12 +1,15 @@
 """cli_check.py — `henke check`/`gate`: bateria de portões com cache, manifesto e agregação."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
+import tempfile
 from henke.cli_kernel import (
     GATE_MAP,
     SCRIPTS_DIR,
@@ -34,7 +37,7 @@ def _cmd_gate(gate_name: str, extra_args: list[str], repo_root: Path = Path(".")
         )
         return 2
 
-    no_cache = False
+    no_cache = gate_name == "bootstrap"
     args: list[str] = []
     for a in extra_args:
         if a == "--no-cache":
@@ -49,9 +52,11 @@ def _cmd_gate(gate_name: str, extra_args: list[str], repo_root: Path = Path(".")
         else:
             args.append(a)
 
-    if not args and gate_name in ("hazard", "a11y", "assertless"):
+    if not args and gate_name in ("hazard", "a11y", "assertless", "ui-craft", "bootstrap"):
         if gate_name == "assertless" and (repo_root / "tests").is_dir():
             args = [str(repo_root / "tests")]
+        elif gate_name == "bootstrap":
+            args = ["--repo", str(repo_root)]
         else:
             args = [str(repo_root)]
 
@@ -79,18 +84,19 @@ def _cmd_gate(gate_name: str, extra_args: list[str], repo_root: Path = Path(".")
     if err_text:
         sys.stderr.write(err_text)
 
-    store_cached_gate(
-        cache_key,
-        {
-            "gate": gate_name,
-            "exit_code": res.returncode,
-            "returncode": res.returncode,
-            "stdout": out_text,
-            "stderr": err_text,
-            "passed": res.returncode == 0 and not res.timed_out,
-        },
-        repo_root=repo_root,
-    )
+    if gate_name != "bootstrap":
+        store_cached_gate(
+            cache_key,
+            {
+                "gate": gate_name,
+                "exit_code": res.returncode,
+                "returncode": res.returncode,
+                "stdout": out_text,
+                "stderr": err_text,
+                "passed": res.returncode == 0 and not res.timed_out,
+            },
+            repo_root=repo_root,
+        )
     enforce_ram_limit(500.0, repo_root=repo_root)
     return res.returncode
 
@@ -288,6 +294,175 @@ def _drop_repo_syspath(repo_root: Path) -> None:
     sys.path[:] = kept
 
 
+def _record_check_evidence(repo_root: Path, run_path: Path, results: list[dict]) -> None:
+    """Grava stdout/stderr/exit de cada portão executado e registra a tríade.
+
+    O arquivo nasce confinado em `.henke/evidence/<run_id>/`; `record_gate` da
+    API interna calcula o sha256 dos bytes confinados e mantém `manual=False`.
+    A superfície manual `henke run record-gate` permanece inalterada.
+    """
+    from henke.rs_mutations import record_gate as internal_record_gate
+    from henke.winpath import is_reparse_path
+
+    run_id = run_path.stem
+    state_root = repo_root / ".henke"
+    ev_root = state_root / "evidence" / run_id
+    _validate_check_run_path(repo_root, run_path)
+    for directory in (ev_root.parent, ev_root):
+        directory.mkdir(exist_ok=True)
+        if is_reparse_path(directory) or directory.resolve() != directory:
+            raise ValueError(f"diretório de evidência fora do confinamento: {directory}")
+    for item in results:
+        gate = item["gate"]
+        command = item["command"]
+        stdout_text = item["raw_stdout"]
+        stderr_text = item["raw_stderr"]
+        payload = (
+            f"command: {command}\n"
+            f"exit_code: {int(item.get('exit_code', 2))}\n"
+            f"cached: {bool(item.get('cached'))}\n"
+            "--- stdout ---\n" + stdout_text +
+            ("\n" if stdout_text and not stdout_text.endswith("\n") else "") +
+            "--- stderr ---\n" + stderr_text +
+            ("\n" if stderr_text and not stderr_text.endswith("\n") else "")
+        )
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="\n", dir=ev_root,
+            prefix=f"{gate}.", suffix=".check.out", delete=False,
+        ) as stream:
+            stream.write(payload)
+            evidence = Path(stream.name)
+        internal_record_gate(
+            run_path,
+            gate,
+            int(item.get("exit_code", 2)),
+            f"henke check --record-run;cached={bool(item.get('cached'))}",
+            command=command,
+            evidence_file=evidence,
+            manual=False,
+        )
+
+
+def _validate_check_run_path(repo_root: Path, run_path: Path) -> None:
+    from henke.winpath import is_reparse_path
+
+    state_root = repo_root / ".henke"
+    if (run_path.parent != state_root / "runs" or not run_path.is_file()
+            or any(is_reparse_path(path) for path in (state_root, run_path.parent, run_path))
+            or run_path.resolve() != run_path):
+        raise ValueError("run inexistente ou fora do layout seguro .henke/runs")
+
+
+def _load_bootstrap_index_files(
+    repo: Path, snapshot: Path, tree: str, paths: tuple[str, ...], env: dict,
+) -> None:
+    """Use bytes e tipos da árvore Git para os arquivos que regem o bootstrap."""
+    entries = subprocess.run(
+        ["git", "ls-tree", "-rz", "--full-tree", tree, "--", *paths],
+        cwd=repo, env=env, capture_output=True, check=True, timeout=30,
+    )
+    for entry in entries.stdout.split(b"\0"):
+        if not entry:
+            continue
+        metadata, relative = entry.decode("utf-8").split("\t", 1)
+        if relative not in paths:
+            continue
+        mode, kind, object_id = metadata.split()
+        if kind != "blob" or mode not in {"100644", "100755"}:
+            raise ValueError(f"arquivo regular exigido no índice: {relative}")
+        blob = subprocess.run(
+            ["git", "cat-file", "blob", object_id],
+            cwd=repo, env=env, capture_output=True, check=True, timeout=30,
+        )
+        (snapshot / relative).write_bytes(blob.stdout)
+
+
+def _prepare_staged_hazard_manifest(
+    repo: Path, snapshot: Path, tree: str, env: dict,
+) -> Path | None:
+    """Materialize fixture exemptions only from a regular blob in our index.
+
+    The ZIP extractor may turn a Git symlink entry into a regular Windows
+    file, so filesystem metadata after extraction cannot establish trust.
+    External repositories never supply exemptions to this suite's scanner.
+    """
+    relative = "evals/hazard_fixtures_manifest.json"
+    try:
+        if repo.resolve() != SUITE_ROOT.resolve():
+            return None
+        listed = subprocess.run(
+            ["git", "ls-tree", "-rz", "--full-tree", tree, "--", relative],
+            cwd=repo, env=env, capture_output=True, timeout=30,
+        )
+        if listed.returncode != 0:
+            return None
+        entries: list[tuple[str, str, str]] = []
+        for raw in listed.stdout.split(b"\0"):
+            if not raw:
+                continue
+            metadata, path = raw.decode("utf-8").split("\t", 1)
+            mode, kind, object_id = metadata.split()
+            if path == relative:
+                entries.append((mode, kind, object_id))
+        if len(entries) != 1:
+            return None
+        mode, kind, object_id = entries[0]
+        if kind != "blob" or mode not in {"100644", "100755"}:
+            return None
+
+        parent = snapshot / "evals"
+        snapshot_root = snapshot.resolve()
+        if (not parent.is_dir() or parent.is_symlink()
+                or not parent.resolve().is_relative_to(snapshot_root)):
+            return None
+        manifest = parent / "hazard_fixtures_manifest.json"
+        if manifest.is_symlink():
+            manifest.unlink()
+        elif manifest.exists() and not manifest.is_file():
+            return None
+        blob = subprocess.run(
+            ["git", "cat-file", "blob", object_id],
+            cwd=repo, env=env, capture_output=True, check=True, timeout=30,
+        )
+        manifest.write_bytes(blob.stdout)
+        if (manifest.is_symlink()
+                or not manifest.resolve().is_relative_to(snapshot_root)):
+            return None
+        return manifest
+    except (OSError, RuntimeError, UnicodeDecodeError, ValueError,
+            subprocess.SubprocessError):
+        # No exemption is safer than trusting an unreadable or ambiguous entry.
+        return None
+
+
+def _capture_staged_index(repo_root: Path, snapshot: Path) -> tuple[Path, bool, bytes | None]:
+    from henke.spec_drift import canonical_index_path, read_staged_index
+
+    canonical = canonical_index_path(repo_root)
+    native_lock = canonical.with_suffix(".lock")
+    requested = os.environ.get("GIT_INDEX_FILE")
+    index_path = repo_root / requested if requested is not None else canonical
+    if index_path not in (canonical, native_lock):
+        raise ValueError("use o índice canônico do worktree ou git commit --all")
+    locked = index_path == native_lock
+    data = read_staged_index(index_path, missing_ok=not locked)
+    if data is not None:
+        snapshot.write_bytes(data)
+    return index_path, locked, data
+
+
+def _verify_native_index_lock(path: Path, locked: bool, data: bytes | None) -> bool:
+    from henke.spec_drift import read_staged_index
+
+    try:
+        if locked and read_staged_index(path) != data:
+            raise ValueError("índice mudou durante os portões")
+    except (OSError, ValueError) as exc:
+        print(f"STAGED-INDEX-UNSUPPORTED: índice temporário do Git indisponível: {exc}", file=sys.stderr)
+        return False
+    return True
+
+
 def _cmd_check(
     repo_root: Path,
     spec_path: str | None = None,
@@ -299,13 +474,45 @@ def _cmd_check(
     jobs: int = 1,
     gate_timeout: float = 120.0,
     expected_hash: str | None = None,
+    record_run: str | None = None,
+    allow_proto: bool = False,
 ) -> int:
     _drop_repo_syspath(repo_root)
+    record_run_path: Path | None = None
+    record_anchor: tuple[str | None, str | None] | None = None
+    if record_run is not None:
+        from henke.rs_custody import load_anchor_sidecar
+        from henke.rs_io import _safe_run_id
+
+        safe_run = _safe_run_id(record_run)
+        if not safe_run or safe_run != record_run:
+            print("ERRO: --record-run inválido (use apenas alfanumérico, '-' e '_').", file=sys.stderr)
+            return 2
+        record_run_path = repo_root / ".henke" / "runs" / f"{safe_run}.json"
+        try:
+            _validate_check_run_path(repo_root, record_run_path)
+            anchor = load_anchor_sidecar(safe_run, repo_root=repo_root)
+            if not anchor:
+                raise ValueError("run sem âncora de custódia")
+            bound_spec = anchor.get("spec_path")
+            bound_hash = anchor.get("spec_sha256")
+            if bound_spec:
+                if spec_path and (repo_root / spec_path).resolve() != (repo_root / bound_spec).resolve():
+                    raise ValueError("--spec diverge da spec vinculada à run")
+                if not bound_hash or (expected_hash is not None and expected_hash != bound_hash):
+                    raise ValueError("hash da spec diverge da âncora vinculada à run")
+                spec_path = str((repo_root / bound_spec).resolve())
+                record_anchor = (bound_hash, anchor.get("head_start"))
+        except (OSError, ValueError) as exc:
+            print(f"ERRO: run inválida para --record-run: {exc}", file=sys.stderr)
+            return 2
+        # Evidência física não pode nascer de cache: cache hit não é execução
+        # desta rodada e não teria stdout/stderr frescos para hashear.
+        no_cache = True
     if clear_cache_flag:
         clear_cache(repo_root)
         print("[OK] Cache de portões limpo.")
 
-    import tempfile
     staged_temp_ctx = None
     target_root = repo_root
 
@@ -324,10 +531,37 @@ def _cmd_check(
                 env=_git_env,
             )
             if git_check.returncode == 0 and git_check.stdout.strip() == "true":
+                from henke.spec_drift import is_proto_sandbox_path
+
+                staged_temp_ctx = tempfile.TemporaryDirectory()
+                index_snapshot = Path(staged_temp_ctx.name) / "index"
+                try:
+                    index_path, locked_index, index_data = _capture_staged_index(repo_root, index_snapshot)
+                except (OSError, ValueError) as exc:
+                    print(f"STAGED-INDEX-UNSUPPORTED: índice do worktree indisponível: {exc}", file=sys.stderr)
+                    return 1
+                index_env = dict(_git_env, GIT_INDEX_FILE=str(index_snapshot))
+
+                staged_names = subprocess.run(
+                    ["git", "-c", "core.fsmonitor=false", "diff", "--cached",
+                     "--no-renames", "--diff-filter=ACMRTUXB", "--name-only", "-z"],
+                    cwd=str(repo_root), capture_output=True, env=index_env,
+                )
+                if staged_names.returncode != 0:
+                    print("ERRO: não foi possível listar caminhos staged (git diff).", file=sys.stderr)
+                    return 2
+                staged_list = staged_names.stdout.decode("utf-8").split("\0")
+                proto_staged = [path for path in staged_list if is_proto_sandbox_path(path)]
+                if proto_staged:
+                    print(
+                        "PROTO-SANDBOX-STAGED: arquivos sob __henke_proto__ não podem entrar no commit: "
+                        + ", ".join(proto_staged[:10]),
+                        file=sys.stderr,
+                    )
+                    return 1
                 # Merge-Audit 3: checkout-index roda filter.*.smudge de .git/config
                 # (RCE no pre-commit). write-tree + archive não passam pelo
                 # machinery de filtros de conteúdo.
-                staged_temp_ctx = tempfile.TemporaryDirectory()
                 # Banca-A 6: write-tree escreveria objetos novos em
                 # .git/objects do repo auditado — redireciona para tempdir
                 # com os objetos existentes como alternates.
@@ -355,7 +589,7 @@ def _cmd_check(
                     cwd=str(repo_root),
                     capture_output=True,
                     text=True,
-                    env=_wt_env,
+                    env=dict(_wt_env, GIT_INDEX_FILE=str(index_snapshot)),
                 )
                 co_res = wt_res
                 if wt_res.returncode == 0:
@@ -490,8 +724,47 @@ def _cmd_check(
         checks_to_run: list[tuple[str, Path, list[str]]] = []
         manifest_scanners: list[str] = []
 
+        from henke.agent_bootstrap import ENTRYPOINTS, NORMATIVE_DOCUMENTS, POLICY_REL, enforce_bootstrap
+        try:
+            live_enforced = enforce_bootstrap(repo_root)
+            if staged:
+                _load_bootstrap_index_files(repo_root, target_root, tree, (POLICY_REL,), _wt_env)
+            staged_enforced = staged and enforce_bootstrap(target_root)
+        except (OSError, ValueError) as exc:
+            print(f"BOOTSTRAP-POLICY: {exc}", file=sys.stderr)
+            return 1
+        except subprocess.SubprocessError as exc:
+            print(f"BOOTSTRAP-SNAPSHOT: política do índice inacessível: {exc}", file=sys.stderr)
+            return 2
+        if live_enforced or staged_enforced:
+            bootstrap_args = ["--repo", str(repo_root)]
+            if staged:
+                try:
+                    _load_bootstrap_index_files(repo_root, target_root, tree,
+                                                ENTRYPOINTS + NORMATIVE_DOCUMENTS, _wt_env)
+                except ValueError as exc:
+                    print(f"BOOTSTRAP-SNAPSHOT: {exc}", file=sys.stderr)
+                    return 1
+                except (OSError, subprocess.SubprocessError) as exc:
+                    print(f"BOOTSTRAP-SNAPSHOT: arquivos do índice inacessíveis: {exc}", file=sys.stderr)
+                    return 2
+                bootstrap_args += ["--entrypoints-root", str(target_root), "--required-mode", "EXECUTAR"]
+            if agent := os.environ.get("HENKE_AGENT"):
+                bootstrap_args += ["--agent", agent]
+            checks_to_run.append(("bootstrap", GATE_MAP["bootstrap"], bootstrap_args))
+
         # 1. Universal baseline gate: hazard_scan
-        checks_to_run.append(("hazard_scan", GATE_MAP["hazard"], [str(target_root)]))
+        hazard_args = [str(target_root)]
+        if staged:
+            # Trust only the exact regular manifest blob from this suite's
+            # index. External staged repositories retain the scanner's
+            # default behavior: their manifests are not auto-trusted.
+            staged_fixtures = _prepare_staged_hazard_manifest(
+                repo_root, target_root, tree, _wt_env,
+            )
+            if staged_fixtures is not None:
+                hazard_args += ["--fixtures-manifest", str(staged_fixtures)]
+        checks_to_run.append(("hazard_scan", GATE_MAP["hazard"], hazard_args))
         manifest_scanners.append("hazard")
 
         # 2. Universal assertless scan: PT-7 — rodava só se `tests/`
@@ -504,17 +777,16 @@ def _cmd_check(
         checks_to_run.append(("a11y_scan", GATE_MAP["a11y"], [str(target_root)]))
         manifest_scanners.append("a11y")
 
+        # 4. Universal ui-craft scan: sem adapter incremental nesta Wave — roda
+        # como processo supervisionado e declara exit 3 (n/a) quando não há UI.
+        checks_to_run.append(("ui_craft_scan", GATE_MAP["ui-craft"], [str(target_root)]))
+
         if spec_path:
-            checks_to_run.append((
-                "contract_closure",
-                GATE_MAP["contracts"],
-                ["--repo", str(target_root), "--spec", spec_path],
-            ))
             # PT-5: `--spec` sem spec_drift aprovava mutação fora do escopo —
             # o drift é o portão que compara spec contra o diff real.
             # O hash esperado vem de --expected-hash ou da âncora da run que
             # declarou esta spec; sem âncora o portão reprova (fail-closed).
-            anchor_sha, anchor_head = _resolve_spec_anchor(repo_root, spec_path)
+            anchor_sha, anchor_head = record_anchor or _resolve_spec_anchor(repo_root, spec_path)
             eff_hash = expected_hash or anchor_sha
             # Em --staged, a spec validada também deve vir do snapshot do
             # índice, não do working tree com edições ainda não preparadas.
@@ -526,20 +798,31 @@ def _cmd_check(
                     print("ERRO: --spec absoluto fora do repositório em --staged.",
                           file=sys.stderr)
                     return 2
+            checks_to_run.append((
+                "contract_closure",
+                GATE_MAP["contracts"],
+                ["--repo", str(target_root), "--spec", str(staged_spec)],
+            ))
             drift_args = ["--repo", str(repo_root), "--spec", str(staged_spec)]
             if staged:
-                drift_args.append("--staged-index")
+                # O filho sanitiza GIT_*. Vincule o diff ao conteúdo já escaneado,
+                # sem aceitar um caminho de índice vindo de argumentos.
+                kind = "lock" if locked_index else "index"
+                digest = hashlib.sha256(index_data or b"").hexdigest()
+                drift_args += ["--staged-index", "--staged-index-binding", f"{kind}:{digest}"]
             if eff_hash:
                 drift_args += ["--expected-hash", eff_hash]
             if anchor_head:
                 drift_args += ["--against", anchor_head]
+            if allow_proto and not staged:
+                drift_args.append("--allow-proto")
             checks_to_run.append((
                 "spec_drift",
                 GATE_MAP["drift"],
                 drift_args,
             ))
 
-        use_manifests = not staged
+        use_manifests = not staged and record_run_path is None
         effective_no_cache = no_cache or staged
         results: list[dict] = []
         overall_ok = True
@@ -595,6 +878,9 @@ def _cmd_check(
                     "passed": passed,
                     "output": _format_manifest_output(scanner_id, res, repo_root),
                     "cached": False,
+                    "command": f"scan-manifest:{scanner_id}",
+                    "raw_stdout": _format_manifest_output(scanner_id, res, repo_root),
+                    "raw_stderr": "",
                     "manifest": {
                         "full_scan": res.full_scan,
                         "scanned": list(res.scanned_files),
@@ -618,7 +904,7 @@ def _cmd_check(
             cached_results: dict[int, dict] = {}
             for idx, (name, script_path, gate_args) in enumerate(script_gates):
                 key = compute_cache_key(name, script_path, gate_args, repo_root)
-                cached = None if effective_no_cache else get_cached_gate(key, repo_root=repo_root)
+                cached = None if effective_no_cache or name == "bootstrap" else get_cached_gate(key, repo_root=repo_root)
                 if cached is not None:
                     exit_code = cached.get("exit_code", cached.get("returncode", 0))
                     passed = exit_code in (0, 3)
@@ -638,6 +924,10 @@ def _cmd_check(
                          target_root, timeout_sec=float(gate_timeout))
                 for _idx, name, script_path, gate_args in uncached
             ]
+            command_by_idx = {
+                idx: shlex.join((sys.executable, "-Es", str(script_path), *gate_args))
+                for idx, _name, script_path, gate_args in uncached
+            }
             par_results = run_gates_parallel(
                 specs, max_parallel=jobs, filter_root=repo_root)
             for (idx, name, script_path, gate_args), gres in zip(uncached, par_results):
@@ -645,7 +935,7 @@ def _cmd_check(
                 if not passed:
                     overall_ok = False
                 out_text = ((gres.stdout or "") + (gres.stderr or "")).strip()
-                if not staged:
+                if not staged and name != "bootstrap":
                     store_cached_gate(
                         compute_cache_key(name, script_path, gate_args, repo_root),
                         {
@@ -672,9 +962,22 @@ def _cmd_check(
                     "passed": passed,
                     "output": out_text,
                     "cached": False,
+                    "command": command_by_idx.get(idx, f"gate:{name}"),
+                    "raw_stdout": gres.stdout or "",
+                    "raw_stderr": gres.stderr or "",
                 }
             for idx, (name, _p, _a) in enumerate(script_gates):
                 results.append(cached_results[idx])
+
+        if staged and not _verify_native_index_lock(index_path, locked_index, index_data):
+            return 1
+
+        if record_run_path is not None:
+            try:
+                _record_check_evidence(repo_root, record_run_path, results)
+            except (OSError, ValueError) as exc:
+                print(f"ERRO: falha ao gravar evidência confinada de --record-run: {exc}", file=sys.stderr)
+                return 2
 
         if as_json:
             print(json.dumps({

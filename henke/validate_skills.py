@@ -4,7 +4,8 @@ Validação estrutural da Suíte Henke (PROTOCOLO v5.0).
 Endurecido para rejeitar adulterações: YAML inválido, chaves duplicadas,
 links quebrados e ausência de marcadores mínimos. Não avalia semântica.
 """
-from pathlib import Path
+import ast
+from pathlib import Path, PurePosixPath
 import re
 import sys
 
@@ -48,6 +49,74 @@ except ImportError:
         from yaml.constructor import ConstructorError
     except ImportError:
         sys.exit("Dependência ausente. Execute: python -m pip install -r requirements.txt")
+
+
+def _load_skills_manifest():
+    try:
+        from henke import skills_manifest  # type: ignore
+        return skills_manifest
+    except ImportError:
+        import importlib.util
+        sibling = Path(__file__).resolve().with_name("skills_manifest.py")
+        spec = importlib.util.spec_from_file_location("henke_skills_manifest", sibling)
+        if spec is None or spec.loader is None:
+            raise RuntimeError("skills_manifest.py indisponível")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+
+def _package_metadata(text: str) -> tuple[str, dict]:
+    try:
+        import tomllib
+    except ImportError:
+        # Python 3.10: o formato versionado usa strings e listas de strings.
+        headers = re.split(r"(?m)^\[([^\n\]]+)\][ \t]*(?:#[^\n]*)?$", text)
+        sections = dict(zip(headers[1::2], headers[2::2]))
+        description = re.search(r"(?m)^description\s*=\s*([^\n]+)", sections.get("project", ""))
+        entries = re.findall(
+            r"(?m)^[ \t]*(['\"])(henke_data/henke-[^'\"\r\n]+)\1[ \t]*=[ \t]*(\[[^\]]*\])",
+            sections.get("tool.setuptools.data-files", ""),
+        )
+        data_files = {key: ast.literal_eval(values) for _, key, values in entries}
+        if len(entries) != len(data_files):
+            raise ValueError("destino data-files duplicado")
+        return ast.literal_eval(description[1]) if description else "", data_files
+    data = tomllib.loads(text)
+    return data.get("project", {}).get("description", ""), data.get("tool", {}).get("setuptools", {}).get("data-files", {})
+
+
+def _pyproject_errors(root: Path, expected_names: set[str], expected_count: int) -> list[str]:
+    path = root / "pyproject.toml"
+    if not path.is_file():
+        return []
+    try:
+        description, data_files = _package_metadata(path.read_text(encoding="utf-8"))
+    except (AttributeError, OSError, TypeError, ValueError, SyntaxError) as exc:
+        return [f"pyproject.toml inválido: {exc}"]
+    if not isinstance(description, str) or not isinstance(data_files, dict):
+        return ["pyproject.toml inválido: esperados description e tabela data-files"]
+    errors: list[str] = []
+    m = re.search(r"(\d+)\s+Macro-Skills", description)
+    if not m:
+        errors.append("pyproject.toml não declara a contagem de Macro-Skills")
+    elif int(m.group(1)) != expected_count:
+        errors.append(f"pyproject.toml declara {m.group(1)} Macro-Skills; esperado {expected_count}")
+    packaged = {dest.removeprefix("henke_data/").split("/")[0]
+                for dest in data_files if dest.startswith("henke_data/henke-")}
+    extra = sorted(packaged - expected_names)
+    if extra:
+        errors.append("pyproject.toml com skills fora do manifesto: " + ", ".join(extra))
+    for name in sorted(expected_names):
+        sources = data_files.get(f"henke_data/{name}", [])
+        if not isinstance(sources, list) or not all(isinstance(source, str) for source in sources):
+            errors.append(f"pyproject.toml deve declarar uma lista de arquivos para henke_data/{name}")
+            continue
+        skill_files = [source for source in sources if PurePosixPath(source).name == "SKILL.md"]
+        if skill_files != [f"{name}/SKILL.md"]:
+            errors.append(f"pyproject.toml deve empacotar {name}/SKILL.md em henke_data/{name}")
+    return errors
+
 
 class UniqueKeyLoader(yaml.SafeLoader):
     """YAML Loader que rejeita chaves duplicadas no mesmo mapeamento."""
@@ -97,8 +166,12 @@ try:
 except ImportError:
     from henke._paths import suite_root
 root = suite_root()
+skills_manifest = _load_skills_manifest()
+expected_names = set(skills_manifest.SKILL_MANIFEST)
+expected_count = skills_manifest.expected_skill_count()
 skills = sorted(p for p in root.glob("henke-*/SKILL.md") if p.is_file())
 errors = []
+errors.extend(_pyproject_errors(root, expected_names, expected_count))
 
 # 1. Validação estrita do PROTOCOLO.md canônico
 protocolo = root / "PROTOCOLO.md"
@@ -119,9 +192,17 @@ else:
         if marker not in proto_text:
             errors.append(f"PROTOCOLO.md sem estrutura canônica obrigatória: marcador ausente '{marker}'")
 
-# 2. Validação da contagem de skills (58 skills esperadas)
-if len(skills) != 58:
-    errors.append(f"Inventário divergente: esperadas 58 skills, encontradas {len(skills)}")
+# 2. Validação do inventário contra a fonte única do manifesto.
+disk_names = {p.parent.name for p in skills}
+if len(skills) != expected_count or disk_names != expected_names:
+    missing = sorted(expected_names - disk_names)
+    extra = sorted(disk_names - expected_names)
+    detail = f"Inventário divergente: esperadas {expected_count} skills, encontradas {len(skills)}"
+    if missing:
+        detail += " | ausentes: " + ", ".join(missing)
+    if extra:
+        detail += " | excedentes: " + ", ".join(extra)
+    errors.append(detail)
 
 names = set()
 for path in skills:
@@ -218,15 +299,14 @@ if maestro_path.is_file():
     if "O que NÃO foi verificado" not in maestro_text:
         errors.append("henke-skills: template de entrega sem a seção obrigatória 'O que NÃO foi verificado'")
 
-    # V2: Validação de cobertura do catálogo - nenhuma skill do repo pode ser órfã
-    # Comentários HTML não contam como roteamento: só vale texto operacional.
+    # O catálogo de despacho precisa corresponder ao manifesto, exceto o próprio Maestro.
     maestro_operational = re.sub(r"<!--.*?-->", "", maestro_text, flags=re.DOTALL)
-    all_skill_dirs = [p.name for p in sorted(root.glob("henke-*")) if p.is_dir() and (p / "SKILL.md").is_file()]
-    for sk in all_skill_dirs:
-        if sk == "henke-skills":
-            continue
-        if not re.search(r"\b" + re.escape(sk) + r"\b", maestro_operational):
-            errors.append(f"henke-skills: skill órfã no repositório não roteada no catálogo do Maestro: '{sk}'")
+    catalog = re.search(r"(?ms)^#### Roteamento por Necessidade de Domínio:[ \t]*\n(.*?)(?=^#{1,6} |\Z)", maestro_operational)
+    routed = set(re.findall(r"`(henke-[a-z0-9-]+)`", catalog[1])) if catalog else set()
+    for sk in sorted(expected_names - {"henke-skills"} - routed):
+        errors.append(f"henke-skills: skill órfã no repositório não roteada no catálogo do Maestro: '{sk}'")
+    for sk in sorted(routed - expected_names):
+        errors.append(f"henke-skills: catálogo do Maestro cita skill fora do manifesto: '{sk}'")
 
 if errors:
     print(f"FALHA NA VALIDAÇÃO ({len(errors)} erros encontrados):")

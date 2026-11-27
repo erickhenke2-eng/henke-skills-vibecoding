@@ -59,6 +59,8 @@ class TestCheckAggregation(unittest.TestCase):
             (repo / "app.py").write_text("x = 1\n")
             rc, out = _run_check(repo)
             self.assertEqual(rc, 0, f"check reprovou repo limpo:\n{out}")
+            self.assertIn("ui_craft_scan", out)
+            self.assertRegex(out, r"\[N/A(?: \(CACHED\))?\] ui_craft_scan \(exit 3\)")
 
     def test_check_state_dir_redirects_and_restores_env(self):
         import os

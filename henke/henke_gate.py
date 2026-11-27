@@ -37,6 +37,43 @@ for _s in (sys.stdout, sys.stderr, sys.stdin):
 
 DEFAULT_BASELINE = ".henke/gate-baseline.json"
 
+
+class InvalidBaseline(ValueError):
+    """A baseline local perdeu a correspondência com o recibo de emissão."""
+
+
+def _baseline_tip_path(repo):
+    from henke.agent_bootstrap import _safe_file
+    from henke.state_paths import secret_dir, secret_key_name
+
+    root = secret_dir(repo).resolve()
+    if root.is_relative_to(repo):
+        raise ValueError("recibo de baseline deve ficar fora do repositório")
+    return _safe_file(root / "baselines" / (secret_key_name(repo) + ".tip"), root)
+
+
+def read_canonical_baseline(repo):
+    """Autentica os mesmos bytes que serão interpretados pelos portões."""
+    from henke.agent_bootstrap import _safe_file
+
+    repo = Path(repo).resolve()
+    try:
+        path = _safe_file(repo / DEFAULT_BASELINE, repo)
+        tip = _baseline_tip_path(repo)
+        if not path.exists() and not tip.exists():
+            return None
+        if not path.is_file() or not tip.is_file():
+            raise ValueError("baseline ou recibo ausente; revise a custódia antes de recapturar com 'baseline --force'")
+        payload = path.read_bytes()
+        if hashlib.sha256(payload).hexdigest() != tip.read_text(encoding="ascii").strip():
+            raise ValueError("conteúdo diverge do recibo de emissão")
+        data = json.loads(payload)
+        if not isinstance(data, dict):
+            raise ValueError("baseline deve conter um objeto JSON")
+        return data
+    except (OSError, ValueError) as exc:
+        raise InvalidBaseline(f"GATE-BASELINE-INVALID: {DEFAULT_BASELINE}: {exc}") from exc
+
 # A11 (banca v10): GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE/GIT_CONFIG_* plantados
 # no ambiente redirecionariam o git dos vereditos para outro repo/index.
 # Delta-F11: strip-list mais fraca e SEM filtro de PATH — shim `git` no
@@ -330,27 +367,47 @@ def main(argv=None):
 
     cwd = Path(getattr(args, "repo", Path.cwd())).resolve()
     try:
+        repo = Path(git(cwd, "rev-parse", "--show-toplevel").stdout.strip()).resolve()
+        canonical_path = repo / DEFAULT_BASELINE
         if args.command == "baseline":
-            out = args.out or Path(git(cwd, "rev-parse", "--show-toplevel").stdout.strip()) / DEFAULT_BASELINE
-            if out.exists() and not getattr(args, "force", False):
-                print(f"ERRO: Baseline já existente em {out}. Conclua a tarefa com 'check' ou use '--force' para recapturar.", file=sys.stderr)
-                return 1
-            if out.exists() and getattr(args, "force", False):
-                print("AVISO: --force descarta a custódia anterior. Esta recaptura fica marcada no baseline.", file=sys.stderr)
-            baseline = capture_baseline(cwd)
-            if out.exists() and getattr(args, "force", False):
-                baseline["forced_recapture"] = True
-            try:
-                baseline["_self_rel"] = out.resolve().relative_to(Path(baseline["toplevel"]).resolve()).as_posix()
-            except ValueError:
-                pass  # baseline fora do repo: não aparece como mutação
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text(json.dumps(baseline, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            from contextlib import nullcontext
+            from henke.agent_bootstrap import _atomic_write, _safe_file
+            from henke.rs_io import _file_lock
+
+            out = args.out or canonical_path
+            canonical = Path(os.path.abspath(out)) == canonical_path or out.resolve() == canonical_path
+            tip = _baseline_tip_path(repo) if canonical else None
+            if canonical:
+                out = _safe_file(canonical_path, repo)
+            with _file_lock(tip) if tip is not None else nullcontext():
+                exists = out.exists() or (tip is not None and tip.exists())
+                if exists and not args.force:
+                    print(f"ERRO: Baseline ou recibo já existente em {out}. Use '--force' para recapturar.", file=sys.stderr)
+                    return 1
+                if exists:
+                    print("AVISO: --force descarta a custódia anterior. Esta recaptura fica marcada no baseline.", file=sys.stderr)
+                baseline = capture_baseline(cwd)
+                if exists:
+                    baseline["forced_recapture"] = True
+                if out.resolve().is_relative_to(repo):
+                    baseline["_self_rel"] = out.resolve().relative_to(repo).as_posix()
+                content = json.dumps(baseline, indent=2, ensure_ascii=False) + "\n"
+                if tip is not None:
+                    _atomic_write(out, content)
+                    _atomic_write(tip, hashlib.sha256(content.encode("utf-8")).hexdigest() + "\n")
+                else:
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    out.write_text(content, encoding="utf-8")
             print(f"Baseline gravado em {out}: branch '{baseline['branch']}', HEAD {baseline['head'][:8]}, {len(baseline['dirty'])} arquivos sujos registrados.")
             return 0
 
-        baseline_path = args.baseline or Path(git(cwd, "rev-parse", "--show-toplevel").stdout.strip()) / DEFAULT_BASELINE
-        baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+        baseline_path = args.baseline or canonical_path
+        if Path(os.path.abspath(baseline_path)) == canonical_path or baseline_path.resolve() == canonical_path:
+            baseline = read_canonical_baseline(repo)
+            if baseline is None:
+                raise FileNotFoundError(f"baseline ausente: {canonical_path}")
+        else:
+            baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
         # C1: o caminho do próprio baseline é derivado do arquivo real em disco,
         # nunca confiado ao campo _self_rel dentro do JSON (forjável pelo agente).
         try:
@@ -409,6 +466,9 @@ def main(argv=None):
         return 0
     # F36 (banca v11): baseline malformado (KeyError/TypeError) escapava
     # como traceback exit 1 — crash veste código de veredito-vermelho.
+    except InvalidBaseline as error:
+        print(f"PORTÃO BLOQUEADO: {error}", file=sys.stderr)
+        return 1
     except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
         print(f"Portão falhou: {error}", file=sys.stderr)
         return 2

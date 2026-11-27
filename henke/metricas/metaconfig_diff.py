@@ -381,9 +381,19 @@ def check_metaconfig(repo: Path | str, against: str, spec: Path | str | None = N
         raise RuntimeError(f"metaconfig_diff: não foi possível diff contra '{against}': {err}")
 
     mutations: list[str] = []
+    invalid_baseline = False
+    try:
+        baseline = _sd.read_gate_baseline(repo)
+    except ValueError as exc:
+        baseline = None
+        invalid_baseline = True
+        mutations.append(f"{exc} (METACONFIG-MUTATION)")
     for status, rel, kind, surface in changed:
         rel_n = rel.replace("\\", "/")
-        if rel_n in declared or (declared_list and _sd.is_path_in_scope(rel_n, declared_list)):
+        if rel_n == _sd.GATE_BASELINE_REL:
+            if invalid_baseline or (baseline and surface == "worktree" and status == "A"):
+                continue
+        elif rel_n in declared or (declared_list and _sd.is_path_in_scope(rel_n, declared_list)):
             continue
         if status.startswith("A"):
             mutations.append(f"[{surface}:A] {rel_n}: metaconfig alterado sem autorização na spec (METACONFIG-MUTATION)")

@@ -11,12 +11,21 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
 repo_root = Path(__file__).resolve().parents[1]
 validate_script = repo_root / "henke" / "validate_skills.py"
+sys.path.insert(0, str(repo_root))
+from henke.skills_manifest import (
+    SKILL_MANIFEST,
+    disk_skill_names,
+    expected_skill_count,
+    inventory_diff,
+    manifest_set,
+)
 
 
 def run_validator(cwd: Path) -> subprocess.CompletedProcess:
@@ -41,12 +50,37 @@ def copy_repo_to_temp() -> tempfile.TemporaryDirectory:
     return tmp
 
 
+class TestSkillsManifest(unittest.TestCase):
+    def test_catalog_set_and_count_agree(self):
+        self.assertEqual(manifest_set(), frozenset(SKILL_MANIFEST))
+        self.assertEqual(expected_skill_count(), len(SKILL_MANIFEST))
+
+    def test_disk_inventory_reports_missing_and_extra_with_unchanged_count(self):
+        missing = ["henke-app-hardening", "henke-ui-estresse"]
+        extra = ["henke-experimental-a", "henke-experimental-z"]
+        expected_on_disk = (set(SKILL_MANIFEST) - set(missing)) | set(extra)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in expected_on_disk | {"other-skill"}:
+                skill_path = root / name / "SKILL.md"
+                skill_path.parent.mkdir()
+                skill_path.write_text("# Test skill\n", encoding="utf-8")
+            (root / missing[0] / "SKILL.md").mkdir(parents=True)
+
+            self.assertEqual(disk_skill_names(root), expected_on_disk)
+            self.assertEqual(inventory_diff(root), (missing, extra, expected_skill_count()))
+
+    def test_unreadable_inventory_reports_no_discovered_skills(self):
+        with patch.object(Path, "glob", side_effect=OSError("inventário indisponível")):
+            self.assertEqual(disk_skill_names(repo_root), set())
+
+
 class TestValidator(unittest.TestCase):
     def test_legitimate_repo(self):
         print("Teste 1: Repositório canônico legítimo deve passar...")
         res = run_validator(repo_root)
         self.assertEqual(res.returncode, 0, f"Falha inesperada no repo legítimo: {res.stdout}\n{res.stderr}")
-        self.assertIn("OK: 58 skills com estrutura válida", res.stdout)
+        self.assertIn(f"OK: {expected_skill_count()} skills com estrutura válida", res.stdout)
         self.assertIn("Semântica e execução não verificadas", res.stdout)
         print("  [PASSOU] Repositório legítimo aprovado com exit code 0.")
 

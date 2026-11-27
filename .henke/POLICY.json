@@ -8,5 +8,6 @@
   "auto_approve": [
     "non-publish"
   ],
-  "allowed_cmds": []
+  "allowed_cmds": [],
+  "enforce_bootstrap": true
 }

@@ -34,6 +34,16 @@ def run(script: Path, *args, input_text=None, cwd=None):
     return res.returncode, (res.stdout or "") + (res.stderr or "")
 
 
+def _check_desktop_fixture_inventory(declared, canaries) -> tuple[bool, str]:
+    observed = sorted(
+        (rule, canary)
+        for canary, dirty, clean in canaries
+        for rule in {f[0] for f in dirty} - {f[0] for f in clean}
+    )
+    matches = isinstance(declared, dict) and len(observed) == 4 and sorted(declared.items()) == observed
+    return matches, f"manifesto={declared} resultados={observed}"
+
+
 def run_all_metric_canaries() -> tuple[int, int, list[str]]:
     passed = total = 0
     reports = []
@@ -707,7 +717,8 @@ def run_all_metric_canaries() -> tuple[int, int, list[str]]:
         # M61: hazard_scan manifesto sem entradas orfas e dogfooding limpo no repo (exit 0)
         man_p = repo_root / "evals" / "hazard_fixtures_manifest.json"
         has_manifest = man_p.is_file()
-        man_items = json.loads(man_p.read_text(encoding="utf-8")) if has_manifest else []
+        manifest_data = json.loads(man_p.read_text(encoding="utf-8")) if has_manifest else {}
+        man_items = manifest_data.get("exemptions", [])
         manifest_valid = len(man_items) > 0
         orphan_found = False
         import shutil
@@ -1302,6 +1313,168 @@ def run_all_metric_canaries() -> tuple[int, int, list[str]]:
         expect("Canário M85: coverage_ledger reprova forja self-attested sem --allow-self-attested",
                c85 == 1 and "MISSING-CRITIC" in o85 and c85b == 0,
                f"forja={c85}:{o85[-120:]} optout={c85b}")
+
+        # M86: Wave 9 desktop — Electron inseguro expandido + DevTools sem guarda
+        # reprovam; configuração endurecida com guarda de desenvolvimento aprova.
+        m86 = t / "m86_desktop"
+        m86.mkdir()
+        (m86 / "dirty.ts").write_text(
+            "const win = new BrowserWindow({webPreferences:{\n"
+            "  sandbox: false,\n"
+            "  webSecurity: false,\n"
+            "  allowRunningInsecureContent: true,\n"
+            "  enableRemoteModule: true,\n"
+            "  experimentalFeatures: true,\n"
+            "}})\n"
+            "win.webContents.openDevTools()\n",
+            encoding="utf-8")
+        (m86 / "clean.ts").write_text(
+            "const win = new BrowserWindow({webPreferences:{\n"
+            "  nodeIntegration: false, contextIsolation: true,\n"
+            "  sandbox: true, webSecurity: true, devTools: false,\n"
+            "}})\n"
+            "if (!app.isPackaged) {\n"
+            "  prepareDiagnosticsUI()\n"
+            "  clearDiagnostics()\n"
+            "  setLogLevel('info')\n"
+            "  initializeSupportMenu()\n"
+            "  initializeShortcuts()\n"
+            "  refreshWindowTitle()\n"
+            "  win.webContents.openDevTools()\n"
+            "}\n",
+            encoding="utf-8")
+        _, m86_dirty, _ = scan_path(m86 / "dirty.ts")
+        _, m86_clean, _ = scan_path(m86 / "clean.ts")
+        m86_dirty_rules = {f[0] for f in m86_dirty}
+        m86_clean_rules = {f[0] for f in m86_clean}
+        expect("Canário M86: hazard reprova Electron endurecimento ausente e aprova config segura com DevTools guardado",
+               "ELECTRON-INSECURE-CONFIG" in m86_dirty_rules
+               and "ELECTRON-DEVTOOLS-PROD" in m86_dirty_rules
+               and "ELECTRON-INSECURE-CONFIG" not in m86_clean_rules
+               and "ELECTRON-DEVTOOLS-PROD" not in m86_clean_rules,
+               f"dirty={m86_dirty_rules} clean={m86_clean_rules}")
+
+        # M87: Wave 9 desktop — bind/listen em wildcard reprova; loopback aprova.
+        m87 = t / "m87_bind"
+        m87.mkdir()
+        (m87 / "dirty.py").write_text(
+            "import uvicorn\nuvicorn.run(app, host=\"0.0.0.0\", port=8000)\n",
+            encoding="utf-8")
+        (m87 / "clean.py").write_text(
+            "import uvicorn\n"
+            "documentation_example = \"0.0.0.0\"\n"
+            "uvicorn.run(app, host=\"127.0.0.1\", port=8000)\n",
+            encoding="utf-8")
+        _, m87_dirty, _ = scan_path(m87 / "dirty.py")
+        _, m87_clean, _ = scan_path(m87 / "clean.py")
+        expect("Canário M87: hazard reprova DESKTOP-WILDCARD-BIND e aprova bind loopback",
+               any(f[0] == "DESKTOP-WILDCARD-BIND" for f in m87_dirty)
+               and not any(f[0] == "DESKTOP-WILDCARD-BIND" for f in m87_clean),
+               f"dirty={m87_dirty} clean={m87_clean}")
+
+        # M88: Wave 9 desktop — flags de licença em storage/env público reprovam;
+        # payload assinado em cache e env privada de backend não são trust ingênuo.
+        m88 = t / "m88_license"
+        m88.mkdir()
+        (m88 / "dirty.ts").write_text(
+            'const a = localStorage.getItem("isPro")\n'
+            "const b = import.meta.env.VITE_IS_PREMIUM\n",
+            encoding="utf-8")
+        (m88 / "clean.ts").write_text(
+            "const payload = sessionStorage.getItem(\"licensePayload\")\n"
+            "const ok = verifyLicenseSignature(payload)\n"
+            "sessionStorage.setItem(\"isPro\", String(ok))\n"
+            "const backendOnly = process.env.LICENSE_PRIVATE_KEY\n",
+            encoding="utf-8")
+        _, m88_dirty, _ = scan_path(m88 / "dirty.ts")
+        _, m88_clean, _ = scan_path(m88 / "clean.ts")
+        expect("Canário M88: hazard reprova CLIENT-LICENSE-TRUST e aprova payload assinado cacheado",
+               sum(1 for f in m88_dirty if f[0] == "CLIENT-LICENSE-TRUST") == 2
+               and not any(f[0] == "CLIENT-LICENSE-TRUST" for f in m88_clean),
+               f"dirty={m88_dirty} clean={m88_clean}")
+
+        # M89: Wave 9 desktop — supressão justificada isenta os novos detectores;
+        # ausência de razão continua reprovando por UNJUSTIFIED-SUPPRESSION.
+        m89 = t / "m89_suppress"
+        m89.mkdir()
+        (m89 / "suppressed.ts").write_text(
+            "// hazard-ok: ELECTRON-DEVTOOLS-PROD — diagnóstico controlado de suporte\n"
+            "win.webContents.openDevTools()\n"
+            "// hazard-ok: DESKTOP-WILDCARD-BIND — exposição LAN controlada documentada\n"
+            "app.listen(3000, \"0.0.0.0\")\n"
+            "const pro = localStorage.getItem(\"isPro\") // hazard-ok: CLIENT-LICENSE-TRUST — migração auditada temporária\n",
+            encoding="utf-8")
+        (m89 / "weak.ts").write_text(
+            "win.webContents.openDevTools() // hazard-ok: ELECTRON-DEVTOOLS-PROD — wip\n",
+            encoding="utf-8")
+        _, m89_supp, _ = scan_path(m89 / "suppressed.ts")
+        _, m89_weak, _ = scan_path(m89 / "weak.ts")
+        m89_supp_rules = {f[0] for f in m89_supp}
+        m89_weak_rules = {f[0] for f in m89_weak}
+        expect("Canário M89: hazard honra hazard-ok justificado nos detectores desktop e rejeita razão fraca",
+               "ELECTRON-DEVTOOLS-PROD" not in m89_supp_rules
+               and "DESKTOP-WILDCARD-BIND" not in m89_supp_rules
+               and "CLIENT-LICENSE-TRUST" not in m89_supp_rules
+               and "UNJUSTIFIED-SUPPRESSION" in m89_weak_rules
+               and "ELECTRON-DEVTOOLS-PROD" in m89_weak_rules,
+               f"supp={m89_supp_rules} weak={m89_weak_rules}")
+
+        # M90: ui_craft_scan bilateral — os cinco anti-padrões reprovam; motion
+        # específica com ease-out/cubic-bezier e reduced-motion aprova.
+        m90 = t / "m90_ui_craft"
+        m90.mkdir()
+        (m90 / "dirty.css").write_text(
+            ".card-leave-active { transition: opacity 180ms ease-in; }\n"
+            ".card { transition: all 180ms ease-in; animation: enter 180ms ease-out; }\n"
+            "@keyframes enter {\n"
+            "  from { opacity: 0; transform: scale(0); width: 10px; }\n"
+            "  to { opacity: 1; transform: scale(1); width: 200px; }\n"
+            "}\n"
+            "@media (prefers-reduced-motion: reduce) { .footer { animation: none; } }\n"
+            "@media (prefers-reduced-motion: reduce) and (min-width: 800px) { .card { animation: none; } }\n",
+            encoding="utf-8")
+        (m90 / "clean.css").write_text(
+            ".card { transition: opacity 180ms ease-out, transform 180ms cubic-bezier(.2,.8,.2,1); animation: enter 180ms ease-out; }\n"
+            "@keyframes enter {\n"
+            "  from { opacity: 0; transform: scale(0.98); }\n"
+            "  to { opacity: 1; transform: scale(1); }\n"
+            "}\n"
+            "@media (prefers-reduced-motion: reduce) { .card { animation: none; transition: none; } }\n",
+            encoding="utf-8")
+        c90d, o90d = run(MET / "ui_craft_scan.py", m90 / "dirty.css")
+        c90c, _ = run(MET / "ui_craft_scan.py", m90 / "clean.css")
+        expect("Canário M90: ui_craft reprova cinco anti-padrões de motion e aprova craft permitido",
+               c90d == 1 and all(rule in o90d for rule in (
+                   "UI-TRANSITION-ALL", "UI-EASE-IN-ENTER", "UI-SCALE-ZERO",
+                   "UI-LAYOUT-PROP-ANIM", "UI-KEYFRAMES-NO-REDUCED-MOTION"))
+               and c90c == 0,
+               f"dirty={c90d}:{o90d[-180:]} clean={c90c}")
+
+        # M91: ui_craft_scan — sem UI é n/a (exit 3), nunca verde; supressão
+        # justificada ui-craft-ok é honrada somente com razão real.
+        m91 = t / "m91_ui_na"
+        m91.mkdir()
+        (m91 / "app.py").write_text("x = 1\n", encoding="utf-8")
+        c91na, _ = run(MET / "ui_craft_scan.py", m91)
+        (m91 / "suppressed.css").write_text(
+            "/* ui-craft-ok: UI-TRANSITION-ALL — compatibilidade legada auditada */\n"
+            ".legacy { transition: all 180ms ease-out; }\n",
+            encoding="utf-8")
+        c91s, _ = run(MET / "ui_craft_scan.py", m91 / "suppressed.css")
+        expect("Canário M91: ui_craft declara n/a sem UI e honra ui-craft-ok justificado",
+               c91na == 3 and c91s == 0, f"na={c91na} suppressed={c91s}")
+
+        # M92: Wave 9 §3.2 — o inventário aponta para os resultados bilaterais reais.
+        inventory_matches, inventory_detail = _check_desktop_fixture_inventory(
+            manifest_data.get("desktop_canaries"),
+            (
+                ("M86", m86_dirty, m86_clean),
+                ("M87", m87_dirty, m87_clean),
+                ("M88", m88_dirty, m88_clean),
+            ),
+        )
+        expect("Canário M92: manifesto vincula as quatro regras desktop aos respectivos canários bilaterais",
+               inventory_matches, inventory_detail)
 
     return passed, total, reports
 
