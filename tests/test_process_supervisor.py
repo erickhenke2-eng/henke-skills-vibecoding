@@ -15,9 +15,10 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 SUITE_ROOT = Path(__file__).resolve().parents[1]
 if str(SUITE_ROOT) not in sys.path:
@@ -26,8 +27,10 @@ if str(SUITE_ROOT) not in sys.path:
 from henke.process_supervisor import (
     SUPERVISOR_UNAVAILABLE,
     TIMEOUT_RETURNCODE,
+    ChildHandle,
     ChildSupervisor,
     SupervisorUnavailableError,
+    _StreamDrain,
 )
 
 _IS_WINDOWS = sys.platform == "win32"
@@ -192,6 +195,58 @@ class TestSupervisorTimeoutAndTreeKill(unittest.TestCase):
         self.assertIn("PARCIAL_ERR", res.stderr)
         self.assertEqual(res.stdout_sha256, hashlib.sha256(res.stdout.encode()).hexdigest())
         self.assertEqual(res.stderr_sha256, hashlib.sha256(res.stderr.encode()).hexdigest())
+
+    def test_fallback_wait_is_bounded_for_process_and_pipe_timeouts(self):
+        for process_timed_out in (True, False):
+            for kill_confirmed in (True, False):
+                with self.subTest(process_timed_out=process_timed_out, kill_confirmed=kill_confirmed):
+                    expired = subprocess.TimeoutExpired("child", 5.0)
+                    proc = Mock(stdin=None)
+                    proc.poll.return_value = None if process_timed_out else 0
+                    reap_failure = expired if process_timed_out else OSError("falha na espera do processo")
+                    proc.wait.side_effect = [expired if process_timed_out else 0, reap_failure,
+                                             0 if kill_confirmed else expired]
+                    drain = Mock()
+                    drain.is_alive.return_value = True
+                    digest = hashlib.sha256(b"partial").hexdigest()
+                    drain.finish.return_value = ("partial", digest, False)
+                    with ChildSupervisor() as supervisor:
+                        child = ChildHandle(supervisor, 0, proc, None, None, (drain, drain))
+                        result = supervisor.wait(child, timeout_sec=0.0)
+                    self.assertEqual(proc.wait.call_args_list,
+                                     [call(timeout=0.0), call(timeout=5.0), call(timeout=5.0)])
+                    self.assertEqual(result.returncode, TIMEOUT_RETURNCODE)
+                    self.assertTrue(result.timed_out)
+                    self.assertEqual(result.killed_tree, kill_confirmed)
+                    self.assertEqual(result.termination_reason,
+                                     "timeout" if kill_confirmed else "timeout_cleanup_incomplete")
+                    self.assertEqual((result.stdout, result.stdout_sha256), ("partial", digest))
+
+    def test_active_drain_closes_its_own_pipe_after_read(self):
+        started = threading.Event()
+        release = threading.Event()
+
+        def read(_size):
+            started.set()
+            release.wait(timeout=10)
+            return b""
+
+        stream = Mock()
+        stream.read.side_effect = read
+        drain = _StreamDrain(stream, max_output_bytes=1024)
+        with ChildSupervisor() as supervisor:
+            child = ChildHandle(supervisor, 0, Mock(stdout=stream, stderr=None, stdin=None),
+                                None, None, (drain, drain))
+            drain.start()
+            try:
+                self.assertTrue(started.wait(timeout=5), "dreno não iniciou a leitura")
+                supervisor._close_streams(child)
+                self.assertFalse(stream.close.called)
+            finally:
+                release.set()
+                drain.join(timeout=5)
+        self.assertFalse(drain.is_alive())
+        stream.close.assert_called_once_with()
 
 
 class TestSupervisorOwnershipContract(unittest.TestCase):
