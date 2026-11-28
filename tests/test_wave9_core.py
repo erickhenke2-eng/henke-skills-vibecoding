@@ -91,6 +91,25 @@ class TestWave9Manifest(unittest.TestCase):
 
 
 class TestWave9ProtoSandbox(unittest.TestCase):
+    def test_check_refuses_proto_by_default(self):
+        from contextlib import redirect_stdout, redirect_stderr
+        from henke.cli_check import _cmd_check
+
+        with TempRepo() as tr:
+            proto = tr.path / "__henke_proto__" / "demo.py"
+            proto.parent.mkdir()
+            proto.write_text("print('draft')\n", encoding="utf-8")
+            output = io.StringIO()
+            with redirect_stdout(output), redirect_stderr(io.StringIO()):
+                result = _cmd_check(tr.path, spec_path=str(tr.spec), no_cache=True,
+                                    expected_hash=compute_spec_hash(tr.spec))
+            self.assertEqual(result, 1)
+            self.assertIn("PROTO-SANDBOX-FORBIDDEN", output.getvalue())
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                allowed = _cmd_check(tr.path, spec_path=str(tr.spec), no_cache=True,
+                                     expected_hash=compute_spec_hash(tr.spec), allow_proto=True)
+            self.assertEqual(allowed, 0)
+
     def test_proto_requires_allow_but_staged_always_blocks(self):
         with TempRepo() as tr:
             proto = tr.path / "experiments" / "__henke_proto__" / "demo.py"
@@ -433,6 +452,80 @@ class TestWave9BaselineMetaconfig(unittest.TestCase):
 
 
 class TestWave9RecordRun(unittest.TestCase):
+    def test_recorded_evidence_contains_the_exact_gate_output(self):
+        from unittest.mock import patch
+        from henke.cli_check import _record_check_evidence
+        from henke.run_state import init_run
+
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as secret:
+            with patch.dict(os.environ, {"HENKE_SECRET_DIR": secret}):
+                run = init_run(tr.path, "proof", mode="EXECUTAR", archetype="CARPINTEIRO",
+                               mandatory_gates=["hazard_scan"])
+                _record_check_evidence(tr.path, run, [{
+                    "gate": "hazard_scan", "command": "scan example", "exit_code": 0,
+                    "cached": False, "raw_stdout": "result", "raw_stderr": "warning",
+                }])
+                evidence = list((tr.path / ".henke" / "evidence" / "proof").glob("*.check.out"))
+                self.assertEqual(len(evidence), 1)
+                self.assertEqual(evidence[0].read_text(encoding="utf-8"),
+                                 "command: scan example\nexit_code: 0\ncached: False\n"
+                                 "--- stdout ---\nresult\n--- stderr ---\nwarning\n")
+
+    def test_bootstrap_gate_never_reuses_or_stores_cached_verdict(self):
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        from henke.cli_check import _cmd_gate
+        from henke.gate_cache import compute_cache_key, get_cached_gate
+
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as state:
+            repo = Path(directory).resolve()
+            script = repo / "gate.py"
+            counter = Path(state) / "count.txt"
+            script.write_text(
+                "from pathlib import Path\n"
+                f"p = Path({str(counter)!r})\n"
+                "p.write_text(str(int(p.read_text()) + 1 if p.exists() else 1))\n",
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {"HENKE_STATE_DIR": state}), \
+                 patch.dict("henke.cli_check.GATE_MAP", {"bootstrap": script, "hazard": script}), \
+                 redirect_stdout(io.StringIO()):
+                self.assertEqual(_cmd_gate("hazard", [], repo), 0)
+                self.assertEqual(_cmd_gate("hazard", [], repo), 0)
+                self.assertEqual(counter.read_text(), "1")
+                self.assertEqual(_cmd_gate("bootstrap", [], repo), 0)
+                self.assertEqual(_cmd_gate("bootstrap", [], repo), 0)
+                self.assertEqual(counter.read_text(), "3")
+                key = compute_cache_key("bootstrap", script, ["--repo", str(repo)], repo)
+                self.assertIsNone(get_cached_gate(key, repo_root=repo))
+
+    def test_run_path_requires_the_canonical_existing_file(self):
+        from henke.cli_check import _validate_check_run_path
+
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory).resolve()
+            runs = repo / ".henke" / "runs"
+            runs.mkdir(parents=True)
+            valid = runs / "run.json"
+            valid.write_text("{}", encoding="utf-8")
+            _validate_check_run_path(repo, valid)
+            for invalid in (runs / "missing.json", repo / "run.json"):
+                with self.subTest(path=invalid), self.assertRaises(ValueError):
+                    _validate_check_run_path(repo, invalid)
+
+    def test_locked_index_must_still_match_the_captured_bytes(self):
+        from henke.cli_check import _verify_native_index_lock
+
+        with tempfile.TemporaryDirectory() as directory:
+            lock = Path(directory) / "index.lock"
+            lock.write_bytes(b"original")
+            self.assertTrue(_verify_native_index_lock(lock, True, b"original"))
+            lock.write_bytes(b"changed")
+            self.assertIs(_verify_native_index_lock(lock, True, b"original"), False)
+            lock.unlink()
+            self.assertIs(_verify_native_index_lock(lock, True, b"original"), False)
+            self.assertTrue(_verify_native_index_lock(lock, False, None))
+
     def test_check_record_run_writes_confined_physical_evidence(self):
         with TempRepo() as tr:
             (tr.path / "tests").mkdir()
@@ -469,6 +562,9 @@ class TestWave9RecordRun(unittest.TestCase):
                 self.assertTrue(ev.is_file(), gate)
                 self.assertIn(f".henke{os.sep}evidence{os.sep}wave9run", str(ev), gate)
                 text = ev.read_text(encoding="utf-8")
+                self.assertIn("command: ", text)
+                self.assertIn("exit_code: ", text)
+                self.assertIn("cached: False", text)
                 self.assertIn("--- stdout ---", text)
                 self.assertIn("--- stderr ---", text)
 
