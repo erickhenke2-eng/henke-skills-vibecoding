@@ -1,4 +1,4 @@
-# 📖 HUB MESTRE DE PROMPTS — SUÍTE HENKE (GUIA COMPLETO & CATEGORIZADO)
+# 📖 HUB MESTRE DE PROMPTS — SUÍTE HENKE v5.0.0
 
 > **Manual de Consulta Rápida para Vibecoding de Alta Performance**
 > Este documento reúne todos os prompts operacionais da Suíte Henke, organizados por categoria e objetivo.
@@ -17,6 +17,7 @@
 - [CATEGORIA 2: Diretoria de Arte, UI & Síntese de Layout (Anti-Cópia)](#-categoria-2-diretoria-de-arte-ui--síntese-de-layout-anti-cópia)
   - [2.1 Diretor de Arte & Releitura Crítica de Layout (Loop de 3 Rodadas)](#21-diretor-de-arte--releitura-crítica-de-layout-loop-de-3-rodadas)
 - [CATEGORIA 3: Arsenal dos 20 Prompts Cirúrgicos para Desktop](#-categoria-3-arsenal-dos-20-prompts-cirúrgicos-para-desktop)
+  - [Como usar os 20 prompts na v5.0.0](#como-usar-os-20-prompts-na-v500)
   - **Quadrante A: Visual, UX & Experiência Desktop**
     - [P01: Shell Nativo, Janela sem Borda & Controles de Janela](#p01-shell-nativo-janela-sem-borda--controles-de-janela)
     - [P02: Densidade de Desktop & Extermínio de Estética de Web](#p02-densidade-de-desktop--extermínio-de-estética-de-web)
@@ -51,7 +52,7 @@
 * **Quando usar:** Quando você quer ter controle total sobre quais decisões e features serão executadas.
 
 ```markdown
-# ORQUESTRAÇÃO MESTRE UNIVERSAL — SUÍTE HENKE (PIPELINE COMPLETO 53 SKILLS & 8 PORTÕES MÉTRICOS)
+# ORQUESTRAÇÃO MESTRE UNIVERSAL — SUÍTE HENKE (PIPELINE COMPLETO v5.0.0 — 61 MACRO-SKILLS)
 
 Você atuará sob a governança da **Suíte Henke** via Maestro central (`henke-skills`), adotando a disciplina **Caveman** (conciso, fatos secos, zero prolixidade) e **Ponytail** (soluções mais simples possíveis, minimalismo cirúrgico, sem over-engineering).
 
@@ -72,10 +73,9 @@ Sua missão neste repositório é executar uma varredura completa na veia do pro
    - Inspecione `git status`, branch e HEAD.
    - **Regra de Worktrees:** Se o projeto possuir governança própria que exija isolamento (ex: Gauntlet ou worktrees em `.worktrees/`), opere dentro da worktree apropriada. Caso contrário, opere no checkout ativo registrando a fotografia de integridade.
    - **Proteção dos Dados do Dono:** É terminantemente proibido deletar, modificar ou limpar stashes pré-existentes, arquivos `.lnk`, atalhos `.bat`/`.sh`, pastas de credenciais locais (`.secrets/`, `.env`) ou logs de sessões anteriores.
-   - Se disponível no path, inicialize: `python henke/henke_gate.py baseline`. Caso contrário, grave formalmente os arquivos sujos/limpos no inventário de memória.
-2. **Setup da Memória do Projeto (`henke-prepara`):**
-   - Garanta a pasta `.henke/` com `DIARIO.md`, `DECISOES.md` e crie `docs/designs/`.
-   - Gere/atualize o mapa estrutural em `.henke/MAPA.md` identificando a árvore essencial e pontos de entrada.
+   - Leia a governança local, classifique o pedido com `henke route` e registre a leitura com `henke ack`. Preserve o baseline existente. Em ANALISAR, registre o inventário em diretório externo.
+2. **Leitura da memória do projeto:**
+   - Consulte o mapa, as decisões e o diário quando existirem. Registre lacunas no diagnóstico. Deixe a preparação dos arquivos para uma etapa com escrita autorizada.
 
 ---
 
@@ -149,9 +149,9 @@ Apresente alternativas claras no formato:
    - Preserve integralmente comentários, docstrings e estruturas não envolvidas.
    - Garanta idempotência, escrita atômica e contratos de tipos estritos (`henke-code-ponte`).
 3. **Protocolo Anti-Looping (Rollback de Segurança):**
-   - Se qualquer alteração introduzir quebra de build ou falha em testes que antes passavam, e não for sanada em até 2 iterações, reverta o diff do arquivo para o baseline e documente o impedimento. Jamais faça gambiarras em cascata para mascarar quebras.
+   - Se uma alteração introduzir regressão e o limite de iterações do contrato for atingido, desfaça apenas as próprias mudanças reversíveis ou documente o bloqueio. Preserve alterações alheias.
 4. **Portão de Validação & Evidência Física (`verification-before-completion`):**
-   - Execute novamente o build completo e a suíte inteira de testes.
+   - Execute o build e os testes exigidos pelo contrato via `henke exec -- <comando>`. Rode `henke check` com a spec aprovada.
    - Verifique que nenhum arquivo fora do escopo foi tocado (`git status --porcelain`).
    - Apresente o ledger comprovando exit 0 de cada comando.
 5. **Fechamento e Consolidação:**
@@ -164,20 +164,19 @@ Inicie a ETAPA 1 imediatamente inspecionando o repositório.
 ---
 
 ### 1.2 Mega-Sprint 360 Full Autopilot (Sem Parada)
-* **Objetivo:** O agente roda o ciclo completo de ponta a ponta sem pedir confirmação no meio, auto-aprovando as opções mais seguras e entregando tudo testado e corrigido.
+* **Objetivo:** O agente roda o ciclo completo de ponta a ponta com autonomia nas decisões reversíveis dentro do escopo já aprovado, preservando os checkpoints exigidos.
 * **Quando usar:** Para deixar o agente rodando sozinho (à noite, no almoço) sem travar esperando resposta.
 
 ```markdown
-# ORQUESTRAÇÃO MESTRE UNIVERSAL — SUÍTE HENKE (MODO FULL AUTOPILOT — 53 SKILLS & 8 PORTÕES MÉTRICOS)
+# ORQUESTRAÇÃO MESTRE UNIVERSAL — SUÍTE HENKE (MODO FULL AUTOPILOT — v5.0.0 — 61 MACRO-SKILLS)
 
 Você atuará sob a governança da **Suíte Henke** via Maestro central (`henke-skills`), adotando a disciplina **Caveman** (conciso, fatos secos, zero prolixidade) e **Ponytail** (soluções mais simples possíveis, minimalismo cirúrgico, sem over-engineering).
 
-Sua missão neste repositório é executar uma **Mega-Sprint 360 Completa em Modo Full Autopilot**, do diagnóstico à entrega final verificada, sem interrupções humanas.
+Sua missão neste repositório é executar uma **Mega-Sprint 360 Completa em Modo Full Autopilot**, do diagnóstico à entrega verificada, dentro das autorizações já concedidas.
 
 > ⚡ **MODO FULL AUTOPILOT ATIVO (SEM PARADA):**
 > Você executará todas as etapas de ponta a ponta.
-> Na Etapa 3 (Decisões & Radar), documente o diagnóstico e assuma como **automaticamente aprovadas** as opções de menor risco e maior solidez arquitetural.
-> Selecione os bugs, vulnerabilidades e dívidas críticas encontradas e avance imediatamente para a Etapa 4 (Execução Cirúrgica & Portões) sem aguardar aprovação externa.
+> Na Etapa 3, decida autonomamente os detalhes reversíveis dentro do escopo autorizado. Para ampliar o escopo ou publicar, obtenha a autorização aplicável antes de iniciar a ação.
 
 ---
 
@@ -188,10 +187,9 @@ Sua missão neste repositório é executar uma **Mega-Sprint 360 Completa em Mod
    - Inspecione `git status`, branch e HEAD.
    - **Regra de Worktrees:** Se o projeto possuir governança própria que exija isolamento (ex: Gauntlet ou worktrees em `.worktrees/`), opere dentro da worktree apropriada. Caso contrário, opere no checkout ativo registrando a fotografia de integridade.
    - **Proteção dos Dados do Dono:** É terminantemente proibido deletar, modificar ou limpar stashes pré-existentes, arquivos `.lnk`, atalhos `.bat`/`.sh`, pastas de credenciais locais (`.secrets/`, `.env`) ou logs de sessões anteriores.
-   - Se disponível no path, inicialize: `python henke/henke_gate.py baseline`. Caso contrário, grave formalmente os arquivos sujos/limpos no inventário de memória.
-2. **Setup da Memória do Projeto (`henke-prepara`):**
-   - Garanta a pasta `.henke/` com `DIARIO.md`, `DECISOES.md` e crie `docs/designs/`.
-   - Gere/atualize o mapa estrutural em `.henke/MAPA.md` identificando a árvore essencial e pontos de entrada.
+   - Leia a governança local, classifique o pedido com `henke route` e registre a leitura com `henke ack`. Preserve o baseline existente. Em ANALISAR, registre o inventário em diretório externo.
+2. **Leitura da memória do projeto:**
+   - Consulte o mapa, as decisões e o diário quando existirem. Registre lacunas no diagnóstico. Deixe a preparação dos arquivos para uma etapa com escrita autorizada.
 
 ---
 
@@ -232,7 +230,7 @@ Investigue a base de código a fundo em 5 eixos físicos:
    - Registre o **Radar de Futuro** com as 3 próximas grandes features e referências de mercado.
 2. **Auto-Aprovação de Escopo:**
    - Assuma como aprovadas as correções de bugs reais, falhas de segurança, stubs e ordenações não-determinísticas identificadas na Etapa 2.
-   - Escolha automaticamente a opção de menor risco (mais conservadora e com menor superfície de regressão).
+   - Escolha a opção reversível de menor risco dentre as alternativas já autorizadas.
    - Avance diretamente para a ETAPA 4.
 
 ---
@@ -241,16 +239,16 @@ Investigue a base de código a fundo em 5 eixos físicos:
 *Skills: `henke-plan-historias`, `henke-code-cirurgico`, `henke-blindagem`, `henke-code-ponte`, `henke-code-contratos`, `henke-arch-stack`, `verification-before-completion`, `henke-ops-preflight`, `henke-mem-diario`*
 
 1. **Design Spec Vinculada (`henke-plan-historias`):**
-   - Grave em `docs/designs/sprint-<data>.md` o escopo auto-aprovado, critérios de aceite e a seção obrigatória `## 4. Escopo Declarado` com a lista estrita de arquivos. Calcule o SHA-256 da spec.
+   - Grave em `docs/designs/sprint-<data>.md` o escopo aprovado pelo usuário, critérios de aceite e a seção obrigatória `## 4. Escopo Declarado` com a lista estrita de arquivos. Calcule o SHA-256 da spec.
 2. **Execução com Bisturi Cirúrgico (`henke-code-cirurgico` & `henke-blindagem`):**
    - Aplique o menor diff possível para sanar os problemas selecionados.
    - **Regra `henke-arch-stack`:** Proibido adicionar dependências pesadas de terceiros para resolver problemas solucionáveis com código nativo limpo.
    - Preserve integralmente comentários, docstrings e estruturas não envolvidas.
    - Garanta idempotência, escrita atômica e contratos de tipos estritos (`henke-code-ponte`).
 3. **Protocolo Anti-Looping (Rollback de Segurança):**
-   - Se qualquer alteração introduzir quebra de build ou falha em testes que antes passavam, e não for sanada em até 2 iterações, reverta o diff do arquivo para o baseline e documente o impedimento. Jamais faça gambiarras em cascata para mascarar quebras.
+   - Se uma alteração introduzir regressão e o limite de iterações do contrato for atingido, desfaça apenas as próprias mudanças reversíveis ou documente o bloqueio. Preserve alterações alheias.
 4. **Portão de Validação & Evidência Física (`verification-before-completion`):**
-   - Execute novamente o build completo e a suíte inteira de testes.
+   - Execute o build e os testes exigidos pelo contrato via `henke exec -- <comando>`. Rode `henke check` com a spec aprovada.
    - Verifique que nenhum arquivo fora do escopo foi tocado (`git status --porcelain`).
    - Apresente o ledger comprovando exit 0 de cada comando.
 5. **Fechamento e Consolidação:**
@@ -286,7 +284,7 @@ Execute o seguinte pipeline de auditoria e blindagem completa neste repositório
    - Erros engolidos com `.catch(()=>{})` ou falhas silenciosas.
    - Fragilidades de UX/UI (telas travando ou tela branca sem ErrorBoundary).
    - E propor 3 melhorias práticas para o produto.
-4. Salve todos os relatórios brutos em `.henke/audits/`.
+4. Em ANALISAR, salve relatórios e evidência em um diretório externo ao repositório.
 
 ---
 
@@ -302,18 +300,17 @@ Execute o seguinte pipeline de auditoria e blindagem completa neste repositório
 
 ### FASE 3: ORQUESTRAÇÃO DO DEVIN CLI
 1. Gere o prompt master de correção cirúrgica para o Devin CLI (`PROMPT_DEVIN_BLINDAGEM.md`).
-2. Despache o Devin CLI em modo não-interativo com permissões de edição:
-   `devin --prompt-file PROMPT_DEVIN_BLINDAGEM.md -p --permission-mode dangerous --respect-workspace-trust false`
+2. Após autorização, despache a ferramenta de implementação em uma cópia isolada, com permissões restritas à spec e os controles de confiança ativos.
 3. Exija dele:
    - Correção pontual na causa-raiz sem quebrar contratos existentes.
    - Criação de testes reais cobrindo as correções (zero testes falsos).
    - Garantia de 100% dos portões verdes (build, typecheck, testes unitários e E2E).
-   - Commit semântico rastreado.
+   - Commit semântico quando autorizado.
 
 ---
 
 ### FASE 4: AUDITORIA CEGA DE VALIDAÇÃO (Contra-Prova)
-1. Após o Devin comitar, mande a sonda mais afiada (DeepSeek Flash Free) auditar o código novamente.
+1. Após os portões mecânicos aplicáveis, envie contrato, diff e logs a um auditor em sessão limpa. Registre o parecer antes de qualquer fechamento.
 2. Contexto 100% limpo: NÃO diga o que foi consertado. Deixe a IA inspecionar sozinha para confirmar se as falhas realmente desapareceram e se a nota subiu.
 
 ---
@@ -536,7 +533,7 @@ Se a evidência não for suficiente, o veredito é `INCONCLUSIVO`, nunca aprova�
 ```markdown
 # Missão: Diretor de Arte & Auditoria dos 20 Pontos de Excelência Desktop
 
-Você atuará sob a **Suíte Henke** (Maestro `henke-skills` + `henke-ui-auditoria` + `henke-ui-antislop` + `henke-blindagem`).
+Você atuará sob a **Suíte Henke** (Maestro `henke-skills` + `henke-ui-auditoria` + `henke-ui-antislop` + `henke-ui-desktop` + `henke-ui-estresse`).
 
 Eu quero elevar a qualidade deste aplicativo desktop para o padrão de software comercial profissional.
 Sua missão está dividida em 2 etapas:
@@ -548,7 +545,7 @@ Inspecione o repositório contra os 4 quadrantes clássicos de Desktop:
 1. **Visual & UX:** Shell de janela, densidade de desktop, os 5 estados da tela (loading, vazio, erro, sucesso, preenchido), DPI scaling e atalhos de teclado.
 2. **Performance & RAM:** Chamadas síncronas bloqueando a main thread, vazamentos de Blob URLs, I/O de arquivos pesados e boot time.
 3. **Arquitetura & Banco:** Segurança de IPC, SQLite em modo WAL com timeout, cleanup de listeners de evento e caminhos com espaços no Windows.
-4. **Produção:** Morte de processos filhos (FFmpeg/Python zumbis), sanitização de inputs e integridade da pasta userData.
+4. **Produção:** Supervisão de árvores de processos, captura no timeout, sanitização de entradas e custódia de userData. Para o desktop comercial híbrido, use `henke-app-hardening`.
 
 Gere uma tabela dando uma nota de 0 a 10 para cada quadrante e aponte os 3 pontos mais frágeis que precisam de cura imediata.
 
@@ -569,64 +566,82 @@ Execute a ETAPA 1 e apresente o diagnóstico e as opções visuais antes de apli
 
 # 🛠️ CATEGORIA 3: Arsenal dos 20 Prompts Cirúrgicos para Desktop
 
+## Como usar os 20 prompts na v5.0.0
+
+Cole este preâmbulo e o prompt P01–P20 escolhido. Use a arquitetura instalada no projeto e consulte as skills pelo [manifesto canônico](henke/skills_manifest.py).
+
+```markdown
+Leia AGENTS.md, PROTOCOLO.md, .henke/MAPA.md e .henke/DECISOES.md quando existirem.
+Inspecione branch, HEAD, índice e alterações locais. Classifique o pedido com
+henke route --prompt "<pedido>" --repo . e registre a leitura com
+henke ack --repo . --agent <nome> --mode <ANALISAR|PLANEJAR|EXECUTAR>.
+Em ANALISAR, use evidência externa à árvore. Em EXECUTAR, aplique apenas o
+escopo da spec aprovada e preserve o baseline e as alterações alheias.
+Use o compilador NONIV quando o pedido precisar de critérios binários,
+whitelist ou limite de rodadas. Prototipe em __henke_proto__ quando aplicável
+e mantenha esses arquivos fora do índice.
+Rode as verificações aplicáveis via henke exec -- <comando>. Confira
+henke check e, se houver arquivos preparados, henke check --staged --no-cache --full.
+Registre snapshot, comandos, exits e hashes da evidência. Trate exit 3 como
+não aplicável e exit 2 como ausência de veredito. Quando a revisão independente
+for exigida, envie contrato, diff e evidência a uma sessão limpa. Se o
+isolamento estiver indisponível, entregue o pacote pendente.
+Relate o que NÃO foi verificado. Mantenha publicação e ações destrutivas
+sujeitas à autorização explícita aplicável.
+```
+
+Para UI desktop, combine [`henke-ui-desktop`](henke-ui-desktop/SKILL.md) para interação e [`henke-ui-estresse`](henke-ui-estresse/SKILL.md) para dados de borda. Em Electron e aplicações desktop híbridas, [`henke-app-hardening`](henke-app-hardening/SKILL.md) descreve a autoridade do backend sobre licenças, permissões e segredos e a execução local de trabalho pesado. A arquitetura usa portas explícitas entre renderer, preload, main, workers e backend. Consulte o [modelo de spec](docs/designs/TEMPLATE.md) e o [compilador NONIV](prompts/03-compilador-contratos-noniv.md).
+
 ## 🪟 Quadrante A: Visual, UX & Experiência Desktop
 
 ### P01: Shell Nativo, Janela sem Borda & Controles de Janela
 ```markdown
-# Missão Henke: Calibração da Janela & Shell Desktop Nativo
-Você atuará sob a Suíte Henke (henke-skills + henke-ui-feedback + henke-code-cirurgico).
-Seu objetivo é transformar a janela deste app em uma experiência desktop sólida e fluida:
-1. Verifique a barra de título customizada: garanta que a área de arrasto use `-webkit-app-region: drag`, mas que todos os botões (Fechar, Minimizar, Maximizar, menus) tenham explicitamente `-webkit-app-region: no-drag` para não perder cliques.
-2. Implemente o clique duplo na barra de título para alternar entre Maximizado e Restaurado.
-3. Inspecione as bordas e cantos da janela: garanta que o redimensionamento nativo do SO funcione suavemente em todos os 4 cantos e bordas.
-4. Execute os testes existentes e comprove que o ciclo de fechar/minimizar funciona sem erros no console.
+# Missão Henke — Janela nativa e gestos 1:1
+Use `henke-ui-desktop`, `henke-ui-auditoria`.
+
+1. Mapeie os controles nativos e as fronteiras da titlebar. Preserve os comandos do sistema, foco por teclado e comportamento de maximizar, restaurar e mover.
+2. Durante arraste e resize, capture o ponteiro quando necessário. Mantenha ações interativas fora da região de arraste e trate interrupção, cancelamento e troca de monitor.
+3. Verifique os controles com teclado e mouse. Registre uma captura do arraste e da restauração em escala normal e alta.
 ```
 
 ### P02: Densidade de Desktop & Extermínio de Estética de Web
 ```markdown
-# Missão Henke: Densidade Profissional & Extermínio de Clichês de Web
-Você atuará sob a Suíte Henke (henke-skills + henke-ui-antislop + henke-ui-tipografia).
-Este app é um software desktop de trabalho, não uma landing page de marketing:
-1. Elimine espaçamentos gigantescos de web (padding de 64px, fontes de 32px para coisas simples). Aplique uma grade compacta e profissional (base 4px/8px, tipografia base de 12px a 14px).
-2. Substitua caixas coloridas e degradês neon genéricos por bordas sutis com contraste de 1px (estilo Linear/VS Code), separando painéis de navegação, área de trabalho e inspetor lateral.
-3. Garanta que o usuário veja a informação principal sem precisar rolar páginas infinitas.
-4. Entregue um screenshot ou relatório comparativo do antes vs depois da densidade visual.
+# Missão Henke — Densidade de trabalho e hierarquia visual
+Use `henke-ui-desktop`, `henke-ui-antislop`, `henke-ui-estresse`.
+
+1. Escolha uma tela real de trabalho. Defina hierarquia, densidade e espaçamento conforme a frequência de uso. Valide o tamanho mínimo da janela.
+2. Alimente tabelas e painéis com nomes longos, caminhos, idiomas diferentes e dados ausentes. Preserve foco, leitura e acesso às ações.
+3. Compare capturas antes e depois com o mesmo conjunto de dados e dimensões. Registre qualquer conteúdo que ainda exceda a área útil.
 ```
 
 ### P03: A Máquina dos 5 Estados de Interface
 ```markdown
-# Missão Henke: Cobertura Completa dos 5 Estados de Tela
-Você atuará sob a Suíte Henke (henke-skills + henke-ui-estados + henke-code-cirurgico).
-Nenhuma tela ou lista deste app pode ficar "morta" ou em branco sem feedback visual:
-1. Mapeie todas as telas e listas principais do app e garanta que todas cubram os 5 estados:
-   - Carregando: Exiba Skeletons animados sutis, nunca tela preta ou spinner congelado.
-   - Vazio: Mensagem elegante, ícone sutil e um botão de ação claro ("Criar primeiro item").
-   - Erro: Mensagem humana com botão de "Tentar Novamente", sem expor stack trace cru.
-   - Sucesso/Salvo: Feedback instantâneo e sutil (badge, check verde ou toast discreto).
-   - Preenchido: Visual limpo com paginação virtual ou scroll infinito estável.
-2. Aplique as correções com diff cirúrgico e valide o comportamento de cada estado.
+# Missão Henke — Estados de interface e recuperação
+Use `henke-ui-estados`, `henke-ui-estresse`.
+
+1. Mapeie carregando, vazio, erro, sucesso e preenchido. Indique o que dispara cada transição, quem cancela e como tentar novamente.
+2. Preserve contexto e foco numa atualização. Use o feedback adequado para progressos demorados e anuncie mudanças relevantes para tecnologia assistiva.
+3. Exercite cada estado, falha recuperável e operação cancelada com dados realistas. Registre resultados visíveis e o comportamento do foco.
 ```
 
 ### P04: Calibração de Monitores, 4K e DPI Scaling do Windows
 ```markdown
-# Missão Henke: Suporte a Múltiplas Resoluções e Escala de DPI (100% a 200%)
-Você atuará sob a Suíte Henke (henke-skills + henke-ui-responsivo + henke-blindagem).
-Usuários de desktop usam monitores que variam de notebooks 1366x768 até telas 4K com escala de 125% ou 150%:
-1. Inspecione o CSS/layout para garantir que unidades de medida não quebrem ou fiquem borradas em resoluções altas ou sob escalas fracionadas do Windows (125%, 150%, 175%).
-2. Trave larguras mínimas para painéis laterais colapsáveis para evitar que elementos se esmaguem em telas menores (notebooks 1080p).
-3. Garanta que ícones SVGs usem vetores nítidos sem distorção em qualquer densidade de pixels.
-4. Execute os builds e verifique que nenhum overflow horizontal indesejado apareceu.
+# Missão Henke — Monitores, DPI e restauração no Windows
+Use `henke-ui-desktop`, `henke-ui-estresse`.
+
+1. Reproduza o fluxo em escalas diferentes, na menor janela suportada e ao mover a janela entre monitores. Trate limites da área útil e a remoção de um monitor.
+2. Use dimensionamento flexível e permita scroll intencional quando apropriado. Teste texto longo, diálogos, menus e tooltips.
+3. Registre resolução, escala e resultado para cada configuração efetivamente verificada. Declare as configurações que ficaram de fora.
 ```
 
 ### P05: Teclado, Atalhos Globais & Acessibilidade de Foco
 ```markdown
-# Missão Henke: Navegação por Teclado e Mapeamento de Atalhos
-Você atuará sob a Suíte Henke (henke-skills + henke-ui-feedback + henke-code-cirurgico).
-Softwares profissionais de desktop são operados na velocidade do teclado:
-1. Implemente os atalhos universais essenciais: `Ctrl+S` (Salvar), `Ctrl+Z` (Desfazer), `Ctrl+Shift+Z` (Refazer) e `Esc` (Fechar modal/cancelar seleção).
-2. Verifique a navegação por `Tab`: a ordem de foco deve ser lógica de cima para baixo, da esquerda para a direita, sem prender o usuário em armadilhas de foco (focus traps).
-3. Adicione anéis de foco visuais (`focus-visible`) elegantes para navegação por teclado.
-4. Crie uma central simples ou modal de ajuda rápida ao pressionar `Ctrl+/` ou `?` listando os atalhos.
+# Missão Henke — Teclado, atalhos e foco
+Use `henke-ui-desktop`, `henke-ui-auditoria`.
+
+1. Mapeie atalhos da aplicação, do sistema e de edição de texto. Escopo global exige necessidade demonstrada e recuperação em caso de conflito.
+2. Garanta foco visível, ordem previsível, restauração após fechar modais e cancelamento de gestos. Preserve gestos e atalhos em movimento reduzido.
+3. Percorra a tarefa principal só por teclado e com a configuração de movimento reduzido. Registre foco, cancelamento e conflito de atalhos.
 ```
 
 ---
@@ -635,57 +650,52 @@ Softwares profissionais de desktop são operados na velocidade do teclado:
 
 ### P06: Desobstrução da Main Thread & 60 FPS Contínuos
 ```markdown
-# Missão Henke: Caça a Bloqueios da Main Thread (Zero Lag)
-Você atuará sob a Suíte Henke (henke-skills + henke-debug-frontend + henke-debug-backend).
-A interface do Electron precisa responder a 60 FPS ininterruptos, mesmo processando tarefas pesadas:
-1. Faça uma varredura rigorosa por chamadas de I/O síncronas (`fs.readFileSync`, `fs.writeFileSync`, `execSync`, cálculos pesados de JSON) rodando no processo principal ou na thread de UI.
-2. Migre todas essas chamadas síncronas para `fs.promises` ou delegue operações pesadas para Workers / processos filhos.
-3. Garanta que animações e cliques não congelem durante salvamentos de arquivos ou inicializações.
-4. Execute a suíte de testes comprovando zero regressões.
+# Missão Henke — Main thread e fluidez medida
+Use `henke-ui-desktop`, `henke-audit-perf`.
+
+1. Capture uma linha de base durante interação real. Localize tarefas longas na UI ou no main process e mova CPU intensiva para o worker apropriado.
+2. Durante interação prefira transformações e opacidade, com animação interrompível e redução de movimento. Aplique o portão ui_craft_scan à interface elegível.
+3. Compare frame time, latência e duração das tarefas na mesma máquina e workload. Use o orçamento aceito para a tela.
 ```
 
 ### P07: Extermínio de Memory Leaks & Limpeza de Blob URLs
 ```markdown
-# Missão Henke: Caça a Vazamentos de Memória & Blobs Órfãos
-Você atuará sob a Suíte Henke (henke-skills + henke-debug-raiz + henke-blindagem).
-Um app desktop pode ficar aberto por dias sem reiniciar; a memória RAM não pode acumular lixo:
-1. Procure todos os pontos onde `URL.createObjectURL` é chamado e garanta que exista o `URL.revokeObjectURL` correspondente assim que a mídia for carregada ou descartada.
-2. Inspecione componentes visuais, players de mídia e gráficos canvas/WebGL: garanta que texturas, buffers e instâncias de players sejam devidamente destruídos no unmount.
-3. Verifique se caches em memória possuem limite máximo (LRU cache) para não crescerem indefinidamente.
-4. Entregue o ledger comprovando os pontos onde a memória foi estancada.
+# Missão Henke — Retenção de memória e recursos
+Use `henke-audit-perf`, `henke-debug-frontend`.
+
+1. Identifique o dono de Blob URLs, listeners, timers, workers e buffers. Libere cada recurso quando for substituído, cancelado ou desmontado.
+2. Repita um fluxo representativo de abertura, uso e fechamento. Compare retenção após estabilização e procure crescimento entre ciclos.
+3. Registre as alocações persistentes e a tendência de memória antes e depois sob a mesma carga.
 ```
 
 ### P08: I/O por Streams & Arquivos Pesados (>50MB)
 ```markdown
-# Missão Henke: Pipeline de Mídia por Streams (Anti-Heap Crash)
-Você atuará sob a Suíte Henke (henke-skills + henke-arch-desmembrar + henke-blindagem).
-Tentar carregar arquivos de mídia grandes (vídeos, áudios, zips) inteiros na memória quebra o Node/Electron:
-1. Inspecione os pipelines de importação, exportação e processamento de arquivos maiores que 20MB.
-2. Elimine qualquer leitura que faça `fs.readFile` jogando buffers gigantescos no IPC em formato Base64.
-3. Substitua por tráfego de caminhos de arquivos (`file paths`) no disco ou Streams assíncronos (`fs.createReadStream` / `pipe`), deixando o consumo de RAM quase zerado.
-4. Valide a integridade dos dados gerados com hashes SHA-256 antes e depois.
+# Missão Henke — I/O em fluxo e arquivos pesados
+Use `henke-arch-desmembrar`, `henke-blindagem`, `henke-app-hardening`.
+
+1. Meça o tamanho real dos arquivos. Use operações em fluxo com backpressure, cancelamento e limites de memória. Transfira pelo IPC metadados ou referências validadas por quem possui o arquivo.
+2. Confine a origem e o destino na camada de I/O. Grave o resultado em temporário e publique somente após verificação de integridade, quando a operação exigir atomicidade.
+3. Teste arquivo representativo, interrupção e resultado completo. Registre consumo de memória, tamanho e hash quando a integridade depender dele.
 ```
 
 ### P09: Lazy Loading Dinâmico & Emagrecimento de Bundle
 ```markdown
-# Missão Henke: Code-Splitting e Otimização de Chunks
-Você atuará sob a Suíte Henke (henke-skills + henke-arch-stack + henke-code-cirurgico).
-Carregar o aplicativo inteiro no primeiro segundo retarda o início do programa:
-1. Inspecione o build do frontend (`vite build`, `webpack`) e identifique chunks que excedam 500 kB.
-2. Isole painéis secundários (telas de configurações, modais pesados, visualizadores complexos) através de imports dinâmicos (`import()`).
-3. Verifique se dependências pesadas de terceiros podem ser substituídas por alternativas nativas mais leves (`henke-arch-stack`).
-4. Rode o build de produção e apresente a redução em MBs obtida no chunk inicial.
+# Missão Henke — Code splitting e bundle inicial
+Use `henke-arch-stack`, `henke-code-cirurgico`.
+
+1. Meça os chunks iniciais e identifique superfícies realmente adiáveis. Aplique importação dinâmica onde o custo e a navegação justificarem.
+2. Preserve estado de carregamento, recuperação de falha e os fluxos offline suportados. Rode o build de produção com o mesmo ambiente de comparação.
+3. Compare tamanho do carregamento inicial e tempo de abertura da primeira rota. Registre o resultado das rotas adiadas.
 ```
 
 ### P10: Boot Frio Instantâneo (< 2s) & Splash Screen
 ```markdown
-# Missão Henke: Otimização de Inicialização a Frio (Fast Boot)
-Você atuará sob a Suíte Henke (henke-skills + henke-debug-frontend + henke-debug-sanidade).
-O usuário clica no ícone e quer ver o app abrir imediatamente:
-1. Analise o arquivo de entrada do Electron (`main.ts`/`index.ts`): adie a inicialização de serviços pesados que não são necessários nos primeiros 500ms.
-2. Exiba a janela da interface assim que o HTML base estiver pronto, usando skeletons visuais enquanto o banco de dados conecta em segundo plano.
-3. Elimine qualquer roundtrip síncrono que trave a primeira renderização da tela.
-4. Cronometre e documente o tempo de boot frio antes e depois da intervenção.
+# Missão Henke — Boot frio e primeira ação utilizável
+Use `henke-debug-sanidade`, `henke-audit-perf`, `henke-ui-desktop`.
+
+1. Defina com o projeto o ponto de medição do boot e o orçamento. Trace main, preload, renderer e serviços necessários ao primeiro uso.
+2. Adie inicializações opcionais sem antecipar uma interface que ainda não consegue responder. Mostre o estado de preparação e ofereça recuperação quando uma dependência falhar.
+3. Compare execuções a frio com o mesmo build e a mesma máquina. Registre tempo até a primeira ação real e o cenário de dependência indisponível.
 ```
 
 ---
@@ -694,58 +704,52 @@ O usuário clica no ícone e quer ver o app abrir imediatamente:
 
 ### P11: Blindagem de IPC & Contratos Bilaterais Rígidos
 ```markdown
-# Missão Henke: Engenharia de Contratos IPC Tipados e Seguros
-Você atuará sob a Suíte Henke (henke-skills + henke-code-contratos + henke-code-ponte).
-A ponte entre o Node.js e a tela é o ponto mais crítico de estabilidade e segurança:
-1. Garanta que o Electron use `contextIsolation: true` e `nodeIntegration: false`.
-2. Verifique todos os canais `ipcMain.handle` e `ipcRenderer.invoke`: cada mensagem deve ter um schema formal correspondente (TypeScript/Zod) garantindo que nenhum dado inesperado quebre o backend ou a UI.
-3. Elimine o envio de referências de objetos complexos; trafegue apenas estruturas serializáveis limpas.
-4. Rode a suíte de testes e o typecheck provando zero divergências de contrato.
+# Missão Henke — IPC tipado e fronteiras de confiança
+Use `henke-code-contratos`, `henke-code-ponte`, `henke-app-hardening`.
+
+1. Mapeie renderer → preload → main → worker ou backend. Exponha operações explícitas e valide emissor, argumentos, resposta, erros e autorização na fronteira dona da ação.
+2. Para Electron, confira contextIsolation, nodeIntegration, sandbox e a política de navegação. No desktop comercial híbrido, decisão de licença, autorização e segredos ficam no backend.
+3. Declare as pontes na spec, rode contract_closure e teste chamadas permitidas e entradas recusadas com dados benignos.
 ```
 
 ### P12: SQLite de Alta Resiliência (WAL Mode & Anti-Locking)
 ```markdown
-# Missão Henke: Blindagem do SQLite em Modo WAL com Concorrência
-Você atuará sob a Suíte Henke (henke-skills + henke-arch-banco + henke-blindagem).
-Evite de uma vez por todas o erro clássico de "database is locked" em apps locais:
-1. Configure as PRAGMAs de alta concorrência na conexão do SQLite:
-   - `PRAGMA journal_mode = WAL;` (permite leituras concorrentes enquanto grava).
-   - `PRAGMA busy_timeout = 5000;` (espera até 5 segundos em vez de quebrar imediatamente sob concorrência).
-   - `PRAGMA synchronous = NORMAL;` (combina performance máxima com segurança contra falhas de energia).
-2. Garanta que operações de escrita em lote usem transações atômicas explícitas (`BEGIN TRANSACTION` ... `COMMIT`).
-3. Escreva um teste de estresse executando escritas concorrentes e comprove que zero erros de lock ocorrem.
+# Missão Henke — SQLite e contenção de escrita
+Use `henke-arch-banco`, `henke-blindagem`.
+
+1. Identifique o dono da conexão, os leitores e escritores e o objetivo de durabilidade. Adote WAL, política de busy timeout e nível de sincronização conforme o uso e o ambiente suportado.
+2. Mantenha transações curtas e explícitas. Trate contenção, cancelamento, checkpoint e falha de disco e mantenha I/O fora da UI.
+3. Exercite concorrência de leitores e escritores e registre latência, integridade e o comportamento quando o prazo de escrita se esgota.
 ```
 
 ### P13: Migrações Idempotentes & Recuperação de Queda de Energia
 ```markdown
-# Missão Henke: Migrações de Banco Seguras & Escrita Atômica em Disco
-Você atuará sob a Suíte Henke (henke-skills + henke-arch-banco + henke-blindagem).
-Se o computador do usuário desligar da tomada no meio de uma gravação, o app não pode corromper:
-1. Verifique o sistema de migrações do banco: garanta que elas rodem em ordem de versão, sejam idempotentes e usem transações para nunca deixar tabelas pela metade.
-2. Onde houver salvamento de arquivos de projeto ou JSONs no disco, aplique a técnica de Escrita Atômica: grave primeiro em um arquivo temporário (`.tmp`) e faça a substituição atômica (`fs.rename` / `os.replace`).
-3. Valide que arquivos corrompidos anteriores são detectados e tratados sem crashar o boot do app.
+# Missão Henke — Migrações e escrita atômica
+Use `henke-arch-banco`, `henke-code-contratos`, `henke-blindagem`.
+
+1. Defina versões de origem suportadas e a fronteira de commit. Use migrações versionadas e transações quando o armazenamento oferecer suporte.
+2. Para arquivos, grave em temporário no mesmo volume e substitua atomicamente conforme o contrato de durabilidade. Após erro, preserve a última versão válida e forneça diagnóstico.
+3. Teste upgrade, repetição após falha e leitura de dados antigos. Registre estados inicial e final e o artefato preservado.
 ```
 
 ### P14: Varredura & Cleanup de Listeners Zumbis
 ```markdown
-# Missão Henke: Caça e Extermínio de Event Listeners Zumbis
-Você atuará sob a Suíte Henke (henke-skills + henke-debug-frontend + henke-debug-backend).
-Listeners esquecidos no Electron geram vazamento de memória e chamadas duplicadas:
-1. Faça uma varredura completa em todos os arquivos de UI e Electron procurando `ipcRenderer.on`, `window.addEventListener` e subscribers de stores/WebSockets.
-2. Certifique-se de que cada registro possua seu par obrigatório de cancelamento (`removeListener`, `removeEventListener`, `unsubscribe`) no hook de desmontagem do componente (`onUnmounted` no Vue, cleanup no `useEffect` do React).
-3. Garanta que trocar de tela repetidamente 10 vezes não execute a mesma ação 10 vezes em cascata.
-4. Execute os testes unitários comprovando que todos os listeners foram limpos.
+# Missão Henke — Listeners, timers e assinaturas
+Use `henke-debug-frontend`, `henke-debug-backend`, `henke-ui-desktop`.
+
+1. Identifique o dono de cada assinatura na UI, no preload e no main. Use descarte simétrico e mantenha a referência original necessária para remover o handler.
+2. Preserve a assinatura legítima durante rerender. Trate navegação, remontagem, troca de documento e fechamento da janela.
+3. Repita o ciclo de uso e verifique que a ação ocorre uma vez. Registre a contagem de callbacks em cenários ativos e descartados.
 ```
 
 ### P15: Confinamento de Caminhos & Blindagem Windows Quirks
 ```markdown
-# Missão Henke: Blindagem contra Peculiaridades e Caminhos do Windows
-Você atuará sob a Suíte Henke (henke-skills + henke-blindagem + henke-arch-seguranca).
-O Windows possui peculiaridades de caminhos que quebram a maioria dos scripts mal testados:
-1. Inspecione todas as manipulações de caminho de arquivo: garanta o uso de `path.resolve` / `path.normalize`, nunca concatenação ingênua de strings com barras `/`.
-2. Certifique-se de que caminhos com espaços (ex: `C:\Program Files\Meu App`), acentos (`ação.txt`) ou letras de drive (`C:\`, `F:\`) sejam envelopados com aspas ao serem passados para processos externos (FFmpeg, Python).
-3. Previna path traversal: valide que arquivos do usuário nunca consigam escapar para fora das pastas autorizadas usando `.is_relative_to()` ou verificações de raiz.
-4. Valide a suíte de testes no ambiente Windows.
+# Missão Henke — Caminhos confinados no Windows
+Use `henke-blindagem`, `henke-arch-seguranca`, `henke-app-hardening`.
+
+1. Defina raízes e as permissões de leitura e gravação. Passe caminhos a processos como elementos de argv com shell desativado. Confira as grafias estendidas, espaços, Unicode e volumes distintos.
+2. Valide contenção e tipo de arquivo na camada que abre o recurso. Trate reparse points, links e identidade do destino sob o contrato de custódia. Mantenha overrides externos explícitos.
+3. Teste caminhos legítimos e recusas esperadas em diretórios temporários. Comprove onde cada arquivo foi gravado.
 ```
 
 ---
@@ -754,57 +758,50 @@ O Windows possui peculiaridades de caminhos que quebram a maioria dos scripts ma
 
 ### P16: Kill-Tree de Processos Filhos (Anti-Zumbis FFMPEG/Python)
 ```markdown
-# Missão Henke: Gestão do Ciclo de Vida de Processos Filhos (Tree Kill)
-Você atuará sob a Suíte Henke (henke-skills + henke-debug-backend + henke-blindagem).
-Processos externos chamados pelo app não podem continuar rodando sozinhos se o app fechar:
-1. Verifique como o Electron gerencia o ciclo de vida de ferramentas spawnadas (FFmpeg, workers Python, CLIs).
-2. Adicione handlers nos eventos `will-quit` e `before-quit` do Electron para enviar sinal de encerramento (`SIGTERM` / `SIGKILL` em árvore) para todos os PIDs filhos ativos.
-3. Implemente timeout de segurança para matar processos teimosos que não responderem em até 3 segundos.
-4. Comprove em teste manual/automatizado que fechar a janela mata 100% dos executáveis filhos no Gerenciador de Tarefas.
+# Missão Henke — Supervisor de subprocessos e timeout
+Use `henke-debug-backend`, `henke-blindagem`.
+
+1. Modele propriedade de handles, cancelamento e timeout. No Windows use supervisão de árvores por Job Object quando aplicável. Encerre árvores sob custódia do supervisor.
+2. Limite a espera após o encerramento e após o fallback. Recolha stdout e stderr dentro da janela de limpeza. O dreno que ainda lê o pipe fica responsável por fechá-lo.
+3. Teste encerramento normal, timeout, saída parcial e falha de limpeza simulada. Registre exit, confirmação de encerramento e hashes quando o runner usa evidência de saída.
 ```
 
 ### P17: Sanitização de Inputs & Prevenção de XSS Local
 ```markdown
-# Missão Henke: Auditoria de Segurança & Sanitização de Superfície
-Você atuará sob a Suíte Henke (henke-skills + henke-audit-seguranca + henke-arch-seguranca).
-Mesmo um app desktop local pode sofrer injeção de código através de dados importados:
-1. Procure e elimine qualquer uso de `innerHTML`, `v-html`, `dangerouslySetInnerHTML` ou `eval()` que receba dados de arquivos externos, nomes de arquivos ou entradas de usuário.
-2. Substitua por manipulação segura de nós DOM (`textContent`, `append`) ou sanitize com biblioteca auditada (DOMPurify).
-3. Verifique se links clicáveis que abrem no navegador do usuário usam `shell.openExternal` estritamente com validação de protocolo `http://` ou `https://` (bloqueando protocolos perigosos como `file://` ou `javascript:`).
-4. Entregue o ledger de segurança confirmando a eliminação das brechas.
+# Missão Henke — Renderização de entradas e navegação segura
+Use `henke-audit-seguranca`, `henke-arch-seguranca`, `henke-app-hardening`.
+
+1. Mapeie arquivos importados, nomes, URLs e mensagens que chegam à UI. Renderize texto por APIs seguras. Quando HTML for requisito, use sanitização com política explícita.
+2. Valide esquemas, destinos permitidos e origem antes de navegação, abertura externa ou IPC. Mantenha ações privilegiadas no processo que tem autorização.
+3. Use fixtures benignas para comprovar entrada aceita, recusada e fallback de UI. Rode hazard_scan e registre somente achados sustentados por evidência.
 ```
 
 ### P18: Autosave Transparente & Restauração de Sessão
 ```markdown
-# Missão Henke: Autosave Não-Intrusivo & Recuperação de Sessão
-Você atuará sob a Suíte Henke (henke-skills + henke-blindagem + henke-mem-decisoes).
-O usuário nunca deve perder trabalho se tropeçar no fio do computador:
-1. Implemente um mecanismo de autosave com debounce (ex: 2 segundos após a última alteração do usuário), salvando o estado do projeto de forma assíncrona sem travar a interface.
-2. Grave o último estado ativo e posição de trabalho no banco local / config.
-3. Ao abrir o aplicativo, restaure automaticamente o último projeto aberto exatamente no ponto em que o usuário parou, com indicador sutil de "Projeto restaurado".
-4. Teste simulações de fechamento forçado e comprove que os dados não foram perdidos.
+# Missão Henke — Autosave e restauração de sessão
+Use `henke-blindagem`, `henke-ui-estados`, `henke-code-contratos`.
+
+1. Defina o que pode ser restaurado, o intervalo de persistência e a política para conflito ou erro de gravação. Use operações assíncronas e idempotentes.
+2. Escreva revisões recuperáveis conforme o contrato de armazenamento. Ao reabrir, distinga rascunho, estado salvo e falha de recuperação na interface.
+3. Teste fechamento durante gravação, reabertura, dado antigo e falha recuperável. Registre a última revisão válida e o feedback ao usuário.
 ```
 
 ### P19: Confinamento de Dados do Usuário (userData)
 ```markdown
-# Missão Henke: Isolamento de Configurações na Pasta do Usuário (userData)
-Você atuará sob a Suíte Henke (henke-skills + henke-arch-pastas + henke-ops-env).
-Arquivos de configuração e bancos de dados locais nunca devem ser gravados na pasta de instalação:
-1. Garanta que todos os arquivos graváveis (SQLite, logs, preferências, caches temporários) usem exclusivamente o diretório `app.getPath('userData')` do Electron (em `%APPDATA%` no Windows).
-2. A pasta de instalação do app deve ser tratada como estritamente somente-leitura.
-3. Crie rotinas de limpeza automática para arquivos temporários antigos na pasta de cache para não lotar o disco do usuário com gigabytes de lixo.
-4. Execute o build e confirme que o app funciona normalmente mesmo rodando de um diretório protegido do sistema.
+# Missão Henke — Dados do usuário e separação de segredos
+Use `henke-arch-pastas`, `henke-ops-env`, `henke-app-hardening`.
+
+1. Separe instalação, dados persistentes do usuário, caches e temporários. No Electron derive os diretórios da API da plataforma e trate userData conforme a política do app.
+2. Mantenha segredos de serviço e chaves privadas no backend ou cofre. No cliente, retenha apenas material autorizado e use armazenamento apropriado para tokens.
+3. Valide instalação somente leitura, mudança de perfil e limpeza confinada à área autorizada. Confirme preservação de documentos e preferências.
 ```
 
 ### P20: Checklist de Empacotamento, Ícones & Instalador Limpo
 ```markdown
-# Missão Henke: Checklist Pré-Voo de Build de Produção & Instalador
-Você atuará sob a Suíte Henke (henke-skills + henke-ops-preflight + henke-ops-deploy).
-Seu objetivo é garantir que o app gere um instalador impecável e profissional:
-1. Inspecione o manifesto de build (`electron-builder` ou `electron-forge`):
-   - Ícone `.ico` profissional em múltiplas resoluções embutidas (16x16 até 256x256) para não ficar pixelado no Windows.
-   - Nome do executável limpo, versão semântica consistente e metadados de autoria preenchidos.
-2. Configure o instalador NSIS para permitir instalação por usuário (sem exigir privilégios de Admin se não for necessário) e atalho limpo na Área de Trabalho e Menu Iniciar.
-3. Verifique o desinstalador para garantir que ele remova os arquivos do programa de forma limpa.
-4. Rode o build de produção real e apresente o relatório de sucesso com o caminho do executável final gerado.
+# Missão Henke — Pacote local, instalador e pré-voo
+Use `henke-ops-preflight`, `henke-app-hardening`.
+
+1. Verifique versão, manifesto, ícones, recursos nativos e política de assinatura do pacote. Faça build e instalação descartável na plataforma alvo.
+2. Teste abrir, atualizar e desinstalar preservando dados conforme o contrato. Para desktop híbrido, confirme o papel autoritativo do backend e a separação entre perfil e instalação.
+3. Registre versão, hash e caminho do artefato local, comandos e exits. Publique somente quando houver autorização específica.
 ```
