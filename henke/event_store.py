@@ -34,6 +34,8 @@ import contextlib
 import hashlib
 import json
 import os
+import stat
+import sys
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -98,9 +100,18 @@ def _record_tip(repo_root: Path | str, tip: str) -> None:
     }
     # F-06: dual-write — identidade serve cópias isoladas; caminho legado
     # mantém leitores antigos consistentes durante a migração.
-    for p in {_tip_path(repo_root), _tip_path_legacy(repo_root)}:
-        p.parent.mkdir(parents=True, exist_ok=True)
-        _atomic_write_json(p, dict(payload))
+    primary = _tip_path(repo_root)
+    legacy = _tip_path_legacy(repo_root)
+    primary.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_write_json(primary, payload)
+    if legacy != primary:
+        try:
+            _atomic_write_json(legacy, payload)
+        except OSError as exc:
+            # load_tip consulta a âncora por identidade primeiro. Após o
+            # commit dessa âncora, a cópia legada pode ser refeita no próximo append.
+            with contextlib.suppress(OSError, ValueError):
+                print(f"AVISO: âncora legada de eventos não atualizada: {exc}", file=sys.stderr)
 
 
 def load_tip(repo_root: Path | str) -> str | None:
@@ -161,25 +172,46 @@ def _reap_self_lock_orphan(path: Path) -> None:
 
 
 @contextlib.contextmanager
-def _events_file_lock(path: Path, timeout: float):
+def _events_file_lock(path: Path, timeout: float, *, pinned_parent: bool = False):
     """`_file_lock` do events.jsonl + mutex intra-processo + reapa de
     órfão same-pid — a unidade de exclusão para append/migrate."""
     from henke.run_state import _file_lock
     with _PROCESS_APPEND_LOCK:
-        _reap_self_lock_orphan(path)
+        if not pinned_parent:
+            _reap_self_lock_orphan(path)
         try:
-            with _file_lock(path, timeout=timeout):
+            with _file_lock(path, timeout=timeout, pinned_parent=pinned_parent):
                 yield
         finally:
             # Se o unlink do release falhou (OSError transitório engolido
             # pelo _file_lock), o órfão same-pid wedgiava o próximo
             # esperante por `timeout` inteiro — reapa enquanto o mutex
             # ainda prova que nenhum irmão o segura.
-            _reap_self_lock_orphan(path)
+            if not pinned_parent:
+                _reap_self_lock_orphan(path)
+
+
+@contextlib.contextmanager
+def _open_pinned_journal(path: Path):
+    try:
+        before = path.lstat()
+    except FileNotFoundError:
+        before = None
+    if before is not None and (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+                               or getattr(before, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise ValueError(f"arquivo de eventos inválido: {path}")
+    with open(path, "x+b" if before is None else "r+b", buffering=0,
+              opener=lambda name, flags: os.open(name, flags | os.O_APPEND)) as stream:
+        info = os.fstat(stream.fileno())
+        if (not info.st_ino or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or not os.path.samestat(info, path.lstat())
+                or (before is not None and not os.path.samestat(info, before))):
+            raise ValueError(f"arquivo de eventos mudou ao abrir: {path}")
+        yield stream
 
 
 def _append_event_locked(repo: Path, path: Path, kind: str,
-                         payload: dict[str, Any]) -> dict:
+                         payload: dict[str, Any], *, stream=None) -> dict:
     """Núcleo do append — exige `_file_lock(path)` JÁ adquirido pelo chamador.
 
     banca-v18 (residual 6): migrate() precisa do backfill inteiro sob UM
@@ -192,17 +224,22 @@ def _append_event_locked(repo: Path, path: Path, kind: str,
     # O gate anterior só verificava arquivo existente-não-vazio — deletar/
     # zerar o log com âncora viva lavava a reescrita. Verifica SEMPRE que
     # âncora existe ou o log tem conteúdo.
-    _has_tip = load_tip(repo) is not None
-    _has_log = path.is_file() and path.stat().st_size > 0
-    if _has_tip or _has_log:
-        _pre_errors = verify(repo)
-        if _pre_errors:
-            raise ValueError(
-                "events.jsonl falhou a verificação de integridade — "
-                f"append recusado: {_pre_errors[0]}")
+    original = stream.read() if stream is not None else None
+    lines = original.decode("utf-8").splitlines() if original is not None else None
+    if lines is not None:
+        prior, _pre_errors = _verify_lines(repo, lines)
+    else:
+        _has_tip = load_tip(repo) is not None
+        _has_log = path.is_file() and path.stat().st_size > 0
+        _pre_errors = verify(repo) if _has_tip or _has_log else []
+        prior = None
+    if _pre_errors:
+        raise ValueError(
+            "events.jsonl falhou a verificação de integridade — "
+            f"append recusado: {_pre_errors[0]}")
     prev_hash = "0" * 64
     seq = 0
-    for ev in _iter_events(path):
+    for ev in prior if prior is not None else _iter_events(path):
         prev_hash = str(ev.get("entry_hash", prev_hash))
         seq = max(seq, int(ev.get("seq", 0)))
     seq += 1
@@ -218,16 +255,24 @@ def _append_event_locked(repo: Path, path: Path, kind: str,
         json.dumps(body, sort_keys=True, ensure_ascii=False)
         .encode("utf-8")).hexdigest()
     body["entry_hash"] = entry_hash
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(body, ensure_ascii=False) + "\n")
-        f.flush()
-        os.fsync(f.fileno())
-    _record_tip(repo, entry_hash)
+    payload_bytes = (json.dumps(body, ensure_ascii=False) + os.linesep).encode("utf-8")
+    opened = contextlib.nullcontext(stream) if stream is not None else path.open("ab", buffering=0)
+    with opened as journal:
+        before = len(original) if original is not None else os.fstat(journal.fileno()).st_size
+        try:
+            if journal.write(payload_bytes) != len(payload_bytes):
+                raise OSError("gravação parcial de eventos")
+            os.fsync(journal.fileno())
+            _record_tip(repo, entry_hash)
+        except (OSError, ValueError):
+            journal.truncate(before)
+            os.fsync(journal.fileno())
+            raise
     return body
 
 
 def append_event(repo_root: Path | str, kind: str,
-                 payload: dict[str, Any]) -> dict:
+                 payload: dict[str, Any], *, pinned_parent: bool = False) -> dict:
     """Append canônico: sequencia monotônica + cadeia de hashes, sob
     _file_lock, com fsync e âncora de ponta. Falha → exceção (o chamador
     decide o rollback — nunca append silencioso)."""
@@ -237,7 +282,10 @@ def append_event(repo_root: Path | str, kind: str,
     path = events_path(repo)
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    with _events_file_lock(path, timeout=10.0):
+    with _events_file_lock(path, timeout=10.0, pinned_parent=pinned_parent):
+        if pinned_parent:
+            with _open_pinned_journal(path) as stream:
+                return _append_event_locked(repo, path, kind, payload, stream=stream)
         return _append_event_locked(repo, path, kind, payload)
 
 
@@ -245,6 +293,11 @@ def verify(repo_root: Path | str) -> list[str]:
     """Cadeia interna + âncora de ponta. Lista vazia = íntegro."""
     repo = Path(repo_root).resolve()
     path = events_path(repo)
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    return _verify_lines(repo, lines)[1]
+
+
+def _verify_lines(repo: Path, lines: list[str]) -> tuple[list[dict], list[str]]:
     errors: list[str] = []
     prev = "0" * 64
     last_hash: str | None = None
@@ -254,9 +307,8 @@ def verify(repo_root: Path | str) -> list[str]:
     # exec_log flaga linha malformada; o event store não). verify lê as
     # linhas cruas e reprova na primeira malformada.
     _events: list[dict] = []
-    if path.is_file():
-        for _ln_no, _ln in enumerate(
-                path.read_text(encoding="utf-8").splitlines(), 1):
+    if lines:
+        for _ln_no, _ln in enumerate(lines, 1):
             _ln = _ln.strip()
             if not _ln:
                 # Linha vazia/whitespace no meio ou no fim do stream não
@@ -305,7 +357,7 @@ def verify(repo_root: Path | str) -> list[str]:
         # reescrever o histórico inteiro como cadeia auto-consistente.
         errors.append("log existe mas âncora de ponta ausente — "
                       "histórico pode ter sido reescrito")
-    return errors
+    return _events, errors
 
 
 def migrate(repo_root: Path | str) -> dict:

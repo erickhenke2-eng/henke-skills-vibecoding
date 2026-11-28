@@ -460,13 +460,13 @@ class ChildSupervisor:
             if deadline is None:
                 for d in child._drains:
                     d.join(timeout=10.0)
-            else:
+            elif not timed_out:
                 # O deadline cobre a operação inteira: um descendente que
                 # segura o pipe não pode esticar o wait() além do timeout
                 # (PoC rodada 5: wait(0.2) bloqueou 21s nos joins de 10s).
                 for d in child._drains:
                     d.join(timeout=max(0.0, deadline - time.monotonic()))
-                if any(d.is_alive() for d in child._drains) and not timed_out:
+                if any(d.is_alive() for d in child._drains):
                     # Drain preso = EOF nunca chega = alguém na árvore segura
                     # o pipe. Mata o Job (KILL_ON_JOB_CLOSE) -> EOF -> drains
                     # finalizam; resultado reporta timeout honestamente.
@@ -478,8 +478,12 @@ class ChildSupervisor:
                     except subprocess.TimeoutExpired:
                         child._proc.kill()
                         child._proc.wait()
-                    for d in child._drains:
-                        d.join(timeout=5.0)
+            if timed_out:
+                # Depois de encerrar a árvore, aguarda EOF antes de ler os
+                # buffers. Os dois drenos compartilham o prazo de limpeza.
+                drain_deadline = time.monotonic() + 5.0
+                for d in child._drains:
+                    d.join(timeout=max(0.0, drain_deadline - time.monotonic()))
             capture_incomplete = any(
                 d.error is not None or d.is_alive() for d in child._drains)
             out_text, out_hash, out_trunc = child._drains[0].finish()

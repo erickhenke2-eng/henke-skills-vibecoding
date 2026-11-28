@@ -91,6 +91,499 @@ class TestWave9Manifest(unittest.TestCase):
 
 
 class TestWave9ProtoSandbox(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "handle de diretório específico do Windows")
+    def test_exec_journal_restores_bytes_and_continues_chain(self):
+        from contextlib import ExitStack, redirect_stderr
+        from unittest.mock import patch
+        from henke.cli_exec import _pin_windows_state_dirs
+        from henke.event_store import _tip_path_legacy, append_event, events_path, verify
+        from henke.run_state import _atomic_write_json
+
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as profile:
+            env = {"HENKE_STATE_DIR": "", "APPDATA": profile, "HENKE_SECRET_DIR": profile}
+            with patch.dict(os.environ, env), ExitStack() as opened:
+                state = tr.path / ".henke"
+                _pin_windows_state_dirs(opened, tr.path, state / "LEDGER.json", state / "exec_log.jsonl")
+                first = append_event(tr.path, "exec", {"n": 1}, pinned_parent=True)
+                journal = events_path(tr.path)
+                original = journal.read_bytes()
+                with patch("henke.event_store._record_tip", side_effect=OSError("falha de âncora")):
+                    with self.assertRaisesRegex(OSError, "falha de âncora"):
+                        append_event(tr.path, "exec", {"n": 2}, pinned_parent=True)
+                self.assertEqual(journal.read_bytes(), original)
+                legacy_path = _tip_path_legacy(tr.path)
+
+                def fail_legacy_write(path, payload):
+                    if path == legacy_path:
+                        raise OSError("falha na cópia legada")
+                    _atomic_write_json(path, payload)
+
+                with patch("henke.run_state._atomic_write_json", side_effect=fail_legacy_write):
+                    with redirect_stderr(io.StringIO()) as notice:
+                        last = append_event(tr.path, "exec", {"n": 3}, pinned_parent=True)
+                self.assertIn("falha na cópia legada", notice.getvalue())
+                self.assertEqual(last["prev_hash"], first["entry_hash"])
+                self.assertEqual(verify(tr.path), [])
+
+    def test_exec_external_journal_restores_bytes_after_anchor_failure(self):
+        from unittest.mock import patch
+        from henke.event_store import append_event, events_path, verify
+
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as external:
+            env = {"HENKE_STATE_DIR": str(Path(external) / "state"), "APPDATA": external}
+            with patch.dict(os.environ, env):
+                first = append_event(tr.path, "exec", {"n": 1})
+                journal = events_path(tr.path)
+                original = journal.read_bytes()
+                with patch("henke.event_store._record_tip", side_effect=OSError("falha da âncora")):
+                    with self.assertRaisesRegex(OSError, "falha da âncora"):
+                        append_event(tr.path, "exec", {"n": 2})
+                self.assertEqual(journal.read_bytes(), original)
+                self.assertEqual(verify(tr.path), [])
+                last = append_event(tr.path, "exec", {"n": 3})
+                self.assertEqual(last["prev_hash"], first["entry_hash"])
+
+    def test_exec_lock_uses_the_pinned_parent_without_resolving_target(self):
+        from unittest.mock import patch
+        from henke.rs_io import _file_lock
+
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "exec_log.jsonl"
+            lock = log.with_suffix(".jsonl.lock")
+            with patch.object(Path, "resolve", side_effect=AssertionError("resolve inesperado")):
+                with _file_lock(log, pinned_parent=True):
+                    self.assertEqual(lock.read_text(encoding="utf-8").strip(), f"pid={os.getpid()}")
+            self.assertFalse(lock.exists())
+            lock.write_text(f"pid={os.getpid()}\n", encoding="utf-8")
+            with patch.object(Path, "open", side_effect=PermissionError("leitura negada")):
+                with self.assertRaisesRegex(PermissionError, "leitura negada"):
+                    with _file_lock(log, timeout=0.1, pinned_parent=True):
+                        self.fail("lock existente não deveria ser adquirido")
+            self.assertEqual(lock.read_text(encoding="utf-8").strip(), f"pid={os.getpid()}")
+
+    def test_exec_ledger_keeps_previous_bytes_if_replace_fails(self):
+        from unittest.mock import patch
+        from henke.cli_exec import _write_exec_ledger
+
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = Path(directory) / "LEDGER.json"
+            ledger.write_bytes(b"[]\n")
+            with patch("henke.cli_exec.os.replace", side_effect=PermissionError("replace failed")):
+                with self.assertRaises(PermissionError):
+                    _write_exec_ledger(ledger, [{"test": 1}])
+            self.assertEqual(ledger.read_bytes(), b"[]\n")
+            self.assertEqual(list(ledger.parent.iterdir()), [ledger])
+            _write_exec_ledger(ledger, [{"test": 1}])
+            self.assertEqual(json.loads(ledger.read_text(encoding="utf-8")), [{"test": 1}])
+
+    @unittest.skipUnless(os.name == "nt", "handle de diretório específico do Windows")
+    def test_exec_pins_state_directory_for_persistence(self):
+        from contextlib import ExitStack
+        from unittest.mock import patch
+        from henke.cli_exec import _pin_windows_state_dirs
+
+        with TempRepo() as tr, patch.dict(os.environ, {"HENKE_STATE_DIR": ""}):
+            state = tr.path / ".henke"
+            log = state / "nested" / "exec_log.jsonl"
+            renamed = state.with_name("state-moved")
+            with ExitStack() as opened:
+                _pin_windows_state_dirs(opened, tr.path, state / "LEDGER.json", log)
+                log.write_text("work", encoding="utf-8")
+                with self.assertRaises(PermissionError):
+                    state.rename(renamed)
+            state.rename(renamed)
+            self.assertEqual((renamed / "nested" / log.name).read_text(encoding="utf-8"), "work")
+
+    def test_exec_restores_log_after_sync_failure(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        from unittest.mock import patch
+        from henke.cli_exec import _cmd_exec
+
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as external:
+            state = Path(external) / "state"
+            ledger, log = state / "LEDGER.json", state / "exec_log.jsonl"
+            args = [sys.executable, "-c", "print('proof')"]
+            env = {"HENKE_STATE_DIR": str(state), "HENKE_SECRET_DIR": external}
+            with patch.dict(os.environ, env), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(_cmd_exec(tr.path, ledger, log, args), 0)
+                original = log.read_bytes()
+                real_sync = os.fsync
+                first_sync = True
+
+                def fail_first_sync(fd):
+                    nonlocal first_sync
+                    if first_sync:
+                        first_sync = False
+                        raise OSError("falha simulada de sincronização")
+                    return real_sync(fd)
+
+                with patch("henke.cli_exec.os.fsync", side_effect=fail_first_sync):
+                    self.assertEqual(_cmd_exec(tr.path, ledger, log, args), 2)
+                self.assertEqual(log.read_bytes(), original)
+                self.assertEqual(_cmd_exec(tr.path, ledger, log, args), 0)
+            last = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
+            self.assertEqual(last["prev_hash"], json.loads(original)["entry_hash"])
+
+    def test_exec_ledger_restores_bytes_and_absence_after_tip_failure(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        from unittest.mock import patch
+        from henke import rs_custody
+        from henke.cli_exec import _cmd_exec
+
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as external:
+            state = tr.path / ".henke"
+            state.mkdir()
+            ledger, log = state / "LEDGER.json", state / "exec_log.jsonl"
+            (tr.path / "test_sample.py").write_text(
+                "import unittest\n\nclass Sample(unittest.TestCase):\n"
+                "    def test_one(self):\n        self.assertEqual(1 + 1, 2)\n",
+                encoding="utf-8",
+            )
+            args = [sys.executable, "-m", "unittest", "discover"]
+            env = {"HENKE_STATE_DIR": "", "HENKE_SECRET_DIR": external, "APPDATA": external}
+            with patch.dict(os.environ, env), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errors:
+                def fail_tip(_repo, _tip):
+                    self.assertEqual(json.loads(ledger.read_bytes())[-1]["testes_passados"], 1)
+                    raise OSError("falha de âncora")
+
+                with patch("henke.run_state.record_exec_tip", side_effect=fail_tip):
+                    self.assertEqual(_cmd_exec(tr.path, ledger, log, args), 2)
+                    self.assertFalse(ledger.exists())
+                    original = b"[\r\n  {\"old\": 1}\r\n]\r\n"
+                    ledger.write_bytes(original)
+                    self.assertEqual(_cmd_exec(tr.path, ledger, log, args), 2)
+                    self.assertEqual(ledger.read_bytes(), original)
+                    self.assertEqual(log.read_bytes(), b"")
+
+                legacy = rs_custody._exec_tip_path_legacy(tr.path)
+                write_anchor = rs_custody._atomic_write_json
+
+                def fail_legacy(path, payload):
+                    if path == legacy:
+                        raise OSError("falha na cópia legada de execução")
+                    write_anchor(path, payload)
+
+                with patch("henke.rs_custody._atomic_write_json", side_effect=fail_legacy):
+                    self.assertEqual(_cmd_exec(tr.path, ledger, log, args), 0)
+                first = json.loads(log.read_text(encoding="utf-8"))
+                self.assertEqual(rs_custody.load_exec_tip(tr.path), first["entry_hash"])
+                self.assertIn("falha na cópia legada de execução", errors.getvalue())
+
+                real_print = print
+
+                def fail_warning(*values, **kwargs):
+                    if values and str(values[0]).startswith("AVISO: âncora legada de execução"):
+                        raise OSError("stderr indisponível")
+                    real_print(*values, **kwargs)
+
+                with (patch("henke.rs_custody._atomic_write_json", side_effect=fail_legacy),
+                      patch("builtins.print", side_effect=fail_warning)):
+                    self.assertEqual(_cmd_exec(tr.path, ledger, log, args), 0)
+                second = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
+                self.assertEqual(second["prev_hash"], first["entry_hash"])
+                self.assertEqual(_cmd_exec(tr.path, ledger, log, args), 0)
+                last = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
+                self.assertEqual(last["prev_hash"], second["entry_hash"])
+                self.assertEqual(json.loads(legacy.read_text(encoding="utf-8"))["tip"], last["entry_hash"])
+
+    @unittest.skipUnless(os.name == "nt", "grafia de caminho estendido do Windows")
+    def test_exec_extended_state_path_uses_canonical_anchor(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        from unittest.mock import patch
+        from henke.cli_exec import _cmd_exec
+        from henke.rs_custody import load_exec_tip
+        from henke.winpath import canonical_path
+
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as profile:
+            state = tr.path / ".henke"
+            extended = canonical_path(state)
+            env = {"HENKE_STATE_DIR": str(extended), "APPDATA": profile, "HENKE_SECRET_DIR": profile}
+            args = [sys.executable, "-c", "print('proof')"]
+            with patch.dict(os.environ, env), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(_cmd_exec(tr.path, extended / "LEDGER.json",
+                                           extended / "exec_log.jsonl", args), 0, errors.getvalue())
+                self.assertEqual(_cmd_exec(tr.path, state / "LEDGER.json",
+                                           state / "exec_log.jsonl", args), 0, errors.getvalue())
+                records = [json.loads(line) for line in (state / "exec_log.jsonl").read_text(encoding="utf-8").splitlines()]
+                self.assertEqual(records[1]["prev_hash"], records[0]["entry_hash"])
+                self.assertEqual(load_exec_tip(tr.path), records[1]["entry_hash"])
+
+    def test_exec_guard_inspects_local_state_and_hardlinks(self):
+        from unittest.mock import patch
+        from henke.cli_exec import _inspect_implicit_state
+
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as external:
+            state = tr.path / ".henke"
+            ledger, log = state / "LEDGER.json", state / "exec_log.jsonl"
+            with patch.dict(os.environ, {"HENKE_STATE_DIR": ""}):
+                self.assertIsNone(_inspect_implicit_state(tr.path, ledger, log))
+                state.mkdir()
+                identity = _inspect_implicit_state(tr.path, ledger, log)
+                self.assertEqual(len(identity), 2)
+                victim = Path(external) / "victim"
+                victim.write_bytes(b"")
+                os.link(victim, log)
+                with self.assertRaisesRegex(ValueError, "hardlink"):
+                    _inspect_implicit_state(tr.path, ledger, log)
+                self.assertEqual(victim.read_bytes(), b"")
+                log.unlink()
+                os.link(victim, ledger)
+                with self.assertRaisesRegex(ValueError, "hardlink"):
+                    _inspect_implicit_state(tr.path, ledger, log)
+
+    @unittest.skipUnless(os.name == "nt", "múltiplas letras de unidade são específicas do Windows")
+    def test_exec_guard_treats_a_different_drive_as_external(self):
+        from unittest.mock import patch
+        from henke.cli_exec import _inspect_implicit_state
+
+        with TempRepo() as tr:
+            drive = "C:" if tr.path.drive.upper() != "C:" else "D:"
+            external = Path(drive + "\\henke-explicit-state")
+            with patch.dict(os.environ, {"HENKE_STATE_DIR": str(external)}):
+                self.assertIsNone(_inspect_implicit_state(
+                    tr.path, external / "LEDGER.json", external / "exec_log.jsonl"))
+
+    def test_exec_guard_blocks_direct_call_before_child(self):
+        from contextlib import redirect_stderr
+        from unittest.mock import patch
+        from henke.cli_exec import _cmd_exec
+
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as external:
+            state = tr.path / ".henke"
+            state.mkdir()
+            victim = Path(external) / "victim"
+            victim.write_bytes(b"")
+            os.link(victim, state / "exec_log.jsonl")
+            marker = tr.path / "executed"
+            code = f"from pathlib import Path; Path({str(marker)!r}).write_text('yes')"
+            with patch.dict(os.environ, {"HENKE_STATE_DIR": "", "HENKE_SECRET_DIR": external}), \
+                 redirect_stderr(io.StringIO()):
+                result = _cmd_exec(tr.path, state / "LEDGER.json", state / "exec_log.jsonl",
+                                   [sys.executable, "-c", code])
+            self.assertEqual(result, 2)
+            self.assertFalse(marker.exists())
+            self.assertEqual(victim.read_bytes(), b"")
+
+    def test_exec_guard_rejects_directory_swap_at_lock(self):
+        from contextlib import contextmanager, redirect_stderr
+        from unittest.mock import patch
+        from henke.cli_exec import _cmd_exec
+
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as external:
+            state = tr.path / ".henke"
+            state.mkdir()
+            marker = tr.path / "executed"
+            code = f"from pathlib import Path; Path({str(marker)!r}).write_text('yes')"
+
+            @contextmanager
+            def swapped_lock(_path, **_options):
+                state.rename(state.with_name(".henke-old"))
+                state.mkdir()
+                yield
+
+            with patch.dict(os.environ, {"HENKE_STATE_DIR": "", "HENKE_SECRET_DIR": external}), \
+                 patch("henke.cli_exec._file_lock", swapped_lock), redirect_stderr(io.StringIO()):
+                result = _cmd_exec(tr.path, state / "LEDGER.json", state / "exec_log.jsonl",
+                                   [sys.executable, "-c", code])
+            self.assertEqual(result, 2)
+            self.assertTrue(marker.exists())
+            self.assertFalse((state / "exec_log.jsonl").exists())
+
+    def test_exec_guard_rejects_directory_swap_after_child(self):
+        from contextlib import redirect_stderr
+        from unittest.mock import patch
+        from henke.cli_exec import _cmd_exec
+
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as external:
+            state = tr.path / ".henke"
+            state.mkdir()
+            marker = tr.path / "executed"
+            code = (f"from pathlib import Path; s=Path({str(state)!r}); "
+                    f"s.rename(s.with_name('.henke-old')); s.mkdir(); Path({str(marker)!r}).write_text('yes')")
+            with patch.dict(os.environ, {"HENKE_STATE_DIR": "", "HENKE_SECRET_DIR": external}), \
+                 redirect_stderr(io.StringIO()):
+                result = _cmd_exec(tr.path, state / "LEDGER.json", state / "exec_log.jsonl",
+                                   [sys.executable, "-c", code])
+            self.assertEqual(result, 2)
+            self.assertTrue(marker.exists())
+            self.assertFalse((state / "exec_log.jsonl").exists())
+
+    @unittest.skipUnless(os.name == "nt", "junction é específico do Windows")
+    def test_exec_guard_rejects_junction_and_accepts_external_override(self):
+        from unittest.mock import patch
+        from henke.cli_exec import _inspect_implicit_state
+
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as external:
+            outside = Path(external)
+            junction = subprocess.run(  # hazard-ok: SHELL-INJECTION — mklink /J usa argv fixo e destinos temporários
+                ["cmd.exe", "/d", "/c", "mklink", "/J", str(tr.path / ".henke"), str(outside)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(junction.returncode, 0, junction.stdout + junction.stderr)
+            state = tr.path / ".henke"
+            with patch.dict(os.environ, {"HENKE_STATE_DIR": ""}):
+                with self.assertRaisesRegex(ValueError, "reparse"):
+                    _inspect_implicit_state(tr.path, state / "LEDGER.json", state / "exec_log.jsonl")
+            chosen = outside / "chosen"
+            with patch.dict(os.environ, {"HENKE_STATE_DIR": str(chosen)}):
+                self.assertIsNone(_inspect_implicit_state(
+                    tr.path, chosen / "LEDGER.json", chosen / "exec_log.jsonl"))
+
+    @unittest.skipUnless(os.name == "nt", "junction é específico do Windows")
+    def test_exec_refuses_junction_in_default_state_directory(self):
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as external:
+            outside = Path(external)
+            ledger = outside / "LEDGER.json"
+            ledger.write_bytes(b"[]\n")
+            junction = subprocess.run(  # hazard-ok: SHELL-INJECTION — mklink /J usa argv fixo e destinos temporários
+                ["cmd.exe", "/d", "/c", "mklink", "/J", str(tr.path / ".henke"), str(outside)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(junction.returncode, 0, junction.stdout + junction.stderr)
+            (tr.path / "test_proof.py").write_text(
+                "import unittest\n"
+                "from pathlib import Path\n"
+                "Path(__file__).with_name('executed').write_text('yes')\n"
+                "class Proof(unittest.TestCase):\n"
+                " def test_one(self): self.assertEqual(1, 1)\n", encoding="utf-8")
+            env = dict(os.environ, HENKE_SECRET_DIR=str(outside / "secret"))
+            env.pop("HENKE_STATE_DIR", None)
+            for mode in ("EXECUTAR", "ANALISAR"):
+                with self.subTest(mode=mode):
+                    cli = [sys.executable, str(ROOT / "henke" / "henke_cli.py"),
+                           "exec", "--repo", str(tr.path), "--mode", mode,
+                           "--", sys.executable, "-m", "unittest", "discover",
+                           "-s", str(tr.path), "-p", "test_proof.py"]
+                    result = run_cmd(cli, cwd=tr.path, env=env)
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    self.assertIn("reparse", (result.stdout + result.stderr).lower())
+                    self.assertEqual(ledger.read_bytes(), b"[]\n")
+                    self.assertFalse((outside / "exec_log.jsonl").exists())
+                    self.assertFalse((tr.path / "executed").exists())
+
+    @unittest.skipUnless(os.name == "nt", "junction é específico do Windows")
+    def test_exec_refuses_state_directory_swapped_by_child(self):
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as external:
+            outside = Path(external)
+            ledger = outside / "LEDGER.json"
+            ledger.write_bytes(b"[]\n")
+            state = tr.path / ".henke"
+            state.mkdir()
+            (tr.path / "test_proof.py").write_text(
+                "import pathlib, subprocess, unittest\n"
+                f"state = pathlib.Path({str(state)!r})\n"
+                f"outside = pathlib.Path({str(outside)!r})\n"
+                "state.rmdir()\n"
+                "subprocess.run(['cmd.exe', '/d', '/c', 'mklink', '/J', str(state), str(outside)], "
+                "check=True, capture_output=True)\n"
+                "pathlib.Path(__file__).with_name('executed').write_text('yes')\n"
+                "class Proof(unittest.TestCase):\n"
+                " def test_one(self): self.assertEqual(1, 1)\n", encoding="utf-8")
+            env = dict(os.environ, HENKE_SECRET_DIR=str(outside / "secret"))
+            env.pop("HENKE_STATE_DIR", None)
+            cli = [sys.executable, str(ROOT / "henke" / "henke_cli.py"),
+                   "exec", "--repo", str(tr.path), "--mode", "EXECUTAR",
+                   "--", sys.executable, "-m", "unittest", "discover",
+                   "-s", str(tr.path), "-p", "test_proof.py"]
+            result = run_cmd(cli, cwd=tr.path, env=env)
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertIn("reparse", (result.stdout + result.stderr).lower())
+            self.assertTrue((tr.path / "executed").exists())
+            self.assertEqual(ledger.read_bytes(), b"[]\n")
+            self.assertFalse((outside / "exec_log.jsonl").exists())
+
+    def test_exec_refuses_hardlinked_default_state_files(self):
+        for name in ("exec_log.jsonl", "LEDGER.json", "events.jsonl"):
+            with self.subTest(name=name), TempRepo() as tr, tempfile.TemporaryDirectory() as external:
+                outside = Path(external)
+                victim = outside / "victim"
+                original = b"[]\n" if name == "LEDGER.json" else b""
+                victim.write_bytes(original)
+                state = tr.path / ".henke"
+                state.mkdir()
+                os.link(victim, state / name)
+                (tr.path / "test_proof.py").write_text(
+                    "import unittest\nfrom pathlib import Path\n"
+                    "Path(__file__).with_name('executed').write_text('yes')\n"
+                    "class Proof(unittest.TestCase):\n"
+                    " def test_one(self): self.assertEqual(1, 1)\n", encoding="utf-8")
+                env = dict(os.environ, HENKE_SECRET_DIR=str(outside / "secret"))
+                env.pop("HENKE_STATE_DIR", None)
+                cli = [sys.executable, str(ROOT / "henke" / "henke_cli.py"),
+                       "exec", "--repo", str(tr.path), "--mode", "EXECUTAR",
+                       "--", sys.executable, "-m", "unittest", "discover",
+                       "-s", str(tr.path), "-p", "test_proof.py"]
+                result = run_cmd(cli, cwd=tr.path, env=env)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("hardlink", (result.stdout + result.stderr).lower())
+                self.assertEqual(victim.read_bytes(), original)
+                self.assertFalse((tr.path / "executed").exists())
+
+    def test_exec_refuses_state_directory_replaced_by_child(self):
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as external:
+            state = tr.path / ".henke"
+            state.mkdir()
+            (tr.path / "test_proof.py").write_text(
+                "import pathlib, unittest\n"
+                f"state = pathlib.Path({str(state)!r})\n"
+                "state.rename(state.with_name('.henke-old'))\n"
+                "state.mkdir()\n"
+                "pathlib.Path(__file__).with_name('executed').write_text('yes')\n"
+                "class Proof(unittest.TestCase):\n"
+                " def test_one(self): self.assertEqual(1, 1)\n", encoding="utf-8")
+            env = dict(os.environ, HENKE_SECRET_DIR=external)
+            env.pop("HENKE_STATE_DIR", None)
+            cli = [sys.executable, str(ROOT / "henke" / "henke_cli.py"),
+                   "exec", "--repo", str(tr.path), "--mode", "EXECUTAR",
+                   "--", sys.executable, "-m", "unittest", "discover",
+                   "-s", str(tr.path), "-p", "test_proof.py"]
+            result = run_cmd(cli, cwd=tr.path, env=env)
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertIn("mudou", (result.stdout + result.stderr).lower())
+            self.assertTrue((tr.path / "executed").exists())
+            self.assertFalse((state / "exec_log.jsonl").exists())
+
+    def test_exec_creates_missing_default_state(self):
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as external:
+            (tr.path / "test_proof.py").write_text(
+                "import unittest\nclass Proof(unittest.TestCase):\n"
+                " def test_one(self): self.assertEqual(1, 1)\n", encoding="utf-8")
+            env = dict(os.environ, HENKE_SECRET_DIR=external)
+            env.pop("HENKE_STATE_DIR", None)
+            cli = [sys.executable, str(ROOT / "henke" / "henke_cli.py"),
+                   "exec", "--repo", str(tr.path), "--mode", "EXECUTAR",
+                   "--", sys.executable, "-m", "unittest", "discover",
+                   "-s", str(tr.path), "-p", "test_proof.py"]
+            result = run_cmd(cli, cwd=tr.path, env=env)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue((tr.path / ".henke" / "exec_log.jsonl").is_file())
+            self.assertTrue((tr.path / ".henke" / "LEDGER.json").is_file())
+
+    @unittest.skipUnless(os.name == "nt", "junction é específico do Windows")
+    def test_exec_accepts_explicit_external_state_with_repo_junction(self):
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as external:
+            root = Path(external)
+            decoy, chosen = root / "decoy", root / "chosen"
+            decoy.mkdir()
+            junction = subprocess.run(  # hazard-ok: SHELL-INJECTION — mklink /J usa argv fixo e destinos temporários
+                ["cmd.exe", "/d", "/c", "mklink", "/J", str(tr.path / ".henke"), str(decoy)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(junction.returncode, 0, junction.stdout + junction.stderr)
+            (tr.path / "test_proof.py").write_text(
+                "import unittest\nclass Proof(unittest.TestCase):\n"
+                " def test_one(self): self.assertEqual(1, 1)\n", encoding="utf-8")
+            env = dict(os.environ, HENKE_STATE_DIR=str(chosen), HENKE_SECRET_DIR=str(root / "secret"))
+            cli = [sys.executable, str(ROOT / "henke" / "henke_cli.py"),
+                   "exec", "--repo", str(tr.path), "--mode", "EXECUTAR",
+                   "--", sys.executable, "-m", "unittest", "discover",
+                   "-s", str(tr.path), "-p", "test_proof.py"]
+            result = run_cmd(cli, cwd=tr.path, env=env)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue((chosen / "exec_log.jsonl").is_file())
+            self.assertTrue((chosen / "LEDGER.json").is_file())
+            self.assertFalse((decoy / "exec_log.jsonl").exists())
+
     def test_check_refuses_proto_by_default(self):
         from contextlib import redirect_stdout, redirect_stderr
         from henke.cli_check import _cmd_check

@@ -173,15 +173,25 @@ class TestSupervisorTimeoutAndTreeKill(unittest.TestCase):
 
     def test_partial_stdout_survives_timeout(self):
         code = (
-            "import sys, time; sys.stdout.write('PARCIAL_SUP\\n'); "
-            "sys.stdout.flush(); time.sleep(60)"
+            "from pathlib import Path; import sys, time; "
+            "print('PARCIAL_SUP', flush=True); "
+            "print('PARCIAL_ERR', file=sys.stderr, flush=True); "
+            "Path(sys.argv[1]).touch(); time.sleep(60)"
         )
-        with ChildSupervisor() as sup:
-            child = sup.start([sys.executable, "-c", code], cwd=Path.cwd())
-            res = sup.wait(child, timeout_sec=0.6)
+        with tempfile.TemporaryDirectory() as temp, ChildSupervisor() as sup:
+            ready = Path(temp) / "ready"
+            child = sup.start([sys.executable, "-c", code, str(ready)], cwd=Path.cwd())
+            deadline = time.monotonic() + 10.0
+            while not ready.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(ready.exists(), "filho não emitiu a saída inicial")
+            res = sup.wait(child, timeout_sec=0.1)
         self.assertTrue(res.timed_out)
         self.assertEqual(res.returncode, 124)
         self.assertIn("PARCIAL_SUP", res.stdout)
+        self.assertIn("PARCIAL_ERR", res.stderr)
+        self.assertEqual(res.stdout_sha256, hashlib.sha256(res.stdout.encode()).hexdigest())
+        self.assertEqual(res.stderr_sha256, hashlib.sha256(res.stderr.encode()).hexdigest())
 
 
 class TestSupervisorOwnershipContract(unittest.TestCase):
