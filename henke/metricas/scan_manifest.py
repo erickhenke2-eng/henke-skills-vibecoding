@@ -217,8 +217,7 @@ def _eligible(spec: ScannerSpec, rel: str, mod) -> bool:
     """Elegibilidade lida do módulo do scanner — zero drift de constantes."""
     name = rel.rsplit("/", 1)[-1]
     if spec.scanner_id == "hazard":
-        p = Path(rel)
-        return p.suffix.lower() in mod.SCAN_EXTS or mod._is_config_file(p)
+        return mod._is_scan_eligible(Path(rel))
     if spec.scanner_id == "assertless":
         return bool(mod.TEST_FILE.match(name)) or (
             name.endswith(".rs") and "tests" in rel.split("/")[:-1]

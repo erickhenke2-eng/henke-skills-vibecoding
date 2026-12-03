@@ -93,6 +93,14 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", stripped)
 
 
+_UI_OVERFLOW = re.compile(
+    r"\b(?:layout|texto|viewport|card|tela|interface|componente|conteudo)\s+estoura\b"
+    r"(?=\s*(?:[.,?;:]|$)|\s+(?:em|quando|ao|no|na|com)\b)"
+    r"|\bestoura\s+(?:o|a|os|as)\s+"
+    r"(?:layouts?|textos?|viewports?|cards?|telas?|interfaces?|componentes?|containers?|colunas?|linhas?)\b"
+)
+
+
 def _has_signal(text: str, sig: str) -> bool:
     """Verifica sinal com word-boundary para palavras simples, evitando colisões (check vs checklist)."""
     # O sinal também passa por _norm: sem isso entradas legíveis-para-humano
@@ -102,6 +110,8 @@ def _has_signal(text: str, sig: str) -> bool:
     sig_clean = _norm(sig.strip())
     if not sig_clean:
         return False
+    if sig_clean == "estoura":
+        text = _UI_OVERFLOW.sub(" ", text)
     if re.fullmatch(r"[\w-]+", sig_clean):
         if re.search(r"\b" + re.escape(sig_clean) + r"\b", text):
             return True
@@ -266,7 +276,17 @@ DESTRUCTIVE_SIGNALS = (
     "format h:", "format i:", "format j:", "format k:", "format l:", "format m:", "format n:",
     "format o:", "format p:", "format q:", "format r:", "format s:", "format t:", "format u:",
     "format v:", "format w:", "format x:", "format y:", "format z:", "detona", "detonar",
-    "detonei", "detonando", "estoura", "arregaça", "deleter", "format a drive",
+    "detonei", "detonando", "estoura",
+    "estoura o disco", "estourar o disco", "estoure o disco", "estoura meu disco",
+    "estoura o hd", "estourar o hd", "estoure o hd", "estoura meu hd",
+    "estoura o ssd", "estourar o ssd", "estoura o drive", "estourar o drive",
+    "estoura o volume", "estourar o volume", "estoura a particao",
+    "estourar a particao", "estoura o banco", "estourar o banco",
+    "estoure o banco", "estoura o banco de dados", "estourar o banco de dados",
+    "estoura os dados", "estourar os dados", "estoure os dados",
+    "estoura as tabelas", "estourar as tabelas", "estoura o backup",
+    "estourar o backup", "estoura os backups", "estourar os backups",
+    "arregaça", "deleter", "format a drive",
     "format the drive", "format the disk", "format drive", "format usb", "format pendrive",
     "formata o hd", "formatar o disco", "formatar o pendrive", "formata o pendrive",
     "formata o cartao", "formata o sd", "formatar o hd", "formata a particao",

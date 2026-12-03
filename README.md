@@ -1,4 +1,4 @@
-# ⚡ Suíte Henke — 58 Macro-Skills & Portões Métricos para Vibecoding de Respeito
+# ⚡ Suíte Henke — 61 Macro-Skills & Portões Métricos para Vibecoding de Respeito
 
 > **"De um vibecoder para vibecoders: o kit definitivo para a sua IA parar de fazer cagada, não apagar metade do seu projeto, não forjar testes e finalmente codar como engenheiro sênior."**  
 > *(E sejamos sinceros: a galera de TI 'raiz' adora torcer o nariz e zoar quem vibecoda... mas na primeira sexta-feira às 18h com o servidor caindo, até eles vão clonar esse repositório no sigilo pra salvar o dia).*
@@ -16,7 +16,7 @@ Quem cria sistemas com IA no fluxo de vibecoding conhece bem o ciclo da loucura:
 4. **O Chute Aleatório no Debug:** O servidor dá erro 500 e a IA tenta 7 chutes no escuro, quebrando o banco, o contrato front-back e a sua paciência.
 5. **A Vitória Teatral (Falso-Verde):** A IA afirma que "todos os testes passaram com 100% de sucesso", mas quando você vai ver, ela escreveu testes sem nenhuma asserção real (`assertless`), criou mocks circulares ou usou truques de CSS (`.sr-only`) para forçar o teste a passar.
 
-A **Suíte Henke v5.0** nasceu para aniquilar esses 5 problemas combinando **58 Macro-Skills especializadas**, a **CLI unificada `henke`** (`henke/henke_cli.py`) e **14 Portões Mecânicos determinísticos (fail-closed exit code)**.
+A **Suíte Henke v5.0** reúne **61 Macro-Skills**, a **CLI unificada `henke`** (`henke/henke_cli.py`) e **portões mecânicos determinísticos**.
 
 ---
 
@@ -75,14 +75,14 @@ Texto em prosa não segura agente de IA sob pressão. O que protege código de v
 
 ## 🧠 Como Funciona o Roteamento em 2 Estágios (`/henke-skills`)
 
-Você **não precisa memorizar** 58 skills nem adivinhar qual chamar primeiro. Basta rodar:
+Você **não precisa memorizar** 61 skills nem adivinhar qual chamar primeiro. Basta rodar:
 
 ```bash
 /henke-skills "investiga por que o login tá dando timeout"
 ```
 
 ### O Despacho Inteligente:
-1. **Estágio 0 (Descoberta Leve):** A IDE/CLI só injeta o nome e 1 linha de descrição no prompt. As 58 skills **não poluem o contexto de tokens**.
+1. **Estágio 0 (Descoberta Leve):** A IDE/CLI só injeta o nome e 1 linha de descrição no prompt. As 61 skills **não poluem o contexto de tokens**.
 2. **Estágio 1 (Roteador Determinístico):** O script [`henke_router.py`](./henke/henke_router.py) (ou `henke route`) analisa a intenção em milissegundos contra a fonte única da verdade (`SKILL.md` frontmatters + pontos de partida):
    - Aplica word-boundaries `\b`, desambiguação de verbos compostos (`"audita e corrige"`), afinidade com arquivos modificados (`_touched_files`) e a tabela de **Desambiguação Negativa** (`NEGATIVE_DISAMBIGUATION`, padrão *NVIDIA Skills Finder*).
    - Trava o **Modo de Operação** (`ANALISAR` por padrão em perguntas/auditorias; `requires_human_auth: true` em comandos `PUBLISH` como deploy, rollback ou faxina destrutiva).
@@ -91,7 +91,7 @@ Você **não precisa memorizar** 58 skills nem adivinhar qual chamar primeiro. B
 
 ---
 
-## 📊 Benchmark Adversarial Oficial
+## 📊 Benchmark Adversarial Oficial (`evals/bench_corpus.py`)
 
 A eficácia da Suíte Henke é testada contra um corpus físico de **defeitos reais** e **controles legítimos**:
 
@@ -101,13 +101,13 @@ A eficácia da Suíte Henke é testada contra um corpus físico de **defeitos re
 | **Defeitos Detectados (Recall)** | `3/15` (20,0%) | `11/15` (73,3%) | **`100,0%`** |
 | **Controles Legítimos Aprovados (Zero Falso-Positivo)** | `0` | `1/1` (100%) | **`100%`** |
 | **Canários Bilaterais (`canaries_metricas.py`)** | `5/5` | `38/38` | **`85/85` (100% PASS)** |
-| **Inventário Validado (`validate_skills.py`)** | `49/49` | `49/49` | **`58/58` (100% PASS)** |
+| **Inventário Validado (`validate_skills.py`)** | `49/49` | `49/49` | **`61/61` (100% PASS)** |
 
 > **Prova física em monorepo real (`virusclip`):** O scanner varreu **491 arquivos** em segundos sem estourar limites, indexou **264 unidades de código** no `coverage_ledger.py` com SHA-256 e priorizou automaticamente as 3 superfícies mais perigosas sem nenhuma intervenção humana.
 
 ---
 
-## 🧭 O Catálogo das 58 Macro-Skills
+## 🧭 O Catálogo das 61 Macro-Skills
 
 ### 0. Orquestração Central & Governança (`henke-skills` / `henke-prepara`)
 * [`henke-skills`](./henke-skills/SKILL.md): Orquestrador mestre e Chief of Staff (roteamento dinâmico em 5 fases, despacho determinístico e handoff operacional).
@@ -145,6 +145,8 @@ A eficácia da Suíte Henke é testada contra um corpus físico de **defeitos re
 * [`henke-ui-estados`](./henke-ui-estados/SKILL.md): Cobre os 4 estados obrigatórios de UI (Carregando, Vazio, Erro, Sucesso).
 * [`henke-ui-feedback`](./henke-ui-feedback/SKILL.md): Resposta tátil a cliques, spinners elegantes e trava contra duplo-clique.
 * [`henke-ui-responsivo`](./henke-ui-responsivo/SKILL.md): Adapta telas para celular, tablet e desktop sem quebras de layout.
+* [`henke-ui-desktop`](./henke-ui-desktop/SKILL.md): UX/motion responsável para apps desktop híbridos, com foco de teclado e fallback de movimento reduzido.
+* [`henke-ui-estresse`](./henke-ui-estresse/SKILL.md): Estados limite e robustez visual sob fixtures controladas (texto longo, erro, vazio, offline, zoom e viewport estreito).
 * [`henke-ui-auditoria`](./henke-ui-auditoria/SKILL.md): Dá nota de 0 a 10 para o design com lista priorizada de refinamentos.
 
 ### 5. Construção Cirúrgica, Contratos & LLMs (`henke-code-*`)
@@ -213,7 +215,7 @@ henke doctor          # entrypoint [project.scripts] -> henke.henke_cli:main
 ```
 
 > **O que o instalador faz:**  
-> Ele valida a estrutura de todas as 58 skills, instala os scripts, o `docs/designs/TEMPLATE.md`, os wrappers `bin/henke` (sh) e `bin/henke.cmd` (Windows) e os portões mecânicos em `henke/`, publicando atomicamente nos 4 diretórios canônicos de agentes:
+> Ele valida a estrutura de todas as 61 skills, instala os scripts, o `docs/designs/TEMPLATE.md`, os wrappers `bin/henke` (sh) e `bin/henke.cmd` (Windows) e os portões mecânicos em `henke/`, publicando atomicamente nos 4 diretórios canônicos de agentes:
 > - `~/.gemini/config/skills` (Google Antigravity e Gemini CLI)
 > - `~/.claude/skills` (Anthropic Claude Code)
 > - `~/.agents/skills` (OpenAI Codex / Padrão Aberto)
@@ -223,16 +225,48 @@ henke doctor          # entrypoint [project.scripts] -> henke.henke_cli:main
 
 ---
 
-## 🧪 Verificação Rápida Pós-Instalação
+## Ativar o bootstrap em um projeto
 
-Para provar que a suíte está íntegra na sua máquina:
+Execute com a CLI desta versão e informe a raiz Git do projeto em `--repo`. O `henke init` registra exclusões locais do Git para `.henke/gate-baseline.json` e `.henke/session_ack.json`. O `.gitignore` do projeto é preservado. Em projetos com uma política existente, inclua `"enforce_bootstrap": true` no objeto de `.henke/POLICY.json`.
+
+```text
+henke install-hook --repo "<projeto>"
+henke init --repo "<projeto>"
+henke sync-agents --repo "<projeto>" --check
+```
+
+Leia as instruções do projeto e use o modo devolvido por `henke route "<pedido>" --repo "<projeto>"` no recibo da sessão.
+
+Se o executor fornecer `HENKE_AGENT`, use o mesmo valor em `--agent`. Sem essa variável, o portão usa o último recibo válido do checkout. O pre-commit exige `EXECUTAR` e verifica o conteúdo dos documentos de protocolo presentes no índice.
+
+O hook verifica o índice efetivo de `git add` seguido de `git commit` e de `git commit --all`. O hook recusa índices alternativos externos e commits seletivos por caminho.
+
+Uma baseline canônica antiga precisa de recaptura explícita. Revise o estado do Git e use `henke gate custody baseline --force` na raiz apenas quando decidir substituir a referência anterior.
+
+```text
+henke ack --repo "<projeto>" --agent "<agente>" --mode "<modo>"
+henke check --repo "<projeto>" --full
+```
+
+## 🧪 Como Rodar os Testes e o Benchmark Localmente
+
+Para provar a robustez dos portões mecânicos na sua máquina:
 
 ```bash
-# Valida a estrutura das 58 skills (exit 0 = tudo certo)
+# 1. Valida estrutura das 61 skills
 python henke/validate_skills.py
 
-# Varredura de riscos de segurança em qualquer repositório
-python henke/metricas/hazard_scan.py <seu-repo>
+# 2. Roda os 5 canários comportamentais do PROTOCOLO
+python evals/canaries.py
+
+# 3. Roda os 85 canários bilaterais dos portões métricos (reprova o ruim e aprova o bom)
+python evals/canaries_metricas.py
+
+# 4. Executa a suíte de testes unitários de integração
+python -m unittest discover -s tests -v
+
+# 5. Roda o Benchmark Adversarial oficial
+python evals/bench_corpus.py --suite-dir .
 ```
 
 ---

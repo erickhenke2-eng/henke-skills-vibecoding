@@ -7,6 +7,7 @@ import json
 import os
 os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")  # CWD-poisoning (banca v10 A2)
 from pathlib import Path
+import stat
 import sys
 import tempfile
 import time
@@ -36,11 +37,22 @@ def _atomic_write_json(path: Path, data: dict) -> None:
     # crash — flusha o arquivo E o diretório antes/depois do replace.
     fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
     try:
-        os.write(fd, payload.encode("utf-8"))
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.replace(tmp_path, path)
+        try:
+            view = memoryview(payload.encode("utf-8"))
+            offset = 0
+            while offset < view.nbytes:
+                written = os.write(fd, view[offset:])
+                if written <= 0:
+                    raise OSError("gravação parcial de run state")
+                offset += written
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp_path, path)
+    except Exception:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink()
+        raise
     try:
         dfd = os.open(str(path.parent),
                       os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
@@ -97,7 +109,8 @@ def _pid_alive(pid: int) -> bool:
 
 
 @contextlib.contextmanager
-def _file_lock(target: Path, timeout: float = 10.0, poll: float = 0.05):
+def _file_lock(target: Path, timeout: float = 10.0, poll: float = 0.05,
+               *, pinned_parent: bool = False):
     """Lock interprocessos por arquivo-alvo (`<target>.lock`).
 
     Stdlib pura e multi-plataforma: `os.open(O_CREAT|O_EXCL)` com retry até
@@ -106,7 +119,11 @@ def _file_lock(target: Path, timeout: float = 10.0, poll: float = 0.05):
     """
     # M2 (banca v13): spellings distintos do mesmo arquivo geravam locks
     # distintos → lost update concorrente.
-    lock_path = Path(str(Path(target).resolve()) + ".lock")
+    # A pinned parent is already validated by the caller. Keep the lock
+    # beside the intended target even if the target name changes.
+    target = Path(target)
+    target = target.absolute() if pinned_parent else target.resolve()
+    lock_path = Path(str(target) + ".lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + timeout
     fd: int | None = None
@@ -121,8 +138,20 @@ def _file_lock(target: Path, timeout: float = 10.0, poll: float = 0.05):
             _stat = None  # M11 (banca v15): stat falho deixava unbound
             _raw = ""     # BANCA-B5: read falho com ino=0 deixava unbound
             try:
-                _stat = lock_path.stat()
-                _raw = lock_path.read_text(encoding="utf-8", errors="replace")
+                if pinned_parent:
+                    _stat = lock_path.lstat()
+                    attributes = getattr(_stat, "st_file_attributes", 0)
+                    if (not stat.S_ISREG(_stat.st_mode) or _stat.st_nlink != 1
+                            or attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                        raise ValueError(f"lock de estado inválido: {lock_path}")
+                    with lock_path.open(encoding="utf-8", errors="replace") as stream:
+                        opened = os.fstat(stream.fileno())
+                        if not os.path.samestat(_stat, opened) or opened.st_nlink != 1:
+                            raise ValueError(f"lock de estado mudou ao abrir: {lock_path}")
+                        _raw = stream.read()
+                else:
+                    _stat = lock_path.stat()
+                    _raw = lock_path.read_text(encoding="utf-8", errors="replace")
                 _pid = None
                 if "=" in _raw:
                     try:
@@ -136,11 +165,13 @@ def _file_lock(target: Path, timeout: float = 10.0, poll: float = 0.05):
                 else:
                     # vazio/imparseável jovem = lock recém-criado — espera
                     _stale = (time.time() - _stat.st_mtime) > 30
-            except OSError:
+            except OSError as exc:
+                if pinned_parent and not isinstance(exc, FileNotFoundError):
+                    raise
                 _stale = True
             if _stale:
                 try:
-                    _st2 = lock_path.stat()
+                    _st2 = lock_path.lstat() if pinned_parent else lock_path.stat()
                     # não deleta lock recriado por outro entre stat e unlink.
                     # M8 (banca v15): FS sem inode (FAT/WebDAV → st_ino=0)
                     # confundia locks distintos — compara conteúdo também.
@@ -149,7 +180,7 @@ def _file_lock(target: Path, timeout: float = 10.0, poll: float = 0.05):
                     _same = (_stat is not None and (
                         (_st2.st_ino, _st2.st_ctime_ns, _st2.st_size)
                         == (_stat.st_ino, _stat.st_ctime_ns, _stat.st_size)))
-                    if _same and _stat is not None and _stat.st_ino == 0:
+                    if _same and _stat is not None and _stat.st_ino == 0 and not pinned_parent:
                         _same = _same and (
                             lock_path.read_text(
                                 encoding="utf-8", errors="replace") == _raw)
@@ -170,17 +201,24 @@ def _file_lock(target: Path, timeout: float = 10.0, poll: float = 0.05):
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"timeout aguardando lock de escrita: {lock_path}")
             time.sleep(poll)
+    _our_ino = None
     try:
+        opened = os.fstat(fd)
+        _our_ino = opened.st_ino
+        if pinned_parent and (not _our_ino or opened.st_nlink != 1
+                              or not os.path.samestat(opened, lock_path.lstat())):
+            raise ValueError(f"lock de estado mudou ao criar: {lock_path}")
         os.write(fd, f"pid={os.getpid()}\n".encode("utf-8"))
-        _our_ino = os.fstat(fd).st_ino
         yield
     finally:
         os.close(fd)
         try:
             # A1 v14 + M8 v15: unlink só se o inode é o nosso — em FS com
             # st_ino=0, compara o CONTEÚDO (pid=) como fallback.
-            _cur = lock_path.stat().st_ino
-            if _our_ino == 0:
+            _cur = (lock_path.lstat() if pinned_parent else lock_path.stat()).st_ino
+            if pinned_parent:
+                _mine = bool(_our_ino) and _cur == _our_ino
+            elif _our_ino == 0:
                 _mine = (lock_path.read_text(
                     encoding="utf-8", errors="replace").strip()
                     == f"pid={os.getpid()}")

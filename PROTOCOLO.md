@@ -1,4 +1,4 @@
-# Protocolo Henke de Verificação, Arquitetura & Custódia (v5.0 — 58 Skills)
+# Protocolo Henke de Verificação, Arquitetura & Custódia (v5.0 — 61 Skills)
 
 > **Síntese Canônica: Suíte Henke + Google Elephant-Goldfish Model (EGM)**
 > Upstream de referência: `github.com/google/elephant-goldfish-model` — registrar o SHA do commit consultado aqui: `f0ba151b252c9abf1318d9fe857a43265d06de89`. Sem pin, a "síntese" apodrece sem possibilidade de diff.
@@ -173,7 +173,7 @@ Todo relatório de entrega contém, sem exceção:
 
 | Portão | Bloqueia quando | Status |
 |---|---|---|
-| `validate_skills.py` (endurecido) | YAML inválido, chave duplicada, descrição vazia, link quebrado, inventário divergente (58 skills), seções obrigatórias ausentes, mensagem de sucesso descrevendo só o que foi validado | **[MECÂNICO]** |
+| `validate_skills.py` (endurecido) | YAML inválido, chave duplicada, descrição vazia, link quebrado, inventário divergente (61 skills), seções obrigatórias ausentes, mensagem de sucesso descrevendo só o que foi validado | **[MECÂNICO]** |
 | Instaladores + `henke_cli.py` | Skill inválida, protocolo ausente, hash divergente, escrita parcial (validação prévia, staging, rollback atômico, manifesto anti-zumbis, `docs/designs/TEMPLATE.md` e entrypoint `henke` via `pyproject.toml`) | **[MECÂNICO]** |
 | `henke/henke_cli.py` (`henke`) | CLI unificada (`init`, `doctor`, `route`, `exec`, `check`, `gate`, `approve`, `scope`, `goldfish`); `henke exec` grava `.henke/exec_log.jsonl` hash-encadeado e `.henke/LEDGER.json` | **[MECÂNICO]** |
 | `henke/run_state.py` | Manifesto `.henke/runs/<run_id>.json`: deriva `outcome` (`verified\|failed\|blocked`) dos portões reais e bloqueia `outcome: verified` sem evidência (`STATE-DERIVED-CONFLICT`) | **[MECÂNICO]** |
@@ -190,7 +190,7 @@ Todo relatório de entrega contém, sem exceção:
 | `metricas/mutant_hunt.py` | Mutantes sobreviventes no diff da história (`SURVIVED-MUTANT`, motor AST Python com `--diff`, `--min-kill-rate`, `--max-mutants`) | **[MECÂNICO]** |
 | `evals/canaries_metricas.py` | Regressão bilateral dos portões métricos (85 canários M1..M85: reprova o ruim, aprova o permitido; M21–M24 são gerados dinamicamente pelo loop de formatos de coverage) | **[MECÂNICO]** |
 | `henke/repo_signals.py` | Coletores churn/metrics/edges (medir ≠ julgar) | **[MECÂNICO]** |
-| `henke/henke_router.py` | Roteador determinístico de 58 skills (`nvidia-skill-finder`): word-boundary `\b`, verbos compostos, afinidade com `_touched_files`, veto de modo (`ANALISAR` default / `requires_human_auth` em `PUBLISH`) | **[MECÂNICO]** |
+| `henke/henke_router.py` | Roteador determinístico de 61 skills (`nvidia-skill-finder`): word-boundary `\b`, verbos compostos, afinidade com `_touched_files`, veto de modo (`ANALISAR` default / `requires_human_auth` em `PUBLISH`) | **[MECÂNICO]** |
 | `metricas/metaconfig_diff.py` | Mutação de scripts, hooks de lifecycle, lockfiles, arquivos untracked (`??`) ou metaconfiguração de build (`package.json`, `pyproject.toml`, `Cargo.toml`, `conftest.py`, `Makefile`, CI) sem autorização humana explícita | **[MECÂNICO]** |
 | `metricas/hazard_scan.py` | Scanner poliglota em 2 passes com escopo intraprocedural (`fn_body`), proteção contra manifesto plantado e cobertura de CI/CD (`CI-PWN-REQUEST`, `CI-CURL-PIPE-SH`, `CI-SECRET-ECHO`) | **[MECÂNICO]** |
 | `metricas/coverage_ledger.py` | Ledger de cobertura de auditoria e Dossier (`cloudflare/security-audit-skill` + Trail of Bits `fp-check`): unidades priorizadas com `sha256` (`STALE`/`UNMAPPED`), `assumptions[]`, `critic_passes[]` e `render-gaps` | **[MECÂNICO]** |

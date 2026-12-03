@@ -16,7 +16,7 @@ from henke.rs_custody import (
 from henke.rs_io import _repo_root_for_run, _safe_run_id
 
 
-_NA_CAPABLE_GATES = frozenset({"a11y_scan", "mutant_hunt"})
+_NA_CAPABLE_GATES = frozenset({"a11y_scan", "mutant_hunt", "ui_craft_scan"})
 
 
 def derive_run_outcome(run_data: dict, repo_root: Path | None = None) -> tuple[str, list[str]]:

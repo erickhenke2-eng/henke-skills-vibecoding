@@ -87,7 +87,7 @@ except Exception:  # pragma: no cover - fallback subprocess
 MAX_REWORK = 2  # máximo de ciclos de reparo do loop M3 (contrato público)
 
 _STDERR_TAIL_CHARS = 4000
-_GATES_COM_REPO_ARG = ("hazard", "a11y")
+_GATES_COM_REPO_ARG = ("hazard", "a11y", "ui-craft")
 # Portões que consomem artefatos gerados (ratchet←metrics TSV, fence←edges.json):
 # o cmd resolvido aponta para gate_pipeline.py (coletor→portão), mas o id
 # canônico continua sendo o do portão real — mandatory_gates casa com a matriz.
@@ -151,9 +151,20 @@ def _spec_hash(spec_path: Path) -> str:
     return compute_spec_hash(spec_path)
 
 
+def _metaconfig_args(repo_root, spec_path, spec_hash, head_start, run_id):
+    if not _git_has_head(repo_root):
+        return None
+    args = ["--repo", str(repo_root), "--against", head_start or "HEAD"]
+    if spec_path and spec_hash:
+        args += ["--spec", str(spec_path), "--expected-hash", spec_hash]
+    if run_id:
+        args += ["--run-id", run_id]
+    return args
+
+
 def _default_gate_args(name: str | None, repo_root: Path, spec_path: Path | None = None,
                        test_cmd: str | None = None, spec_hash: str | None = None,
-                       head_start: str | None = None) -> list[str] | None:
+                       head_start: str | None = None, run_id: str | None = None) -> list[str] | None:
     """Args por portão, espelhando `henke gate`/check. `None` = não autoexecutável
     neste contexto — o veredito vira `skipped` (não-veredito), nunca verde."""
     if name in _GATES_COM_REPO_ARG:
@@ -173,8 +184,7 @@ def _default_gate_args(name: str | None, repo_root: Path, spec_path: Path | None
     if name == "metaconfig":
         # Âncora de nascimento vence HEAD vivo: um commit feito pelo driver
         # durante a execução não pode cegar o portão sobre o próprio trabalho.
-        base = head_start or "HEAD"
-        return ["--repo", str(repo_root), "--against", base] if _git_has_head(repo_root) else None
+        return _metaconfig_args(repo_root, spec_path, spec_hash, head_start, run_id)
     if name == "signals":
         return ["metrics", "--root", str(repo_root)]
     if name == "drift":
@@ -207,7 +217,7 @@ def _default_gate_args(name: str | None, repo_root: Path, spec_path: Path | None
 def _resolve_gate(token: str, repo_root: Path, spec_path: Path | None = None,
                   test_cmd: str | None = None, spec_hash: str | None = None,
                   head_start: str | None = None,
-                  allow_external: bool = False) -> tuple[str, list[str] | None] | None:
+                  allow_external: bool = False, run_id: str | None = None) -> tuple[str, list[str] | None] | None:
     """Resolve um item de `gates` para (gate_id_canônico, cmd_ou_None, external).
     None = desconhecido; cmd=None = conhecido mas não autoexecutável aqui.
     external=True = script fora da suíte/pacote (opt-in --gates): executa mas
@@ -218,7 +228,7 @@ def _resolve_gate(token: str, repo_root: Path, spec_path: Path | None = None,
         script = Path(GATE_MAP[token])
         if not script.is_file():
             return None
-        args = _default_gate_args(token, repo_root, spec_path, test_cmd, spec_hash, head_start)
+        args = _default_gate_args(token, repo_root, spec_path, test_cmd, spec_hash, head_start, run_id)
         if args is None:
             return script.stem, None, False
         if script.stem in _PIPELINE_GATES:
@@ -255,7 +265,7 @@ def _resolve_gate(token: str, repo_root: Path, spec_path: Path | None = None,
         return None
     path_to_name = {os.path.normcase(str(Path(p).resolve())): n for n, p in GATE_MAP.items()}
     name = path_to_name.get(os.path.normcase(str(resolved)))
-    args = _default_gate_args(name, repo_root, spec_path, test_cmd, spec_hash, head_start) if name else [str(repo_root)]
+    args = _default_gate_args(name, repo_root, spec_path, test_cmd, spec_hash, head_start, run_id) if name else [str(repo_root)]
     if args is None:
         return resolved.stem, None, _external
     if name in _PIPELINE_GATES:
@@ -405,7 +415,8 @@ def run_gates(repo_root: str, gates: list[str], run_id: str | None = None,
     for raw in gates:
         token = str(raw).strip()
         resolved = _resolve_gate(token, root, spec_path, test_cmd, spec_hash, head_start,
-                                 allow_external=allow_external_gates)
+                                 allow_external=allow_external_gates,
+                                 run_id=getattr(run_path, "stem", None))
         external = False
         # B4 (banca v11): dois tokens com o mesmo gate_id compartilham a chave
         # em run.gates, o .out e o manifesto — last-write-wins silencioso.

@@ -507,7 +507,8 @@ def _verify_entry_hmac(secret: bytes | None, key: str, entry: Dict[str, Any]) ->
     if secret is None:
         return False
     stored_hmac = entry.get("hmac")
-    if not stored_hmac or not isinstance(stored_hmac, str):
+    if (not stored_hmac or not isinstance(stored_hmac, str)
+            or not stored_hmac.isascii()):
         return False
     expected = _compute_entry_hmac(secret, key, entry)
     return bool(expected) and hmac.compare_digest(stored_hmac, expected)

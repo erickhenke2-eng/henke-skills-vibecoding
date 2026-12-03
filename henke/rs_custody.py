@@ -1,9 +1,11 @@
 """rs_custody.py — Custódia local fora do repo (~/.config/henke/): tokens, tips, manifestos e sidecars."""
 from __future__ import annotations
 
+from contextlib import suppress
 import hashlib
 import json
 from pathlib import Path
+import sys
 
 from henke.rs_io import (
     _atomic_write_json,
@@ -197,9 +199,15 @@ def record_exec_tip(repo_root: Path | str, tip: str) -> None:
         "tip": tip,
         "updated_at": _now_iso(),
     }
-    for p in {_exec_tip_path(repo_root), _exec_tip_path_legacy(repo_root)}:
-        p.parent.mkdir(parents=True, exist_ok=True)
-        _atomic_write_json(p, dict(payload))
+    primary = _exec_tip_path(repo_root)
+    legacy = _exec_tip_path_legacy(repo_root)
+    _atomic_write_json(primary, payload)
+    if legacy != primary:
+        try:
+            _atomic_write_json(legacy, payload)
+        except OSError as exc:
+            with suppress(OSError, ValueError):
+                print(f"AVISO: âncora legada de execução não atualizada: {exc}", file=sys.stderr)
 
 
 def load_exec_tip(repo_root: Path | str) -> str | None:

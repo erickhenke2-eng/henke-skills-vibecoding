@@ -186,6 +186,7 @@ class _StreamDrain(threading.Thread):
         super().__init__(daemon=True)
         self._stream = stream
         self._max = max_output_bytes
+        self._capture_lock = threading.Lock()
         self.hasher = hashlib.sha256()
         self.retained = bytearray()
         self.truncated = False
@@ -196,6 +197,11 @@ class _StreamDrain(threading.Thread):
             self._drain()
         except Exception as exc:  # nunca mata a thread em silêncio
             self.error = f"{type(exc).__name__}: {exc}"
+        finally:
+            try:
+                self._stream.close()
+            except Exception as exc:
+                self.error = self.error or f"{type(exc).__name__}: {exc}"
 
     def _drain(self) -> None:
         while True:
@@ -209,19 +215,18 @@ class _StreamDrain(threading.Thread):
                 break
             if not chunk:
                 break
-            self.hasher.update(chunk)
-            if self._max is None:
-                self.retained += chunk
-                continue
-            room = self._max - len(self.retained)
-            if room > 0:
-                self.retained += chunk[:room]
-            if len(chunk) > room:
-                self.truncated = True
+            with self._capture_lock:
+                self.hasher.update(chunk)
+                room = len(chunk) if self._max is None else self._max - len(self.retained)
+                if room > 0:
+                    self.retained += chunk[:room]
+                if len(chunk) > room:
+                    self.truncated = True
 
     def finish(self) -> tuple[str, str, bool]:
-        data = bytes(self.retained).decode("utf-8", errors="replace")
-        return data, self.hasher.hexdigest(), self.truncated
+        with self._capture_lock:
+            data, digest, truncated = bytes(self.retained), self.hasher.hexdigest(), self.truncated
+        return data.decode("utf-8", errors="replace"), digest, truncated
 
 
 _EMPTY_DRAIN_RESULT = ("", hashlib.sha256(b"").hexdigest(), False)
@@ -417,6 +422,21 @@ class ChildSupervisor:
                 except (OSError, ProcessLookupError):
                     pass
 
+    def _terminate_after_timeout(self, child: ChildHandle) -> bool:
+        proc = child._proc
+        assert proc is not None
+        try:
+            self.terminate(child, reason="timeout")
+            proc.wait(timeout=5.0)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                proc.kill()
+                proc.wait(timeout=5.0)
+            except (OSError, subprocess.TimeoutExpired):
+                child._term_reason = "timeout_cleanup_incomplete"
+                return False
+        return True
+
     # -------------------------------------------------------------------- wait
     def wait(self, child: ChildHandle, *, timeout_sec: float | None = None) -> ProcessExecutionResult:
         self._check_handle(child, for_wait=True)
@@ -447,39 +467,31 @@ class ChildSupervisor:
                 child._proc.wait(timeout=timeout_sec)
         except subprocess.TimeoutExpired:
             timed_out = True
-            self.terminate(child, reason="timeout")
-            killed_tree = True
-            try:
-                child._proc.wait(timeout=5.0)
-            except subprocess.TimeoutExpired:
-                child._proc.kill()
-                child._proc.wait()
+            killed_tree = self._terminate_after_timeout(child)
         duration_ms = int((time.monotonic() - started) * 1000)
         capture_incomplete = False
         if child._drains is not None:
             if deadline is None:
                 for d in child._drains:
                     d.join(timeout=10.0)
-            else:
+            elif not timed_out:
                 # O deadline cobre a operação inteira: um descendente que
                 # segura o pipe não pode esticar o wait() além do timeout
                 # (PoC rodada 5: wait(0.2) bloqueou 21s nos joins de 10s).
                 for d in child._drains:
                     d.join(timeout=max(0.0, deadline - time.monotonic()))
-                if any(d.is_alive() for d in child._drains) and not timed_out:
+                if any(d.is_alive() for d in child._drains):
                     # Drain preso = EOF nunca chega = alguém na árvore segura
                     # o pipe. Mata o Job (KILL_ON_JOB_CLOSE) -> EOF -> drains
                     # finalizam; resultado reporta timeout honestamente.
                     timed_out = True
-                    self.terminate(child, reason="timeout")
-                    killed_tree = True
-                    try:
-                        child._proc.wait(timeout=5.0)
-                    except subprocess.TimeoutExpired:
-                        child._proc.kill()
-                        child._proc.wait()
-                    for d in child._drains:
-                        d.join(timeout=5.0)
+                    killed_tree = self._terminate_after_timeout(child)
+            if timed_out:
+                # Depois de encerrar a árvore, aguarda EOF antes de ler os
+                # buffers. Os dois drenos compartilham o prazo de limpeza.
+                drain_deadline = time.monotonic() + 5.0
+                for d in child._drains:
+                    d.join(timeout=max(0.0, drain_deadline - time.monotonic()))
             capture_incomplete = any(
                 d.error is not None or d.is_alive() for d in child._drains)
             out_text, out_hash, out_trunc = child._drains[0].finish()
@@ -518,7 +530,10 @@ class ChildSupervisor:
         proc = child._proc
         if proc is None:
             return
-        for stream in (proc.stdout, proc.stderr, proc.stdin):
+        # Drenos iniciados são os donos dos pipes de saída. BufferedReader.close()
+        # pode esperar pelo mesmo lock que o dreno segura dentro de read().
+        streams = (proc.stdout, proc.stderr, proc.stdin) if child._drains is None else (proc.stdin,)
+        for stream in streams:
             if stream is None:
                 continue
             try:

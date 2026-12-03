@@ -112,6 +112,23 @@ def _resolve_run_path(repo_root: Path, run_ref: str) -> Path:
     raise FileNotFoundError(f"run '{run_ref}' não encontrada em {runs_dir}")
 
 
+def _cap_by_verifier(run_path: Path, derived: str, reasons: list[str]) -> tuple[str, list[str]]:
+    """r4-C: `verified` só se o verificador (`henke run verify`) aceita a run.
+    derive_run_outcome olha só gates/modo; sidecar de âncoras, conflito
+    declarado×derivado e integridade da evidência vivem em verify_run_file —
+    sem ele o relatório dizia `verified` numa run que o verify rejeita."""
+    if derived != "verified":
+        return derived, reasons
+    try:
+        from henke.rs_verify import verify_run_file
+        ok, v_reasons = verify_run_file(run_path)
+    except Exception as exc:  # verificador indisponível = sem prova (fail-closed)
+        ok, v_reasons = False, [f"VERIFY-UNAVAILABLE: {type(exc).__name__}: {exc}"]
+    if ok:
+        return derived, reasons
+    return "unverified", reasons + [str(r) for r in v_reasons if str(r) not in reasons]
+
+
 def _derive_outcome(repo_root: Path, run_path: Path, data: dict) -> tuple[str, list[str], str]:
     """Retorna (outcome, reasons, origem).
 
@@ -125,7 +142,9 @@ def _derive_outcome(repo_root: Path, run_path: Path, data: dict) -> tuple[str, l
     if derive_run_outcome is not None:
         try:
             derived, reasons = derive_run_outcome(data)
-            return str(derived), [str(r) for r in reasons], "derivado"
+            derived, reasons = _cap_by_verifier(
+                run_path, str(derived), [str(r) for r in reasons])
+            return derived, reasons, "derivado + henke run verify"
         except Exception:
             pass
     try:
@@ -136,7 +155,10 @@ def _derive_outcome(repo_root: Path, run_path: Path, data: dict) -> tuple[str, l
         payload = json.loads(res.stdout or "{}")
         derived = payload.get("derived_outcome")
         if derived:
-            return str(derived), [str(r) for r in (payload.get("reasons") or [])], "derivado"
+            reasons = [str(r) for r in (payload.get("reasons") or [])]
+            if str(derived) == "verified" and payload.get("verified") is not True:
+                return "unverified", reasons, "derivado + henke run verify"
+            return str(derived), reasons, "derivado + henke run verify"
     except Exception:
         pass
     declared = data.get("outcome")
@@ -362,6 +384,9 @@ def render_run_report(repo_root: Path, run_ref: str) -> str:
         L.append("  - registrar portões: `henke run record-gate <run_file> --gate <nome> --exit-code <N>`")
         if human_approval == "pending" or data.get("requires_human_auth"):
             L.append("  - aprovar a run: `henke approve <run_file> --approver <nome>`")
+    elif derived == "unverified":
+        L.append("- Run `unverified` — a verificação (`henke run verify`) não comprova a run; "
+                 "motivos acima. Não publicar antes de resolvê-los.")
     else:
         L.append("- Run `failed` — corrigir as falhas acima e re-executar os portões afetados.")
     if review_status == "goldfish_unavailable":

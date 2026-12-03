@@ -97,13 +97,13 @@ DEFAULT_STACK_METADATA: dict[str, dict[str, Any]] = {
         "language": "typescript",
         "category": "language",
         "test_cmd": "npm test",
-        "gates": ["assertless", "hazard", "a11y"],
+        "gates": ["assertless", "hazard", "a11y", "ui-craft"],
     },
     "javascript": {
         "language": "javascript",
         "category": "language",
         "test_cmd": "npm test",
-        "gates": ["assertless", "hazard", "a11y"],
+        "gates": ["assertless", "hazard", "a11y", "ui-craft"],
     },
     "rust": {
         "language": "rust",
@@ -157,19 +157,19 @@ DEFAULT_STACK_METADATA: dict[str, dict[str, Any]] = {
         "language": "svelte",
         "category": "framework",
         "test_cmd": "npx vitest run",
-        "gates": ["a11y"],
+        "gates": ["a11y", "ui-craft"],
     },
     "vite": {
         "language": "javascript/typescript",
         "category": "tooling",
         "test_cmd": "npx vitest run",
-        "gates": ["metaconfig", "hazard"],
+        "gates": ["metaconfig", "hazard", "ui-craft"],
     },
     "tailwind": {
         "language": "css",
         "category": "tooling",
         "test_cmd": None,
-        "gates": ["a11y"],
+        "gates": ["a11y", "ui-craft"],
     },
 }
 

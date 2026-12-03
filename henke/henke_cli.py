@@ -38,6 +38,7 @@ Códigos de saída:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import sys
@@ -60,6 +61,7 @@ from henke.cli_base import (
     _cmd_doctor,
     _cmd_init,
     _cmd_route,
+    _cmd_sync_agents,
 )
 from henke.cli_exec import (
     parse_test_runner_output,
@@ -222,6 +224,16 @@ def main(argv: list[str] | None = None) -> int:
     p_init = sub.add_parser("init", help="Inicializa .henke/, TEMPLATE.md e baseline no repositório")
     p_init.add_argument("--repo", type=Path, default=Path("."), help="Repositório alvo")
 
+    p_sync = sub.add_parser("sync-agents", help="Sincroniza os 7 entrypoints de leitura obrigatória de agentes")
+    p_sync.add_argument("--repo", type=Path, default=Path("."), help="Repositório alvo")
+    p_sync.add_argument("--check", action="store_true", help="Verifica sem escrever; exit 1 se ausente/divergente")
+    p_sync.add_argument("--dry-run", action="store_true", help="Mostra o que seria escrito sem alterar arquivos")
+
+    p_ack = sub.add_parser("ack", help="Registra handshake físico de leitura do protocolo Henke")
+    p_ack.add_argument("--repo", type=Path, default=Path("."), help="Repositório alvo")
+    p_ack.add_argument("--agent", required=True, help="Identificador do agente")
+    p_ack.add_argument("--mode", required=True, choices=("ANALISAR", "PLANEJAR", "EXECUTAR"), help="Modo classificado")
+
     p_route = sub.add_parser("route", help="Roteia prompt para modo, arquétipo, skills e portões")
     p_route.add_argument("prompt_pos", nargs="?", default=None, help="Prompt do usuário")
     p_route.add_argument("--prompt", dest="prompt_opt", default=None, help="Prompt do usuário (alternativo)")
@@ -244,6 +256,8 @@ def main(argv: list[str] | None = None) -> int:
     p_check.add_argument("--full", action="store_true", help="Força scan integral (regrava manifesto após sucesso)")
     p_check.add_argument("--jobs", type=int, default=1, choices=(1, 2, 3, 4), help="Portões de processo em paralelo (1-4)")
     p_check.add_argument("--gate-timeout", type=float, default=120.0, help="Timeout por portão em segundos")
+    p_check.add_argument("--record-run", default=None, metavar="RUN_ID", help="Grava evidência física confinada dos portões executados na run existente")
+    p_check.add_argument("--allow-proto", action="store_true", help="Permite worktree sob __henke_proto__ no spec_drift (staged continua bloqueado)")
     p_check.add_argument("--state-dir", type=Path, default=None, help="Diretório de estado absoluto (equivale a HENKE_STATE_DIR)")
 
     p_app = sub.add_parser("approve", help="Aprova uma run pendente de autorização humana")
@@ -361,6 +375,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.subcmd == "init":
         return _cmd_init(args.repo.resolve())
 
+    if args.subcmd == "sync-agents":
+        return _cmd_sync_agents(args.repo.resolve(), check=args.check, dry_run=args.dry_run)
+
+    if args.subcmd == "ack":
+        from henke.agent_bootstrap import ack_session
+        try:
+            receipt = ack_session(args.repo.resolve(), args.agent, args.mode)
+        except (OSError, ValueError) as exc:
+            print(f"ERRO: ack não registrado: {exc}", file=sys.stderr)
+            return 2
+        print(json.dumps(receipt, ensure_ascii=False, indent=2))
+        return 0
+
     if args.subcmd == "route":
         prompt_val = args.prompt_opt if args.prompt_opt is not None else args.prompt_pos
         if not prompt_val:
@@ -389,6 +416,8 @@ def main(argv: list[str] | None = None) -> int:
                 jobs=getattr(args, "jobs", 1),
                 gate_timeout=getattr(args, "gate_timeout", 120.0),
                 expected_hash=getattr(args, "expected_hash", None),
+                record_run=getattr(args, "record_run", None),
+                allow_proto=getattr(args, "allow_proto", False),
             )
         finally:
             if state_dir_arg is not None:

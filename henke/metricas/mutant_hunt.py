@@ -201,6 +201,7 @@ _SITE_HOOK_TEMPLATE = """\
 # Meta-path finder tem prioridade sobre QUALQUER entrada de sys.path, então o
 # mutante vence mesmo se o teste fizer sys.path.insert(0, <dir_original>).
 import importlib.abc as _ia
+import importlib.machinery as _im
 import importlib.util as _ilu
 import sys as _sys
 from pathlib import Path as _P
@@ -212,6 +213,22 @@ _MUTANT_FILES = {mapping!r}
 class {cls}(object):
     def find_spec(self, fullname, path=None, target=None):
         ent = _MUTANT_FILES.get(fullname)
+        if ent is None and path is not None:
+            # Namespace packages can add a prefix absent from the static name.
+            # Only use the alternate name when Python resolves it to this file.
+            leaf = fullname.rsplit(".", 1)[-1]
+            for name, candidate in _MUTANT_FILES.items():
+                if name.rsplit(".", 1)[-1] != leaf:
+                    continue
+                original = _im.PathFinder.find_spec(fullname, path)
+                if original is None or original.origin is None:
+                    continue
+                try:
+                    if _P(original.origin).resolve() == _P(candidate[1]):
+                        ent = candidate
+                        break
+                except (OSError, RuntimeError):
+                    continue
         if ent is None:
             return None
         src, orig, is_pkg, pkg_dir = ent
