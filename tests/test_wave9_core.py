@@ -21,6 +21,8 @@ from henke.install_skills import inventory
 from henke.skills_manifest import SKILL_MANIFEST, expected_skill_count
 from henke.spec_drift import compute_spec_hash
 
+_REAL_SUBPROCESS_RUN = subprocess.run
+
 
 def run_cmd(args, cwd=None, env=None):
     return subprocess.run(args, cwd=str(cwd or ROOT), capture_output=True,
@@ -88,6 +90,39 @@ class TestWave9Manifest(unittest.TestCase):
         self.assertIn("henke-ui-desktop/SKILL.md", rels)
         self.assertIn("henke-ui-estresse/SKILL.md", rels)
         self.assertIn("henke-app-hardening/SKILL.md", rels)
+
+
+class TestWave9CloseoutFixes(unittest.TestCase):
+    def test_atomic_write_json_completes_short_os_writes(self):
+        from unittest.mock import patch
+        from henke.rs_io import _atomic_write_json
+
+        real_write = os.write
+
+        def short_write(fd, data):
+            view = memoryview(data)
+            if view.nbytes > 8:
+                return real_write(fd, view[:8])
+            return real_write(fd, view)
+
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "state.json"
+            payload = {"payload": "x" * 513}
+            with patch("henke.rs_io.os.write", side_effect=short_write):
+                _atomic_write_json(target, payload)
+            self.assertEqual(json.loads(target.read_text(encoding="utf-8")), payload)
+
+    def test_bench_gates_reports_parallel_only_errors(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from evals.bench_wave7 import bench_gates
+
+        names = ("hazard_scan", "assertless_scan", "a11y_scan")
+        seq = [SimpleNamespace(name=n, output_error=False, exit_code=0) for n in names]
+        par = [SimpleNamespace(name=n, output_error=(n == "hazard_scan"), exit_code=0) for n in names]
+        with patch("henke.gate_parallel.run_gates_parallel", side_effect=[seq, par]):
+            result = bench_gates(ROOT)
+        self.assertIn("hazard_scan", result["gate_errors"])
 
 
 class TestWave9ProtoSandbox(unittest.TestCase):
@@ -415,11 +450,11 @@ class TestWave9ProtoSandbox(unittest.TestCase):
 
         with TempRepo() as tr, tempfile.TemporaryDirectory() as external:
             outside = Path(external)
-            junction = subprocess.run(  # hazard-ok: SHELL-INJECTION — mklink /J usa argv fixo e destinos temporários
+            junction = _REAL_SUBPROCESS_RUN(  # hazard-ok: SHELL-INJECTION — mklink /J usa argv fixo e destinos temporários
                 ["cmd.exe", "/d", "/c", "mklink", "/J", str(tr.path / ".henke"), str(outside)],
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace",
             )
-            self.assertEqual(junction.returncode, 0, junction.stdout + junction.stderr)
+            self.assertEqual(junction.returncode, 0, (junction.stdout or "") + (junction.stderr or ""))
             state = tr.path / ".henke"
             with patch.dict(os.environ, {"HENKE_STATE_DIR": ""}):
                 with self.assertRaisesRegex(ValueError, "reparse"):
@@ -435,11 +470,11 @@ class TestWave9ProtoSandbox(unittest.TestCase):
             outside = Path(external)
             ledger = outside / "LEDGER.json"
             ledger.write_bytes(b"[]\n")
-            junction = subprocess.run(  # hazard-ok: SHELL-INJECTION — mklink /J usa argv fixo e destinos temporários
+            junction = _REAL_SUBPROCESS_RUN(  # hazard-ok: SHELL-INJECTION — mklink /J usa argv fixo e destinos temporários
                 ["cmd.exe", "/d", "/c", "mklink", "/J", str(tr.path / ".henke"), str(outside)],
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace",
             )
-            self.assertEqual(junction.returncode, 0, junction.stdout + junction.stderr)
+            self.assertEqual(junction.returncode, 0, (junction.stdout or "") + (junction.stderr or ""))
             (tr.path / "test_proof.py").write_text(
                 "import unittest\n"
                 "from pathlib import Path\n"
@@ -565,11 +600,11 @@ class TestWave9ProtoSandbox(unittest.TestCase):
             root = Path(external)
             decoy, chosen = root / "decoy", root / "chosen"
             decoy.mkdir()
-            junction = subprocess.run(  # hazard-ok: SHELL-INJECTION — mklink /J usa argv fixo e destinos temporários
+            junction = _REAL_SUBPROCESS_RUN(  # hazard-ok: SHELL-INJECTION — mklink /J usa argv fixo e destinos temporários
                 ["cmd.exe", "/d", "/c", "mklink", "/J", str(tr.path / ".henke"), str(decoy)],
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace",
             )
-            self.assertEqual(junction.returncode, 0, junction.stdout + junction.stderr)
+            self.assertEqual(junction.returncode, 0, (junction.stdout or "") + (junction.stderr or ""))
             (tr.path / "test_proof.py").write_text(
                 "import unittest\nclass Proof(unittest.TestCase):\n"
                 " def test_one(self): self.assertEqual(1, 1)\n", encoding="utf-8")
@@ -770,6 +805,161 @@ class TestWave9ProtoSandbox(unittest.TestCase):
 
 
 class TestWave9BaselineMetaconfig(unittest.TestCase):
+    def test_metaconfig_interfaces_run_and_detect_undeclared(self):
+        """Spec metaconfig-custodia-run §3: executor e portão preservam recusa."""
+        from unittest.mock import patch
+        from henke.henke_gates import run_gates
+        from henke.metricas.metaconfig_diff import check_metaconfig
+        from henke.run_state import init_run
+
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as external:
+            with patch.dict(os.environ, {"APPDATA": external, "XDG_CONFIG_HOME": external,
+                                         "HENKE_SECRET_DIR": external}):
+                init_run(tr.path, "interfaces", spec_path=str(tr.spec),
+                         mandatory_gates=["henke/metricas/metaconfig_diff.py"])
+                (tr.path / "package.json").write_text("{}", encoding="utf-8")
+                findings, required = check_metaconfig(tr.path, tr.head, tr.spec,
+                                                       compute_spec_hash(tr.spec), "interfaces")
+                self.assertTrue(required)
+                self.assertTrue(any("package.json" in item for item in findings))
+                result = run_gates(str(tr.path), ["metaconfig"], run_id="interfaces")
+                self.assertFalse(result["all_green"])
+                self.assertEqual(result["verdicts"][0]["exit"], 1)
+
+    @unittest.skipUnless(os.name == "nt", "junction é específica do Windows")
+    def test_metaconfig_rejects_ignored_file_under_junction(self):
+        """Spec metaconfig-custodia-run §3: diretório vinculado não herda custódia."""
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as external:
+            outside = Path(external)
+            ignore = tr.path / ".gitignore"
+            ignore.write_text(ignore.read_text(encoding="utf-8") + "config/.env.local\n", encoding="utf-8")
+            git(tr.path, "add", ".gitignore")
+            git(tr.path, "commit", "-qm", "ignore local config")
+            head = git(tr.path, "rev-parse", "HEAD")
+            directory = tr.path / "config"
+            directory.mkdir()
+            (directory / ".env.local").write_text("same", encoding="utf-8")
+            env = dict(os.environ, APPDATA=external, XDG_CONFIG_HOME=external, HENKE_SECRET_DIR=external)
+            cli = [sys.executable, str(ROOT / "henke/henke_cli.py")]
+            init = run_cmd(cli + ["run", "init", "--repo", str(tr.path), "--run-id", "junction-test", "--spec", str(tr.spec)], env=env)
+            self.assertEqual(init.returncode, 0, init.stdout + init.stderr)
+            (outside / ".env.local").write_text("same", encoding="utf-8")
+            directory.rename(tr.path / "old-config")
+            junction = _REAL_SUBPROCESS_RUN(  # hazard-ok: SHELL-INJECTION — mklink /J usa argv fixo e diretórios temporários
+                ["cmd.exe", "/d", "/c", "mklink", "/J", str(directory), str(outside)],
+                capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace")
+            self.assertEqual(junction.returncode, 0, (junction.stdout or "") + (junction.stderr or ""))
+            cmd = [sys.executable, str(ROOT / "henke/metricas/metaconfig_diff.py"),
+                   "--repo", str(tr.path), "--against", head, "--spec", str(tr.spec),
+                   "--expected-hash", compute_spec_hash(tr.spec), "--run-id", "junction-test"]
+            result = run_cmd(cmd, env=env)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertRegex(result.stdout, r"\[worktree:[AD]\] config/\.env\.local:")
+
+    def test_metaconfig_anchor_rejects_changed_ignored_and_tampered_spec(self):
+        """Spec metaconfig-custodia-run §§2–3: custódia e hash são obrigatórios."""
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as secret:
+            ignore = tr.path / ".gitignore"
+            ignore.write_text(ignore.read_text(encoding="utf-8") + ".henke/LEDGER.json\n.env.local\n", encoding="utf-8")
+            git(tr.path, "add", ".gitignore")
+            git(tr.path, "commit", "-qm", "ignore local ledger")
+            head = git(tr.path, "rev-parse", "HEAD")
+            ledger = tr.path / ".henke" / "LEDGER.json"
+            ledger.parent.mkdir()
+            ledger.write_text("old", encoding="utf-8")
+            env = dict(os.environ, HENKE_SECRET_DIR=secret, APPDATA=secret,
+                       XDG_CONFIG_HOME=secret)
+            cli = [sys.executable, str(ROOT / "henke/henke_cli.py")]
+            init = run_cmd(cli + ["run", "init", "--repo", str(tr.path), "--run-id", "meta-test", "--spec", str(tr.spec)], env=env)
+            self.assertEqual(init.returncode, 0, init.stdout + init.stderr)
+            cmd = [sys.executable, str(ROOT / "henke/metricas/metaconfig_diff.py"),
+                   "--repo", str(tr.path), "--against", head, "--spec", str(tr.spec),
+                   "--expected-hash", compute_spec_hash(tr.spec), "--run-id", "meta-test"]
+            clean = run_cmd(cmd, env=env)
+            self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+            ledger.write_text("new", encoding="utf-8")
+            changed = run_cmd(cmd, env=env)
+            self.assertEqual(changed.returncode, 1, changed.stdout + changed.stderr)
+            self.assertIn("LEDGER.json", changed.stdout)
+            ledger.unlink()
+            removed = run_cmd(cmd, env=env)
+            self.assertEqual(removed.returncode, 1, removed.stdout + removed.stderr)
+            self.assertIn("LEDGER.json", removed.stdout)
+            ledger.write_text("old", encoding="utf-8")
+            hidden = tr.path / ".env.local"
+            hidden.write_text("new", encoding="utf-8")
+            new_ignored = run_cmd(cmd, env=env)
+            self.assertEqual(new_ignored.returncode, 1, new_ignored.stdout + new_ignored.stderr)
+            self.assertIn(".env.local", new_ignored.stdout)
+            hidden.unlink()
+            wrong_head = cmd.copy()
+            wrong_head[wrong_head.index("--against") + 1] = tr.head
+            bad_head = run_cmd(wrong_head, env=env)
+            self.assertEqual(bad_head.returncode, 2, bad_head.stdout + bad_head.stderr)
+            package = tr.path / "package.json"
+            package.write_text("{}", encoding="utf-8")
+            git(tr.path, "add", "package.json")
+            staged = run_cmd(cmd, env=env)
+            self.assertEqual(staged.returncode, 1, staged.stdout + staged.stderr)
+            self.assertIn("staged:A", staged.stdout)
+            git(tr.path, "reset", "-q", "HEAD", "--", "package.json")
+            package.unlink()
+            tr.spec.write_text(tr.spec.read_text(encoding="utf-8") + "\n- package.json\n", encoding="utf-8")
+            altered = run_cmd(cmd, env=env)
+            self.assertEqual(altered.returncode, 2, altered.stdout + altered.stderr)
+            self.assertIn("hash", altered.stderr)
+            missing = run_cmd(cmd[:-1] + ["absent"], env=env)
+            self.assertEqual(missing.returncode, 2, missing.stdout + missing.stderr)
+            with TempRepo() as other:
+                alien = run_cmd([sys.executable, str(ROOT / "henke/metricas/metaconfig_diff.py"),
+                                 "--repo", str(other.path), "--against", other.head,
+                                 "--run-id", "meta-test"], env=env)
+                self.assertEqual(alien.returncode, 2, alien.stdout + alien.stderr)
+
+    def test_metaconfig_rejects_ignored_file_replaced_by_symlink(self):
+        """Spec metaconfig-custodia-run §3: link não pode herdar hash confiável."""
+        with TempRepo() as tr, tempfile.TemporaryDirectory() as secret:
+            ignore = tr.path / ".gitignore"
+            ignore.write_text(ignore.read_text(encoding="utf-8") + ".henke/LEDGER.json\n", encoding="utf-8")
+            git(tr.path, "add", ".gitignore")
+            git(tr.path, "commit", "-qm", "ignore ledger")
+            head = git(tr.path, "rev-parse", "HEAD")
+            ledger = tr.path / ".henke" / "LEDGER.json"
+            ledger.parent.mkdir()
+            ledger.write_text("same", encoding="utf-8")
+            env = dict(os.environ, HENKE_SECRET_DIR=secret, APPDATA=secret,
+                       XDG_CONFIG_HOME=secret)
+            cli = [sys.executable, str(ROOT / "henke/henke_cli.py")]
+            init = run_cmd(cli + ["run", "init", "--repo", str(tr.path), "--run-id", "link-test", "--spec", str(tr.spec)], env=env)
+            self.assertEqual(init.returncode, 0, init.stdout + init.stderr)
+            outside = Path(secret) / "copy.txt"
+            outside.write_text("same", encoding="utf-8")
+            ledger.unlink()
+            try:
+                os.symlink(outside, ledger)
+            except OSError as exc:
+                self.skipTest(f"symlink indisponível no Windows: {exc}")
+            cmd = [sys.executable, str(ROOT / "henke/metricas/metaconfig_diff.py"),
+                   "--repo", str(tr.path), "--against", head, "--spec", str(tr.spec),
+                   "--expected-hash", compute_spec_hash(tr.spec), "--run-id", "link-test"]
+            result = run_cmd(cmd, env=env)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("LEDGER.json", result.stdout)
+
+    def test_metaconfig_gate_receives_bound_spec(self):
+        """Spec metaconfig-custodia-run §2: a run deve fornecer a spec ancorada."""
+        from henke.henke_gates import _default_gate_args
+
+        with TempRepo() as tr:
+            digest = compute_spec_hash(tr.spec)
+            args = _default_gate_args("metaconfig", tr.path, spec_path=tr.spec,
+                                      spec_hash=digest, head_start=tr.head)
+            self.assertIsNotNone(args)
+            self.assertIn("--spec", args)
+            self.assertEqual(args[args.index("--spec") + 1], str(tr.spec))
+            self.assertIn("--expected-hash", args)
+            self.assertEqual(args[args.index("--expected-hash") + 1], digest)
+
     def test_init_captures_synchronized_entrypoints_in_clean_repo(self):
         from henke.agent_bootstrap import ENTRYPOINTS
 

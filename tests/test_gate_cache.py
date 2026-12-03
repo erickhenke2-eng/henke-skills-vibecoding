@@ -22,6 +22,8 @@ import tempfile
 import time
 import unittest
 
+import henke.gate_cache as gate_cache_module
+from henke.state_paths import cache_root
 from henke.gate_cache import (
     compute_cache_key,
     get_cached_gate,
@@ -222,6 +224,23 @@ class TestGateCacheUnit(unittest.TestCase):
 
         res = get_cached_gate(key, repo_root=self.repo_path)
         self.assertIsNone(res, "Entrada sem HMAC válido deve ser rejeitada para impedir falso-verde")
+
+    def test_non_ascii_hmac_is_cache_miss_not_crash(self):
+        key = "non_ascii_hmac_probe"
+        store_cached_gate(key, {"exit_code": 0, "passed": True}, self.repo_path)
+        gate_file = cache_root(self.repo_path) / "gates" / f"{key}.json"
+        data = json.loads(gate_file.read_text(encoding="utf-8"))
+        data["hmac"] = "é"
+        gate_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        consolidated_file = cache_root(self.repo_path) / "gate_cache.json"
+        consolidated = json.loads(consolidated_file.read_text(encoding="utf-8"))
+        entries = consolidated.get("entries", consolidated)
+        entries[key]["hmac"] = "é"
+        consolidated_file.write_text(json.dumps(consolidated, ensure_ascii=False), encoding="utf-8")
+        with gate_cache_module._CACHE_LOCK:
+            gate_cache_module._IN_MEMORY_CACHE.pop(key, None)
+
+        self.assertIsNone(get_cached_gate(key, repo_root=self.repo_path))
 
     def test_git_state_change_invalidates_key(self):
         """Alterações no working tree ou git status mudam a chave de cache deterministicamente."""

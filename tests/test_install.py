@@ -132,6 +132,49 @@ class InstallTests(unittest.TestCase):
         for name in ("henke-skills", "henke-debug-sanidade"):
             self.assertNotIn(".henke/ESTADO.json", (ROOT / name / "SKILL.md").read_text(encoding="utf-8"))
 
+    def test_cli_without_home_env_honors_explicit_root(self):
+        """r5 (laudo Caronte r4): `default=Path.home()` rodava ANTES do parse —
+        sem USERPROFILE/HOME, até --dry-run e --user-root explícito saíam com
+        RuntimeError. Default normal preservado; sem default, erro útil."""
+        tmp = self.user / "r5-home"
+        home = tmp / "home"
+        home.mkdir(parents=True)
+        cases = (
+            ("dry-run-explicito", ["--dry-run", "--user-root", tmp / "u1"], None),
+            ("install-explicito", ["--user-root", tmp / "u2"], None),
+            ("dry-run-default", ["--dry-run"], home),
+            ("sem-default", ["--dry-run"], None),
+        )
+        for name, args, user_home in cases:
+            if name == "sem-default" and os.name != "nt":
+                # POSIX sem HOME: Path.home() cai em pwd.getpwuid().pw_dir —
+                # remover variáveis não deixa o home indeterminado.
+                with self.subTest(caso=name):
+                    self.skipTest("home indeterminado só se reproduz no Windows")
+                continue
+            env = {k: v for k, v in os.environ.items()
+                   if k.upper() not in ("USERPROFILE", "HOME", "HOMEDRIVE", "HOMEPATH")}
+            if user_home is not None:
+                env["USERPROFILE"] = env["HOME"] = str(user_home)
+            res = subprocess.run(
+                [sys.executable, str(ROOT / "henke/install_skills.py"), *map(str, args)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                env=env, timeout=300)
+            with self.subTest(caso=name):
+                self.assertNotIn("Traceback", res.stderr)
+                if name == "sem-default":
+                    self.assertNotEqual(res.returncode, 0)
+                    self.assertIn("--user-root", res.stderr)
+                    continue
+                self.assertEqual(res.returncode, 0, res.stderr[-600:])
+                if name == "dry-run-explicito":
+                    self.assertIn(str((tmp / "u1").resolve()), res.stdout)
+                    self.assertFalse((tmp / "u1").exists())
+                elif name == "install-explicito":
+                    self.assertTrue((tmp / "u2" / ".agents/skills/PROTOCOLO.md").is_file())
+                else:
+                    self.assertIn(str(home.resolve()), res.stdout)
+
     def test_dry_run_leaves_missing_destination_absent(self):
         target = self.user / "new-user"
         installer.install(ROOT, target, dry_run=True)

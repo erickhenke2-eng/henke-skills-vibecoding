@@ -121,6 +121,16 @@ def _is_config_file(path: Path) -> bool:
 
 _is_config_surface = _is_config_file
 
+
+def _is_scan_eligible(path: Path) -> bool:
+    """r4-B: predicado ÚNICO de elegibilidade (diretório + manifesto
+    incremental). package.json & cia ficam fora de _is_config_file (IaC) mas
+    scan_file os varre em _scan_excluded_json — sem este OR, o direto
+    reprovava e o diretório/incremental saíam verdes com findings:[]."""
+    if path.suffix.lower() in SCAN_EXTS or _is_config_file(path):
+        return True
+    return path.name.lower() in _EXCLUDED_JSON_NAMES and path.suffix.lower() == ".json"
+
 # Regras de Pass 2 (strings preservadas, comentários removidos)
 _SECRET_PATTERNS = (
     ("OpenAI/API Key", re.compile(r"\bsk-(?:proj-|live-)?[A-Za-z0-9]{20,}\b")),
@@ -1780,7 +1790,7 @@ def scan_path(target: Path, dist_mode: bool = False,
                         continue
                 except ValueError:
                     pass
-            if p.suffix.lower() not in SCAN_EXTS and not (dist_mode and p.suffix.lower() in DIST_EXTS) and not _is_config_file(p):
+            if not _is_scan_eligible(p) and not (dist_mode and p.suffix.lower() in DIST_EXTS):
                 continue
             sc, fnd, ov = scan_file(p, DIST_EXTS if dist_mode else None,
                                     DIST_MAX_FILE_BYTES if dist_mode else MAX_FILE_BYTES,

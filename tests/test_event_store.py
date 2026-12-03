@@ -2,11 +2,14 @@
 """P1-03: event store v2 — append encadeado, verificação, migração, views."""
 from __future__ import annotations
 
+import concurrent.futures
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "henke"))
@@ -54,6 +57,101 @@ class TestAppendAndChain(unittest.TestCase):
         errs = es.verify(self.repo)
         self.assertTrue(any("âncora" in e for e in errs),
                         f"truncamento passou: {errs}")
+
+
+class TestExternalStateAnchors(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory(prefix="evstate_")
+        root = Path(self.td.name)
+        self.repo = root / "repo"
+        self.repo.mkdir()
+        self.profile = root / "profile"
+        self.env_patch = mock.patch.dict(os.environ, {
+            "APPDATA": str(self.profile / "appdata"),
+            "XDG_CONFIG_HOME": str(self.profile / "xdg"),
+        })
+        self.env_patch.start()
+
+    def tearDown(self):
+        self.env_patch.stop()
+        self.td.cleanup()
+
+    def state(self, name):
+        return Path(self.td.name) / name
+
+    def test_external_states_have_independent_anchors_and_do_not_touch_default(self):
+        state_a = self.state("state-a")
+        state_b = self.state("state-b")
+        with mock.patch.dict(os.environ, {"HENKE_STATE_DIR": str(state_a)}):
+            first_a = es.append_event(self.repo, "exec", {"state": "a"})
+            tip_a = es._tip_path(self.repo)
+
+        default = es.append_event(self.repo, "exec", {"state": "default"})
+        self.assertEqual(default["seq"], 1)
+        self.assertEqual(es.verify(self.repo), [])
+
+        with mock.patch.dict(os.environ, {"HENKE_STATE_DIR": str(state_b)}):
+            first_b = es.append_event(self.repo, "exec", {"state": "b"})
+            self.assertEqual(first_b["seq"], 1)
+            self.assertEqual(first_b["prev_hash"], "0" * 64)
+            self.assertEqual(es.verify(self.repo), [])
+            tip_b = es._tip_path(self.repo)
+
+        with mock.patch.dict(os.environ, {"HENKE_STATE_DIR": str(state_a)}):
+            second_a = es.append_event(self.repo, "exec", {"state": "a2"})
+            self.assertEqual(second_a["seq"], first_a["seq"] + 1)
+            self.assertEqual(es.verify(self.repo), [])
+        self.assertNotEqual(tip_a, tip_b)
+
+    def test_alias_of_default_state_uses_default_anchor(self):
+        alias = self.repo / "nested" / ".." / ".henke"
+        with mock.patch.dict(os.environ, {"HENKE_STATE_DIR": str(alias)}):
+            first = es.append_event(self.repo, "exec", {"n": 1})
+        second = es.append_event(self.repo, "exec", {"n": 2})
+        self.assertEqual(second["seq"], first["seq"] + 1)
+        self.assertEqual(second["prev_hash"], first["entry_hash"])
+        self.assertEqual(es.verify(self.repo), [])
+
+    def test_external_log_without_own_anchor_is_refused(self):
+        state_a = self.state("state-a")
+        state_b = self.state("state-b")
+        with mock.patch.dict(os.environ, {"HENKE_STATE_DIR": str(state_a)}):
+            es.append_event(self.repo, "exec", {"state": "a"})
+            source = es.events_path(self.repo).read_bytes()
+        state_b.mkdir(parents=True)
+        (state_b / "events.jsonl").write_bytes(source)
+
+        with mock.patch.dict(os.environ, {"HENKE_STATE_DIR": str(state_b)}):
+            errors = es.verify(self.repo)
+            self.assertTrue(any("âncora" in error for error in errors), errors)
+            with self.assertRaisesRegex(ValueError, "append recusado"):
+                es.append_event(self.repo, "exec", {"state": "b"})
+
+    def test_external_truncation_and_removed_anchor_are_detected(self):
+        state = self.state("state-truncate")
+        with mock.patch.dict(os.environ, {"HENKE_STATE_DIR": str(state)}):
+            es.append_event(self.repo, "exec", {"n": 1})
+            es.append_event(self.repo, "exec", {"n": 2})
+            path = es.events_path(self.repo)
+            first_line = path.read_text(encoding="utf-8").splitlines()[0]
+            path.write_text(first_line + "\n", encoding="utf-8")
+            self.assertTrue(es.verify(self.repo))
+
+            tip = es._tip_path(self.repo)
+            if tip.exists():
+                tip.unlink()
+            self.assertTrue(es.verify(self.repo))
+            with self.assertRaisesRegex(ValueError, "append recusado"):
+                es.append_event(self.repo, "exec", {"n": 3})
+
+    def test_external_state_accepts_concurrent_appends(self):
+        state = self.state("state-concurrent")
+        with mock.patch.dict(os.environ, {"HENKE_STATE_DIR": str(state)}):
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                list(pool.map(lambda n: es.append_event(self.repo, "exec", {"n": n}), range(8)))
+            self.assertEqual(es.verify(self.repo), [])
+            seqs = [event["seq"] for event in es._iter_events(es.events_path(self.repo))]
+            self.assertEqual(seqs, list(range(1, 9)))
 
 
 class TestMigrate(unittest.TestCase):

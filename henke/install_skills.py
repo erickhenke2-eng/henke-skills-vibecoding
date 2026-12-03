@@ -522,8 +522,16 @@ if __name__ == "__main__":
     _ib_mod.ensure_isolated(__file__, sys.argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--user-root", type=Path, default=Path.home())
+    parser.add_argument("--user-root", type=Path, default=None)
     args = parser.parse_args()
+    if args.user_root is None:
+        # r5: Path.home() no default rodava ANTES do parse — sem USERPROFILE/HOME
+        # quebrava até --dry-run e --user-root explícito. Resolve só se preciso.
+        try:
+            args.user_root = Path.home()
+        except RuntimeError:
+            parser.error("pasta do usuário indeterminada (USERPROFILE/HOME ausentes); "
+                         "informe --user-root <destino>")
     try:
         try:
             from henke._paths import suite_root

@@ -78,6 +78,22 @@ class TestPassedTamper(unittest.TestCase):
         errs_v1 = self._chain_errors([rec_v1])
         self.assertTrue(any("cadeia v1" in e for e in errs_v1), errs_v1)
 
+    def test_v2_pipe_with_context_fields_is_not_authenticated(self):
+        """r4-A: pipe v2 não cobre args/cwd/snapshot — registro legado com
+        esses campos é forjável sem mudar entry_hash (prova Argos)."""
+        prev = "0" * 64
+        rec = dict(_entry(prev, 1, ""), args=["x"], cwd="C:/forjado",
+                   snapshot="a" * 64)
+        rec["entry_hash"] = _pipe(prev, rec)
+        errs = self._chain_errors([rec])
+        self.assertTrue(any("cadeia v2" in e for e in errs), errs)
+        body = {k: v for k, v in rec.items() if k != "entry_hash"}
+        rec["entry_hash"] = hashlib.sha256(json.dumps(
+            body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        errs_ok = self._chain_errors([rec])
+        self.assertFalse(any("cadeia v2" in e or "adulterado" in e
+                             for e in errs_ok), errs_ok)
+
     def test_ledger_edit_passed_fails_crosscheck(self):
         from unittest.mock import patch
         from henke import rs_custody
@@ -117,6 +133,73 @@ class TestPassedTamper(unittest.TestCase):
                 self.assertTrue(
                     any("sem registro correspondente íntegro" in e
                         for e in errors2), errors2)
+
+
+class TestExecContextTamper(unittest.TestCase):
+    """r4-A (replay Argos): args/cwd/snapshot ficavam fora do entry_hash —
+    forjá-los no log+ledger (ou só no ledger) mantinha a âncora e o
+    `audit_ledger.py --require-exec-log` saía 0."""
+
+    def _audit(self, repo: Path, env: dict) -> subprocess.CompletedProcess:
+        hd = repo / ".henke"
+        return subprocess.run(
+            [sys.executable, str(Path(audit_ledger.__file__)), "--ledger",
+             str(hd / "LEDGER.json"), "--require-exec-log", "--exec-log",
+             str(hd / "exec_log.jsonl")],
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", env=env, timeout=120)
+
+    def test_forged_context_is_rejected_and_honest_pair_accepted(self):
+        with tempfile.TemporaryDirectory() as td, \
+                tempfile.TemporaryDirectory() as prof:
+            repo = Path(td)
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("HENKE_STATE_DIR", "HENKE_SECRET_DIR")}
+            env["APPDATA"] = prof
+            for c in (["init", "-q"], ["config", "user.email", "t@t"],
+                      ["config", "user.name", "t"]):
+                subprocess.run(["git", *c], cwd=repo, capture_output=True)
+            (repo / "test_sample.py").write_text(
+                "import unittest\n\nclass S(unittest.TestCase):\n"
+                "    def test_one(self):\n        self.assertEqual(2, 2)\n",
+                encoding="utf-8")
+            cli = Path(audit_ledger.__file__).with_name("henke_cli.py")
+            ex = subprocess.run(
+                [sys.executable, str(cli), "exec", "--repo", str(repo), "--",
+                 sys.executable, "-m", "unittest", "discover", "-s", str(repo)],
+                cwd=repo, capture_output=True, text=True, encoding="utf-8",
+                errors="replace", env=env, timeout=120)
+            self.assertEqual(ex.returncode, 0, ex.stderr[-800:])
+            hd = repo / ".henke"
+            led, log = hd / "LEDGER.json", hd / "exec_log.jsonl"
+            honest = self._audit(repo, env)
+            self.assertEqual(honest.returncode, 0,
+                             honest.stdout[-600:] + honest.stderr[-600:])
+            orig_led, orig_log = led.read_bytes(), log.read_bytes()
+            forged = {"args": ["alvo-forjado"], "cwd": "C:/forjado",
+                      "snapshot": "a" * 64}
+
+            def _write(ledger_too: bool, log_too: bool) -> None:
+                entries = json.loads(orig_led)
+                recs = [json.loads(x) for x in orig_log.decode().splitlines()]
+                if ledger_too:
+                    entries[-1].update(forged)
+                if log_too:
+                    recs[-1].update(forged)
+                led.write_text(json.dumps(entries), encoding="utf-8")
+                log.write_text("".join(json.dumps(r) + "\n" for r in recs),
+                               encoding="utf-8")
+
+            for ledger_too, log_too in ((True, True), (True, False)):
+                with self.subTest(ledger=ledger_too, log=log_too):
+                    _write(ledger_too, log_too)
+                    res = self._audit(repo, env)
+                    self.assertNotEqual(
+                        res.returncode, 0,
+                        "contexto forjado auditou verde: " + res.stdout[-400:])
+            led.write_bytes(orig_led)
+            log.write_bytes(orig_log)
+            self.assertEqual(self._audit(repo, env).returncode, 0)
 
 
 @unittest.skipUnless(os.name == "nt", "ADS/device names são semântica NTFS")

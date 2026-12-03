@@ -37,11 +37,22 @@ def _atomic_write_json(path: Path, data: dict) -> None:
     # crash — flusha o arquivo E o diretório antes/depois do replace.
     fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
     try:
-        os.write(fd, payload.encode("utf-8"))
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.replace(tmp_path, path)
+        try:
+            view = memoryview(payload.encode("utf-8"))
+            offset = 0
+            while offset < view.nbytes:
+                written = os.write(fd, view[offset:])
+                if written <= 0:
+                    raise OSError("gravação parcial de run state")
+                offset += written
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp_path, path)
+    except Exception:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink()
+        raise
     try:
         dfd = os.open(str(path.parent),
                       os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))

@@ -431,16 +431,6 @@ def _cmd_exec(
             # em timeout). Hashear o rc real enquanto grava 124 envenenava a
             # cadeia: todo exec seguinte era recusado (wedge permanente).
             _persisted_exit = rc if not timed_out else 124
-            # banca r5 — P1: `passed`/`evidence_reason` decidem elegibilidade e
-            # explicam a evidência, mas ficavam FORA do payload encadeado —
-            # editar no log (ou no ledger sem cruzamento) passava a cadeia
-            # intacta. Os campos entram no hash; o verificador exige fórmula
-            # que os cubra quando presentes.
-            chain_payload = (
-                f"{prev_hash}|{cmd_str}|{_persisted_exit}|{discovered}"
-                f"|{passed}|{stdout_sha256}|{_verdict.reason}"
-            )
-            entry_hash = hashlib.sha256(chain_payload.encode("utf-8")).hexdigest()
 
             # F-05: schema verbatim de PROTOCOLO §6 — o comando digitado
             # (`args`), o argv efetivamente executado e o executável
@@ -463,7 +453,7 @@ def _cmd_exec(
                 "executavel_resolvido": resolved_exe,
                 "argv_resolvido": list(exec_tokens),
                 "snapshot": ctx_snapshot,
-                "exit": rc if not timed_out else 124,
+                "exit": _persisted_exit,
                 "timed_out": timed_out,
                 "testes_descobertos": discovered,
                 "testes_passados": passed,
@@ -471,8 +461,14 @@ def _cmd_exec(
                 "evidence_reason": _verdict.reason,
                 "stdout_sha256": stdout_sha256,
                 "prev_hash": prev_hash,
-                "entry_hash": entry_hash,
             }
+            # r4-A: o pipe (prev|cmd|exit|…|reason) deixava args/cwd/snapshot
+            # FORA do hash — forjá-los mantinha entry_hash e âncora. Hash do
+            # registro inteiro (fórmula JSON que o verificador já aceita).
+            entry_hash = hashlib.sha256(json.dumps(
+                log_entry, sort_keys=True, ensure_ascii=False).encode("utf-8")
+            ).hexdigest()
+            log_entry["entry_hash"] = entry_hash
             # A1 (banca v11): valida/carrega o ledger ANTES do append —
             # `return 2` aqui não precisa de rollback porque a linha nova
             # ainda não existe. Antes, ledger corrompido wedgiava o exec_log

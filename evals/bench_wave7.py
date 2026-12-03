@@ -58,8 +58,10 @@ def bench_gates(repo: Path) -> dict:
         "verdicts_equal": [r.exit_code for r in seq] == [r.exit_code for r in par],
         # banca-v18 (rev C-N): exit 2/125 ou output_error = gate não mediu —
         # a medição como um todo é inválida (veredito --strict depende disso).
-        "gate_errors": [r.name for r in seq
-                        if r.output_error or r.exit_code in (2, 125)],
+        "gate_errors": sorted({
+            r.name for r in [*seq, *par]
+            if r.output_error or r.exit_code in (2, 125)
+        }),
     }
 
 

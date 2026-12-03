@@ -647,13 +647,9 @@ def route_request(prompt: str, repo_root: Path | None = None, suite_root: Path |
             {"name": name, "path": path, "score": sc, "reason": rsn}
             for sc, name, path, rsn in top
         ],
-        # Fallback minimal só vale para modos não-mutantes: EXECUTAR sem skill
-        # mantém a matriz completa — escopo (spec_drift) e custódia não são
-        # negociáveis quando um driver vai editar o repo (Kimi #2).
-        # ANALISAR mantém a matriz completa mesmo sem skill pontuada —
-        # MINIMAL_GATES só vale para PLANEJAR sem match (modo não-mutante
-        # sem spec). Antes, "audite o repo" caía em 2 portões em vez dos 5.
-        "gates_required": gates_required if (top or mode in ("EXECUTAR", "ANALISAR")) else list(MINIMAL_GATES),
+        # A matriz é propriedade do modo, não do match de skills. Mesmo um
+        # PLANEJAR sem skill precisa dos gates de spec, contrato e camadas.
+        "gates_required": gates_required,
         "scope_paths": scope_paths,
         "negative_rules_triggered": matched_negatives,
         "unrouted_catalog_skills": unrouted,

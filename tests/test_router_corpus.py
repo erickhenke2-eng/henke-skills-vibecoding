@@ -26,7 +26,7 @@ repo_root = Path(__file__).resolve().parents[1]
 if str(repo_root) not in sys.path:
     sys.path.insert(0, str(repo_root))
 
-from henke.henke_router import route_request
+from henke.henke_router import MODE_GATES, route_request
 
 CORPUS = repo_root / "evals" / "router_corpus.jsonl"
 MIN_TOP1_RATIO = 0.85
@@ -57,6 +57,12 @@ def _top1_ok(expected, top1) -> bool:
 
 
 class TestRouterCorpus(unittest.TestCase):
+
+    def test_planning_without_matching_skill_keeps_mode_gates(self):
+        result = route_request("planeje zyxwvut")
+        self.assertEqual(result["mode"], "PLANEJAR")
+        self.assertEqual(result["skills"], [])
+        self.assertEqual(result["gates_required"], list(MODE_GATES["PLANEJAR"]))
 
     @classmethod
     def setUpClass(cls):

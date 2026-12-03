@@ -8,6 +8,7 @@ entrypoints (`if __name__ == "__main__"`).
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -255,6 +256,8 @@ class TestAdversarialRespawn(unittest.TestCase):
 
     def test_pth_in_user_site(self):
         """.pth executável no user site é canal de auto-exec — morto por -s."""
+        # R6-PTH: venv sem user site não pode fornecer o controle positivo.
+        python = getattr(sys, "_base_executable", sys.executable)
         with tempfile.TemporaryDirectory() as tds:
             td = Path(tds)
             repo = self._hostile_repo(td)
@@ -267,16 +270,26 @@ class TestAdversarialRespawn(unittest.TestCase):
             # Prova que o .pth roda sem -s e não roda com -Es, sem depender
             # do check completo (mais rápido): consulta a env marker.
             env = os.environ.copy()
+            env.pop("ZZ_PTH_RAN", None)
+            env.pop("PYTHONNOUSERSITE", None)
             env["PYTHONUSERBASE"] = str(ubase)
             env["PYTHONPATH"] = str(SUITE_ROOT)
+            probe = (
+                "import json, os, site, sys; "
+                "print(json.dumps([sys.version_info[:2], site.ENABLE_USER_SITE, "
+                "os.environ.get('ZZ_PTH_RAN')]))"
+            )
             plain = subprocess.run(
-                [sys.executable, "-c", "import os; print(os.environ.get('ZZ_PTH_RAN'))"],
+                [python, "-c", probe],
                 capture_output=True, text=True, env=env, timeout=60)
             iso = subprocess.run(
-                [sys.executable, "-Es", "-c", "import os; print(os.environ.get('ZZ_PTH_RAN'))"],
+                [python, "-Es", "-c", probe],
                 capture_output=True, text=True, env=env, timeout=60)
-            self.assertIn("1", plain.stdout, "setup do PoC: .pth não executou")
-            self.assertIn("None", iso.stdout,
+            self.assertEqual(0, plain.returncode, plain.stderr)
+            self.assertEqual(0, iso.returncode, iso.stderr)
+            self.assertEqual([list(sys.version_info[:2]), True, "1"],
+                             json.loads(plain.stdout), "setup do PoC: .pth não executou")
+            self.assertEqual([list(sys.version_info[:2]), False, None], json.loads(iso.stdout),
                           ".pth do user site executou sob -Es: " + iso.stdout)
 
     def test_shell_wrapper_absolute_interpreter(self):

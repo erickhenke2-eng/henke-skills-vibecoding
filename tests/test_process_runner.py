@@ -181,6 +181,28 @@ class TestProcessRunnerTimeoutTreeKill(unittest.TestCase):
             except Exception:
                 pass
 
+    def _run_after_ready(self, cmd, ready, timeout, ready_timeout=10.0):
+        from unittest.mock import patch
+        from henke.process_supervisor import ChildSupervisor
+
+        original_wait = ChildSupervisor.wait
+
+        def wait_ready(supervisor, child, *, timeout_sec=None):
+            deadline = time.monotonic() + ready_timeout
+            while not ready.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(ready.exists(), "filho não sinalizou prontidão no prazo")
+            return original_wait(supervisor, child, timeout_sec=timeout_sec)
+
+        with patch.object(ChildSupervisor, "wait", wait_ready):
+            return run_process(cmd, timeout_sec=timeout)
+
+    def test_missing_ready_fails_closed(self):
+        ready = Path(self.temp_dir.name) / "missing"
+        with self.assertRaisesRegex(AssertionError, "não sinalizou prontidão"):
+            self._run_after_ready([sys.executable, "-c", "import time; time.sleep(30)"],
+                                  ready, 0.5, ready_timeout=0.2)
+
     def test_timeout_kills_child_and_grandchild_tree(self):
         """Timeout elimina filho e neto criados pelo filho supervisionado."""
         pid_file = Path(self.temp_dir.name) / "pids.txt"
@@ -193,7 +215,7 @@ class TestProcessRunnerTimeoutTreeKill(unittest.TestCase):
         )
         cmd = [sys.executable, "-c", child_code, str(pid_file)]
 
-        res = run_process(cmd, timeout_sec=0.8)
+        res = self._run_after_ready(cmd, pid_file, 0.8)
 
         self.assertTrue(res.timed_out, "Deveria ter marcado timed_out=True")
         self.assertTrue(res.killed_tree, "Deveria ter marcado killed_tree=True")
@@ -212,9 +234,11 @@ class TestProcessRunnerTimeoutTreeKill(unittest.TestCase):
 
     def test_partial_stdout_captured_on_timeout(self):
         """Valida que buffers de stdout gravados antes do timeout são preservados."""
-        code = "import sys, time; sys.stdout.write('SAIDA_PARCIAL_HENKE\\n'); sys.stdout.flush(); time.sleep(30)"
-        cmd = [sys.executable, "-c", code]
-        res = run_process(cmd, timeout_sec=0.5)
+        ready = Path(self.temp_dir.name) / "ready"
+        code = ("import sys, time; sys.stdout.write('SAIDA_PARCIAL_HENKE\\n'); "
+                "sys.stdout.flush(); open(sys.argv[1], 'w').close(); time.sleep(30)")
+        cmd = [sys.executable, "-c", code, str(ready)]
+        res = self._run_after_ready(cmd, ready, 0.5)
         self.assertTrue(res.timed_out)
         self.assertIn("SAIDA_PARCIAL_HENKE", res.stdout)
 

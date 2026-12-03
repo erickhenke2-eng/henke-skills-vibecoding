@@ -20,7 +20,6 @@ CLI = ROOT / "henke" / "henke_cli.py"
 
 def _cli(*args, cwd=None) -> subprocess.CompletedProcess:
     env = os.environ.copy()
-    env.pop("HENKE_STATE_DIR", None)
     return subprocess.run(
         [sys.executable, str(CLI), *map(str, args)],
         capture_output=True, text=True, cwd=cwd or str(ROOT), env=env,

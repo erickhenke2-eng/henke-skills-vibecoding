@@ -489,6 +489,12 @@ def _full_command_str(entry: dict) -> str:
     return str(cmd).strip()
 
 
+# r4-A: campos de custódia do PROTOCOLO §6 (contexto de replay) que precisam
+# estar dentro do entry_hash e bater entre ledger e exec_log.
+_CTX_FIELDS = ("args", "cwd", "shell", "executavel_resolvido",
+               "argv_resolvido", "snapshot")
+
+
 def verify_log_chain(log_p: Path) -> tuple[list[str], str | None]:
     """Verifica a cadeia de hashes do exec_log e a âncora local da ponta.
 
@@ -590,11 +596,21 @@ def _verify_log_chain_core(raw_lines: list[str], log_p: Path) -> tuple[list[str]
             json.dumps(body_no_ehash, sort_keys=True).encode("utf-8")
         ).hexdigest()
         _has_decision = "testes_passados" in rec or "evidence_reason" in rec
+        # r4-A: pipe v2 não hasheia args/cwd/snapshot — registro que os
+        # carrega só é íntegro sob a fórmula JSON (cobre o corpo inteiro).
+        _has_ctx = any(k in rec for k in _CTX_FIELDS)
         _covers = ehash_r in (cand_json1, cand_json2) or (
-            _has_decision and ehash_r == cand_pipe_v2)
-        _legacy = not _has_decision and ehash_r == cand_pipe
+            _has_decision and not _has_ctx and ehash_r == cand_pipe_v2)
+        _legacy = not _has_decision and not _has_ctx and ehash_r == cand_pipe
         if not (_covers or _legacy):
-            if _has_decision and ehash_r == cand_pipe:
+            if _has_ctx and ehash_r in (cand_pipe, cand_pipe_v2):
+                errors.append(
+                    f"UNVERIFIED_EXECUTION_EVIDENCE: linha {idx} de '{log_p.name}' "
+                    "usa cadeia v2 (args/cwd/snapshot não autenticados) — "
+                    "regenere o exec_log apagando o arquivo e a âncora "
+                    "exec-tips correspondente."
+                )
+            elif _has_decision and ehash_r == cand_pipe:
                 # Registro escrito por produtor v1: campos de decisão
                 # presentes mas fora do hash — indistinguível de forjado.
                 # Recuperação: apagar exec_log + tip em exec-tips/ e
@@ -618,6 +634,7 @@ def _verify_log_chain_core(raw_lines: list[str], log_p: Path) -> tuple[list[str]
             "testes_descobertos": tests_r,
             "testes_passados": passed_r,
             "stdout_sha256": sha_r,
+            **{k: rec[k] for k in _CTX_FIELDS if k in rec},
         })
 
     # Âncora da ponta (F-13): a cadeia é consistente por construção até quando
@@ -728,6 +745,10 @@ def verify_exec_log(entries: list[dict], exec_log_path: Path) -> list[str]:
                     and vrec["testes_passados"] != e_passed:
                 continue
             if e_sha is not None and vrec["stdout_sha256"] != str(e_sha).strip():
+                continue
+            # r4-A: contexto declarado no ledger tem que ser o do registro
+            # autenticado — senão cwd/snapshot forjados só no ledger passam.
+            if any(k in entry and entry[k] != vrec.get(k) for k in _CTX_FIELDS):
                 continue
             matched = True
             # A7 (banca v12): consumo 1:1 — um registro do log não pode

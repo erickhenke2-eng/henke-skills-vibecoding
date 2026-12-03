@@ -250,5 +250,53 @@ class ForgedRunTests(unittest.TestCase):
         self.assertEqual(derived, "verified", reasons)
 
 
+class ReportFollowsVerifierTests(unittest.TestCase):
+    """r4-C (replay Argos): `henke report` derivava só de derive_run_outcome
+    e declarava `verified` numa run que `henke run verify` rejeita
+    (ANCHOR-SIDECAR-MISSING)."""
+
+    def _cli(self, env, *args):
+        import subprocess
+        return subprocess.run(
+            [sys.executable, str(repo_root / "henke" / "henke_cli.py"), *map(str, args)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            env=env, timeout=120)
+
+    @staticmethod
+    def _outcome_line(text):
+        return next((ln for ln in text.splitlines()
+                     if ln.startswith("- **Outcome:**")), "")
+
+    def test_report_never_verified_when_verify_rejects(self):
+        import os
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td, \
+                tempfile.TemporaryDirectory() as prof:
+            repo = Path(td)
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("HENKE_STATE_DIR", "HENKE_SECRET_DIR")}
+            env["APPDATA"] = prof
+            runs = repo / ".henke" / "runs"
+            runs.mkdir(parents=True)
+            (runs / "case.json").write_text(json.dumps({
+                "run_id": "case", "mode": "EXECUTAR", "outcome": "verified",
+                "mandatory_gates": ["hazard_scan"],
+                "gates": {"hazard_scan": {
+                    "exit_code": 0, "command": "fake", "evidence_file": "fake",
+                    "evidence_sha256": "a" * 64}}}), encoding="utf-8")
+            with patch.dict(os.environ, {"APPDATA": prof}):
+                ok_run = _run(repo, _core(repo))
+            for rid, path, want_ok in (("case", runs / "case.json", False),
+                                       ("r", ok_run, True)):
+                with self.subTest(run=rid):
+                    ver = self._cli(env, "run", "verify", path)
+                    rep = self._cli(env, "report", rid, "--repo", repo)
+                    self.assertEqual(rep.returncode, 0, rep.stderr[-400:])
+                    line = self._outcome_line(rep.stdout)
+                    self.assertEqual(ver.returncode, 0 if want_ok else 1,
+                                     ver.stderr[-400:])
+                    self.assertEqual("`verified`" in line, want_ok, line)
+
+
 if __name__ == "__main__":
     unittest.main()

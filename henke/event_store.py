@@ -60,6 +60,26 @@ def events_path(repo_root: Path | str) -> Path:
     return state_dir(Path(repo_root)) / "events.jsonl"
 
 
+def _canonical_state_key(repo_root: Path | str) -> str:
+    try:
+        from henke.state_paths import state_dir
+    except ImportError:
+        from state_paths import state_dir  # type: ignore[no-redef]
+    try:
+        return os.path.normcase(str(state_dir(Path(repo_root)).resolve()))
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ValueError(f"diretório de estado não pôde ser resolvido: {exc}") from exc
+
+
+def _default_state_key(repo_root: Path | str) -> str:
+    default = Path(repo_root).resolve() / ".henke"
+    return os.path.normcase(str(default.resolve()))
+
+
+def _uses_default_state(repo_root: Path | str) -> bool:
+    return _canonical_state_key(repo_root) == _default_state_key(repo_root)
+
+
 def _tip_path(repo_root: Path | str) -> Path:
     """Âncora local da ponta do events.jsonl — mesma família de
     exec-tips (fora do repo, chaveada por identidade de conteúdo do repo:
@@ -70,7 +90,14 @@ def _tip_path(repo_root: Path | str) -> Path:
     except ImportError:
         from run_state import _config_dir  # type: ignore[no-redef]
         from rs_custody import _repo_anchor_key  # type: ignore[no-redef]
-    return _config_dir() / "events-tips" / f"{_repo_anchor_key(repo_root)}.json"
+    if _uses_default_state(repo_root):
+        key = _repo_anchor_key(repo_root)
+    else:
+        binding = json.dumps(
+            [_repo_anchor_key(repo_root), _canonical_state_key(repo_root)],
+            separators=(",", ":"), ensure_ascii=False)
+        key = hashlib.sha256(binding.encode("utf-8")).hexdigest()[:32]
+    return _config_dir() / "events-tips" / f"{key}.json"
 
 
 def _tip_path_legacy(repo_root: Path | str) -> Path:
@@ -95,13 +122,14 @@ def _record_tip(repo_root: Path | str, tip: str) -> None:
     payload = {
         "repo": str(Path(repo_root).resolve()),
         "repo_identity": repo_identity(repo_root) if repo_identity else None,
+        "state_dir": _canonical_state_key(repo_root),
         "tip": tip,
         "updated_at": _now_iso(),
     }
     # F-06: dual-write — identidade serve cópias isoladas; caminho legado
     # mantém leitores antigos consistentes durante a migração.
     primary = _tip_path(repo_root)
-    legacy = _tip_path_legacy(repo_root)
+    legacy = _tip_path_legacy(repo_root) if _uses_default_state(repo_root) else primary
     primary.parent.mkdir(parents=True, exist_ok=True)
     _atomic_write_json(primary, payload)
     if legacy != primary:
@@ -115,7 +143,10 @@ def _record_tip(repo_root: Path | str, tip: str) -> None:
 
 
 def load_tip(repo_root: Path | str) -> str | None:
-    for p in (_tip_path(repo_root), _tip_path_legacy(repo_root)):
+    paths = [_tip_path(repo_root)]
+    if _uses_default_state(repo_root):
+        paths.append(_tip_path_legacy(repo_root))
+    for p in paths:
         if not p.is_file():
             continue
         try:

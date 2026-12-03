@@ -26,6 +26,7 @@ from pathlib import Path
 import os
 os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")  # CWD-poisoning (banca v10 A2)
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -366,21 +367,87 @@ def _spec_declared(spec: Path | None) -> set[str]:
         return set()
 
 
-def check_metaconfig(repo: Path | str, against: str, spec: Path | str | None = None) -> tuple[list[str], bool]:
-    """Retorna (mutações_não_autorizadas, requires_human_auth).
+def _run_snapshot(repo, against, spec_p, expected_hash, run_id):
+    if not run_id:
+        return {}
+    else:
+        from henke.rs_custody import load_anchor_sidecar
+        anchor = load_anchor_sidecar(run_id, repo_root=repo)
+        resolved = _git(repo, "rev-parse", "--verify", f"{against}^{{commit}}")
+        if (not isinstance(anchor, dict) or resolved.returncode != 0
+                or anchor.get("head_start") != resolved.stdout.strip()
+                or not isinstance(anchor.get("fields"), dict)
+                or not isinstance(anchor["fields"].get("ignored_start_hashes"), dict)):
+            raise RuntimeError("âncora da run ausente ou incompatível")
+        if anchor.get("spec_path"):
+            bound = (repo / anchor["spec_path"]).resolve()
+            if spec_p is None or spec_p.resolve() != bound or not expected_hash or expected_hash != anchor.get("spec_sha256"):
+                raise RuntimeError("spec ou hash diverge da âncora da run")
+        elif spec_p is not None:
+            raise RuntimeError("run não possui spec ancorada")
+        return anchor["fields"]["ignored_start_hashes"]
 
-    Audita staged (index, `git show :<rel>`) E worktree separadamente:
-    mutação em qualquer superfície conta."""
+
+def _bound_scope(spec_p, expected_hash):
+    if expected_hash:
+        if spec_p is None:
+            raise RuntimeError("hash informado sem spec")
+        try:
+            spec_text = _sd._decode_spec(spec_p.read_bytes())
+            if _sd._hash_spec_text(spec_text) != expected_hash:
+                raise RuntimeError("hash da spec diverge da âncora")
+            return set(_sd._parse_scope_text(spec_text))
+        except (OSError, UnicodeDecodeError) as exc:
+            raise RuntimeError(f"spec inacessível: {exc}") from exc
+    else:
+        return _spec_declared(spec_p)
+
+
+def _ignored_inventory(repo, run_id, snapshot):
+    ignored = _git(repo, "ls-files", "--others", "--ignored", "--exclude-standard", "-z") if run_id else None
+    if ignored is not None and ignored.returncode != 0:
+        raise RuntimeError("não foi possível enumerar arquivos ignorados")
+    paths = set(ignored.stdout.split("\0")) if ignored is not None else set()
+    removed = []
+    for rel, prior in snapshot.items():
+        if _is_protected(rel) and isinstance(prior, dict) and prior.get("sha256") and rel not in paths:
+            removed.append(f"[worktree:D] {rel}: metaconfig ignorado removido ou deixou de ser ignorado (METACONFIG-MUTATION)")
+    return paths, removed
+
+
+def _unchanged_ignored(repo, rel, snapshot):
+    prior = snapshot.get(rel)
+    target = repo / rel
+    try:
+        parents = [target, *target.relative_to(repo).parents]
+        safe = all(not (repo / p).is_symlink() and not getattr(repo / p, "is_junction", lambda: False)() for p in parents)
+        data = target.read_bytes() if safe and target.is_file() else None
+        return (data is not None and isinstance(prior, dict)
+                and len(data) == prior.get("size")
+                and hashlib.sha256(data).hexdigest() == prior.get("sha256"))
+    except (OSError, ValueError):
+        return False
+
+
+def _ignored_entry_unchanged(repo, status, surface, rel, ignored_paths, snapshot):
+    return (surface == "worktree" and status == "A" and rel in ignored_paths
+            and _unchanged_ignored(repo, rel, snapshot))
+
+
+def check_metaconfig(repo: Path | str, against: str, spec: Path | str | None = None,
+                     expected_hash: str | None = None, run_id: str | None = None) -> tuple[list[str], bool]:
+    """Audita staged e worktree separadamente; retorna mutações e autorização."""
     repo = Path(repo)
     spec_p = Path(spec) if spec else None
-    declared = _spec_declared(spec_p)
+    snapshot = _run_snapshot(repo, against, spec_p, expected_hash, run_id)
+    declared = _bound_scope(spec_p, expected_hash)
     declared_list = list(declared)
 
     changed, err = _changed_protected_files(repo, against)
     if changed is None:
         raise RuntimeError(f"metaconfig_diff: não foi possível diff contra '{against}': {err}")
 
-    mutations: list[str] = []
+    ignored_paths, mutations = _ignored_inventory(repo, run_id, snapshot)
     invalid_baseline = False
     try:
         baseline = _sd.read_gate_baseline(repo)
@@ -394,6 +461,8 @@ def check_metaconfig(repo: Path | str, against: str, spec: Path | str | None = N
             if invalid_baseline or (baseline and surface == "worktree" and status == "A"):
                 continue
         elif rel_n in declared or (declared_list and _sd.is_path_in_scope(rel_n, declared_list)):
+            continue
+        if _ignored_entry_unchanged(repo, status, surface, rel_n, ignored_paths, snapshot):
             continue
         if status.startswith("A"):
             mutations.append(f"[{surface}:A] {rel_n}: metaconfig alterado sem autorização na spec (METACONFIG-MUTATION)")
@@ -423,6 +492,8 @@ def main() -> int:
     ap.add_argument("--repo", type=str, required=True)
     ap.add_argument("--against", type=str, required=True, help="ref git de comparação (ex.: HEAD, main)")
     ap.add_argument("--spec", type=str, default=None, help="spec cujo '## 4. Escopo Declarado' autoriza arquivos")
+    ap.add_argument("--expected-hash", default=None, help="hash da spec vinculada à run")
+    ap.add_argument("--run-id", default=None, help="run cuja âncora local vincula spec e arquivos ignorados")
     ap.add_argument("--json", action="store_true")
     try:
         args = ap.parse_args()
@@ -443,7 +514,7 @@ def main() -> int:
         print(f"ERRO: --against '{against}' não resolve para um commit", file=sys.stderr)
         return 2
     try:
-        mutations, requires_auth = check_metaconfig(repo, against, args.spec)
+        mutations, requires_auth = check_metaconfig(repo, against, args.spec, args.expected_hash, args.run_id)
     except RuntimeError as exc:
         print(f"ERRO: {exc}", file=sys.stderr)
         return 2
