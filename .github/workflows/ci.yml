@@ -13,7 +13,7 @@ jobs:
   validate:
     name: Validação de Integridade, Portões & Canários
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -49,35 +49,31 @@ jobs:
       - name: Provar regressões da banca 2 (Linux/Windows)
         run: python -m unittest tests.test_adversarial_round2 -v
 
-      - name: Executar Bateria Completa de Testes Unitários (sob coverage)
+      - name: Executar Bateria Completa de Testes Unitários (sob coverage_ci com proveniência SHA-256 e pisos 85%)
         shell: bash
         run: |
-          # banca-v18 (rev C-2): --include só FILTRA — módulo henke/* nunca
-          # importado sumia do denominador (portão cego a 0% real). --source
-          # ativa o scan da árvore e conta arquivos não-tocados.
-          # Efeito colateral honesto: módulos exercitados só VIA SUBPROCESSO
-          # (validate_skills, fence_check, ratchet, crap_score, tornado_scan)
-          # mediriam 0% falso. Solução: coverage de subprocesso — .pth em
-          # site-packages chama process_startup() quando COVERAGE_PROCESS_START
-          # está setada; data_file absoluto em temp (subprocesso pode ter cwd
-          # diferente) e parallel=true gera um arquivo por processo.
-          COVDIR=$(python -c "import tempfile; print(tempfile.mkdtemp())")
-          COVRC="$COVDIR/henke.coveragerc"
-          COVDATA="$COVDIR/henke_cov"
-          REPO_H=$(python -c "import os; print(os.path.abspath('henke'))")
-          PURELIB=$(python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])")
-          printf 'import os; os.getenv("COVERAGE_PROCESS_START") and __import__("coverage").process_startup()\n' > "$PURELIB/zz_henke_subprocess_cov.pth"
-          # Testes rodam copias temporarias de henke/ — [paths] mapeia qualquer
-          # */henke para o modulo canonico do repo (mesma copia, mesma cobertura).
-          # ignore_errors: copias em temp ja deletadas no report nao quebram o passo.
-          printf '[run]\nsource = henke\nparallel = true\ndata_file = %s\n\n[paths]\nsource = %s */henke *\\henke\n\n[report]\nignore_errors = true\n' "$COVDATA" "$REPO_H" > "$COVRC"
-          export COVERAGE_PROCESS_START="$COVRC"
-          python -m coverage run --rcfile="$COVRC" -m unittest discover -s tests -p "test_*.py"
-          python -m coverage combine --rcfile="$COVRC"
-          # BANCA-C5: --fail-under transforma medição em portão (era cosmético);
-          # 60% = ratchet honesto do baseline medido (~63%), sobe conforme
-          # cobertura cresce.
-          python -m coverage report --rcfile="$COVRC" -m --skip-empty --fail-under=60
+          # QUAL-06: substitui o mapeamento manual sem verificação de hash por
+          # evals/coverage_ci.py, preservando --fail-under=60 global sobre o
+          # denominador integral de henke/ e ativando proveniência criptográfica
+          # SHA-256 + marshal por fragmento e pisos de 85% por arquivo crítico.
+          COV_VENV="$RUNNER_TEMP/henke-cov-venv"
+          COV_STATE="$RUNNER_TEMP/henke-cov-state"
+          python -m venv --system-site-packages --without-pip "$COV_VENV"
+          if [ -x "$COV_VENV/bin/python" ]; then
+            COV_BIN="$COV_VENV/bin"
+          elif command -v cygpath >/dev/null 2>&1; then
+            COV_BIN="$(cygpath -u "$COV_VENV/Scripts")"
+          else
+            COV_BIN="$COV_VENV/Scripts"
+          fi
+          export PATH="$COV_BIN:$PATH"
+          HENKE_STATE_DIR="$COV_STATE" PYTHONDONTWRITEBYTECODE=1 \
+            python evals/coverage_ci.py --repo . --out "$RUNNER_TEMP/henke-cov"
+          python henke/audit_ledger.py \
+            --ledger "$COV_STATE/LEDGER.json" \
+            "--require-exec-log" \
+            --repo . \
+            --state-dir "$COV_STATE"
 
       - name: Executar Bateria de Canários Adversariais (Evals)
         run: python evals/canaries.py
