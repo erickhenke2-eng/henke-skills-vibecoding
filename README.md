@@ -192,66 +192,138 @@ A eficácia da Suíte Henke é testada contra um corpus físico de **defeitos re
 
 ---
 
-## ⚡ Como Instalar (1 Comando)
+## ⚡ Instalação, Atualização e Operação Oficial
 
-### Windows (PowerShell):
+> **Guia operacional completo:** consulte [`docs/USO_OFICIAL_E_OPERACAO.md`](./docs/USO_OFICIAL_E_OPERACAO.md) para o manual detalhado de referência, [`VERSIONING.md`](./VERSIONING.md) / [`RELEASE_POLICY.md`](./RELEASE_POLICY.md) para a governança SemVer 2.0.0 e [`docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md`](./docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md) para o inventário auditado de dívida técnica.
+
+### 1. Instalação Oficial (CLI `henke` + 61 Macro-Skills)
+
+**Windows (PowerShell):**
 ```powershell
 git clone https://github.com/erickhenke2-eng/henke-skills-vibecoding.git
-cd henke-skills-vibecoding
-python -m pip install -r requirements.txt
-powershell -ExecutionPolicy Bypass -File .\install.ps1
+Set-Location .\henke-skills-vibecoding
+pipx install .                                              # ou: python -m pip install .
+powershell -ExecutionPolicy Bypass -File .\install.ps1      # ou: python -B -m henke.install_skills
+henke doctor --json
 ```
 
-### Linux / macOS (Bash):
+**Linux / macOS (Bash):**
 ```bash
 git clone https://github.com/erickhenke2-eng/henke-skills-vibecoding.git
 cd henke-skills-vibecoding
-python3 -m pip install -r requirements.txt
-chmod +x install.sh && ./install.sh
-```
-
-### Alternativa via `pipx` / `pip` (CLI `henke` direto no PATH):
-```bash
-cd henke-skills-vibecoding
-pipx install .        # ou: python -m pip install .
-henke doctor          # entrypoint [project.scripts] -> henke.henke_cli:main
+pipx install .                                              # ou: python3 -m pip install .
+chmod +x install.sh && ./install.sh                         # ou: python3 -B -m henke.install_skills
+henke doctor --json
 ```
 
 > **O que o instalador faz:**  
-> Ele valida a estrutura de todas as 61 skills, instala os scripts, o `docs/designs/TEMPLATE.md`, os wrappers `bin/henke` (sh) e `bin/henke.cmd` (Windows) e os portões mecânicos em `henke/`, publicando atomicamente nos 4 diretórios canônicos de agentes:
+> `install.ps1` / `install.sh` / `python -m henke.install_skills` valida todas as 61 skills, o `docs/designs/TEMPLATE.md`, os wrappers `bin/henke` e `bin/henke.cmd` e os portões mecânicos em `henke/`, publicando atomicamente com manifesto SHA-256 (`.henke-manifest.json`) nos 4 diretórios canônicos de agentes:
 > - `~/.gemini/config/skills` (Google Antigravity e Gemini CLI)
 > - `~/.claude/skills` (Anthropic Claude Code)
 > - `~/.agents/skills` (OpenAI Codex / Padrão Aberto)
 > - `~/.gemini/skills` (Mirror de Compatibilidade)
 >
-> Os wrappers ficam em `<destino>/bin/` e resolvem `<destino>/henke/henke_cli.py` automaticamente. **Ao final, o instalador imprime a instrução de PATH** — adicione um dos diretórios `bin/` listados ao `PATH` para chamar `henke` de qualquer lugar (ou use a alternativa `pipx install .` acima, que registra o entrypoint automaticamente).
+> Use `-DryRun` (PowerShell) ou `--dry-run` (Bash / `henke.install_skills`) para simular sem escrever, e `-UserRoot` / `--user-root` para sandboxes isolados.
 
 ---
 
-## Ativar o bootstrap em um projeto
+### 2. Atualização da Suíte e Sincronização de Entrypoints
 
-Execute com a CLI desta versão e informe a raiz Git do projeto em `--repo`. O `henke init` registra exclusões locais do Git para `.henke/gate-baseline.json` e `.henke/session_ack.json`. O `.gitignore` do projeto é preservado. Em projetos com uma política existente, inclua `"enforce_bootstrap": true` no objeto de `.henke/POLICY.json`.
+**Windows (PowerShell):**
+```powershell
+Set-Location .\henke-skills-vibecoding
+git pull --ff-only
+pipx install --force .                                      # ou: python -m pip install --upgrade .
+powershell -ExecutionPolicy Bypass -File .\install.ps1      # ou: python -B -m henke.install_skills
+henke sync-agents --repo "E:\Projetos\meu-app"
+```
 
-```text
-henke install-hook --repo "<projeto>"
+**Linux / macOS (Bash):**
+```bash
+cd henke-skills-vibecoding
+git pull --ff-only
+pipx install --force .                                      # ou: python3 -m pip install --upgrade .
+./install.sh                                                # ou: python3 -B -m henke.install_skills
+henke sync-agents --repo "/home/dev/meu-app"
+```
+
+---
+
+### 3. Ativação da Governança em um Projeto
+
+Execute na raiz Git do projeto consumidor. O `henke init` registra exclusões locais em `.git/info/exclude` para `.henke/gate-baseline.json` e `.henke/session_ack.json` (preservando o `.gitignore` do projeto), cria `.henke/POLICY.json` com `"enforce_bootstrap": true`, sincroniza os 7 entrypoints de agentes (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`, `.cursor/rules/henke-protocolo.mdc`, `.windsurfrules`, `.kiro/steering/henke-protocolo.md`) e captura o baseline Git inicial:
+
+```bash
 henke init --repo "<projeto>"
+henke setup "<projeto>"
 henke sync-agents --repo "<projeto>" --check
+henke install-hook --repo "<projeto>"
 ```
 
-Leia as instruções do projeto e use o modo devolvido por `henke route "<pedido>" --repo "<projeto>"` no recibo da sessão.
+O hook `pre-commit` instalado por `henke install-hook` exige modo `EXECUTAR`, recusa índices alternativos externos / commits parciais por caminho e executa `henke check --staged --no-cache --full`. Para recapturar intencionalmente uma baseline antiga, revise o estado do Git e rode `henke gate custody baseline --force`.
 
-Se o executor fornecer `HENKE_AGENT`, use o mesmo valor em `--agent`. Sem essa variável, o portão usa o último recibo válido do checkout. O pre-commit exige `EXECUTAR` e verifica o conteúdo dos documentos de protocolo presentes no índice.
+---
 
-O hook verifica o índice efetivo de `git add` seguido de `git commit` e de `git commit --all`. O hook recusa índices alternativos externos e commits seletivos por caminho.
+### 4. Diagnóstico, Custódia e Higiene
 
-Uma baseline canônica antiga precisa de recaptura explícita. Revise o estado do Git e use `henke gate custody baseline --force` na raiz apenas quando decidir substituir a referência anterior.
-
-```text
-henke ack --repo "<projeto>" --agent "<agente>" --mode "<modo>"
-henke check --repo "<projeto>" --full
+```bash
+henke doctor --repo "<projeto>" --json                      # Verifica Python, Git, 17 portões e 61 skills
+henke status --repo "<projeto>" --json                      # Lista runs com outcome derivado mecanicamente
+henke clean --repo "<projeto>"                              # Faxina segura (dry-run padrão; --execute move p/ quarentena)
+henke session gc --workspace "<projeto>"                    # Reapa sentinels expirados e diretórios efêmeros vencidos
+henke audit-copy --repo "<projeto>" --out "<dir_externo>"   # Cópia congelada isolada com manifesto tree_sha256
+henke ledger reset --repo "<projeto>" --reason "<motivo>"   # Reinicia LEDGER/exec_log com trilha auditada em events.jsonl
 ```
 
-## 🧪 Como Rodar os Testes e o Benchmark Localmente
+---
+
+### 5. Utilização Cotidiana nos Modos `ANALISAR`, `PLANEJAR` e `EXECUTAR`
+
+#### Modo `ANALISAR` (Investigação e Auditoria — Escrita-Zero no Repo Auditado)
+
+**Windows (PowerShell):**
+```powershell
+$env:HENKE_MODE = "ANALISAR"
+$env:HENKE_STATE_DIR = "E:\Temp\henke-audit-state"
+henke route "audita a segurança do projeto" --repo "E:\Projetos\meu-app" --json
+henke exec --mode ANALISAR --repo "E:\Projetos\meu-app" -- python -B -m unittest discover -s tests -v
+henke gate ledger --ledger "E:\Temp\henke-audit-state\LEDGER.json" --exec-log "E:\Temp\henke-audit-state\exec_log.jsonl" --state-dir "E:\Temp\henke-audit-state" --repo "E:\Projetos\meu-app" --require-exec-log
+```
+
+**Linux / macOS (Bash):**
+```bash
+export HENKE_MODE="ANALISAR" HENKE_STATE_DIR="/tmp/henke-audit-state"
+henke route "audita a segurança do projeto" --repo "/home/dev/meu-app" --json
+henke exec --mode ANALISAR --repo "/home/dev/meu-app" -- python3 -B -m unittest discover -s tests -v
+henke gate ledger --ledger "/tmp/henke-audit-state/LEDGER.json" --exec-log "/tmp/henke-audit-state/exec_log.jsonl" --state-dir "/tmp/henke-audit-state" --repo "/home/dev/meu-app" --require-exec-log
+```
+
+#### Modo `PLANEJAR` (Concepção e Spec Congelada em `docs/designs/`)
+
+```bash
+henke route "planeja a arquitetura do módulo X" --repo "<projeto>" --json
+henke ack --repo "<projeto>" --agent arquiteto --mode PLANEJAR
+# Edite docs/designs/<feature>.md declarando "## 4. Escopo Declarado" e "## 5. Pontes de Contrato"
+henke gate fence --repo "<projeto>"
+```
+
+#### Modo `EXECUTAR` (Construção Cirúrgica, Prova Física e Relatório)
+
+```bash
+henke route "implementa a feature X conforme a spec" --repo "<projeto>" --json
+henke ack --repo "<projeto>" --agent construtor --mode EXECUTAR
+henke run init --repo "<projeto>" --run-id run-01 --mode EXECUTAR --archetype CARPINTEIRO --spec docs/designs/feature-x.md
+# Edite exclusivamente os arquivos listados em ## 4. Escopo Declarado
+henke exec --repo "<projeto>" -- python -B -m unittest discover -s tests -v
+henke check --repo "<projeto>" --spec docs/designs/feature-x.md --record-run run-01 --no-cache --full
+henke run verify "<projeto>/.henke/runs/run-01.json" --json
+henke report run-01 --repo "<projeto>"
+henke report-html --repo "<projeto>" --out "<projeto>/.henke/report.html"
+```
+
+---
+
+## 🧪 Como Rodar os Testes e o Benchmark da Suíte Localmente
 
 Para provar a robustez dos portões mecânicos na sua máquina:
 
