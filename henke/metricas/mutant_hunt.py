@@ -313,8 +313,8 @@ def _private_frame_key():
         _type=type, _frame_type=types.FrameType, _plain=plain, _normcase=os.path.normcase))
 
 
-def _worker(queue, replies, ready, sealed, complete_id, key_path, receipt, expected, controls,
-            open_file=open, remove=os.unlink, write=os.write, close_fd=os.close, open_fd=os.open,
+def _worker(queue, replies, ready, key_path, receipt, expected, controls,
+            open_file=open, remove=os.unlink, write=os.write, open_fd=os.open,
             mac=hashlib.blake2b, ident=id,
             encode=json.encoder.encode_basestring_ascii, dict_get=dict.get,
             exit_now=os._exit, error_type=BaseException):
@@ -324,15 +324,13 @@ def _worker(queue, replies, ready, sealed, complete_id, key_path, receipt, expec
     remove(key_path)
     fd = open_fd(receipt, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     get, put = queue.get, replies.put
-    release_seal = sealed.release
     pinned = []
     ready.release()
     try:
         while key:
             item = get()
             pinned.append(item)
-            item_id = ident(item)
-            payload, next_key = controls.get(item_id, (None, key))
+            payload, next_key = controls.get(ident(item), (None, key))
             prefix = expected.get(frame_key(item))
             if prefix is not None:
                 payload = (prefix + encode(dict_get(item.f_globals, '__name__')) + '}').encode()
@@ -340,11 +338,7 @@ def _worker(queue, replies, ready, sealed, complete_id, key_path, receipt, expec
                 line = payload.hex() + '\t' + mac(payload, key=key, digest_size=32).hexdigest() + '\n'
                 write(fd, line.encode())
             key = next_key
-            if not key:
-                close_fd(fd)
-                if item_id == complete_id:
-                    release_seal()
-            put(item_id)
+            put(ident(item))
     except error_type:
         exit_now(88)
 
@@ -361,18 +355,17 @@ def _profile(frame, event, arg, native_audit=sys.audit):
         native_audit('henke.mutation.frame', frame)
 
 
-def _install_guard(queue, violation, sealed, exit_now=os._exit):
+def _install_guard(queue, violation, exit_now=os._exit):
     forbidden = frozenset(('gc.get_objects', 'gc.get_referrers', 'gc.get_referents',
                            'sys._current_frames', 'sys._current_exceptions',
                            'sys.addaudithook', 'sys.setprofile', 'sys.settrace'))
     put = queue.put
-    is_sealed = sealed.locked
 
     def guard(event, args):
-        if is_sealed() and event in forbidden:
+        if event in forbidden:
             put(violation)
             exit_now(89)
-        if is_sealed() and event == 'henke.mutation.frame':
+        if event == 'henke.mutation.frame':
             put(args[0])
 
     sys.setprofile(_profile)
@@ -394,17 +387,14 @@ def _expected_code(configuration):
 def _start_attestor(configuration):
     queue, replies = _queue.SimpleQueue(), _queue.SimpleQueue()
     complete, violation = object(), object()
-    sealed = _thread.allocate_lock()
-    sealed.acquire()
     expected = _expected_code(configuration)
     controls = types.MappingProxyType({id(complete): (b'{"kind":"complete"}', b''),
                                        id(violation): (b'{"kind":"violation"}', b'')})
     ready = _thread.allocate_lock()
     ready.acquire()
-    _install_guard(queue, violation, sealed)
-    _thread.start_new_thread(_worker_entry, ((queue, replies, ready, sealed, id(complete),
-                                             configuration['key'], configuration['receipt'],
-                                             expected, controls),))
+    _install_guard(queue, violation)
+    _thread.start_new_thread(_worker_entry, ((queue, replies, ready, configuration['key'],
+                                             configuration['receipt'], expected, controls),))
     ready.acquire()
     return queue.put, replies.get, complete
 
@@ -571,7 +561,7 @@ def _read_proof(receipt: Path, key: bytes, target: Path, mutant_path: Path, expe
 def _attested_child_env(cwd: Path) -> dict:
     return {
         k: v for k, v in _git_env(cwd).items()
-        if k.upper()[:9] != "COVERAGE_"
+        if k.upper()[:9] != "COVERAGE_" and k.upper()[:9] != "COV_CORE_"
     }
 
 

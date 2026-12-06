@@ -3,7 +3,7 @@
   "metadata": {
     "root": ".",
     "profile": "standard",
-    "tree_hash": "d3af6112ad5c3cdf70ccd455987ebe5cf30d789f1130bd3a87e2027368b64fca",
+    "tree_hash": "019c00c0d4254c1b759ebdbc837fdf859ddfa1ccf9b33d171a9ab205f0bc50fe",
     "total_units": 81,
     "run_status": "completed"
   },
@@ -1289,8 +1289,8 @@
     {
       "unit_id": "unit:henke/metricas/mutant_hunt.py",
       "path": "henke/metricas/mutant_hunt.py",
-      "sha256": "5808b8c0a1874c56e6462e8943bcacfe835f85c366060a2a1972a31c57c9ab33",
-      "lines": 1025,
+      "sha256": "608d6f9e0e61eb37b5b8a8db94cd076e688cc7e979ec17298388a930323609da",
+      "lines": 1015,
       "priority": "high",
       "risk_score": 23,
       "risk_signals": {

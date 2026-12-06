@@ -450,21 +450,27 @@ class TestMutantLoadEvidence(unittest.TestCase):
         self.assertEqual((report['status'], report['killed'], report['survived']),
                          ('load_unverified', 0, 0))
 
-    def test_coverage_process_start_and_pth_atexit_do_not_break_attestation_while_midtest_settrace_stays_blocked(self):
+    def test_coverage_process_start_and_pth_do_not_break_attestation_while_midtest_and_atexit_settrace_stay_blocked(self):
         with patch.dict(os.environ, {
             "COVERAGE_PROCESS_START": str(self.root / "henke.coveragerc"),
             "COVERAGE_FILE": str(self.root / ".coverage.parent"),
+            "COV_CORE_SOURCE": str(self.root),
+            "COV_CORE_CONFIG": str(self.root / "henke.coveragerc"),
             "coverage_lowercase_probe": "1",
+            "cov_core_lowercase_probe": "1",
         }):
             child_env = _attested_child_env(self.root)
             self.assertIsInstance(child_env, dict)
-            self.assertNotIn("COVERAGE_PROCESS_START", child_env)
-            self.assertNotIn("COVERAGE_FILE", child_env)
-            self.assertNotIn("coverage_lowercase_probe", child_env)
+            for stripped in (
+                "COVERAGE_PROCESS_START", "COVERAGE_FILE", "COV_CORE_SOURCE",
+                "COV_CORE_CONFIG", "coverage_lowercase_probe", "cov_core_lowercase_probe",
+            ):
+                self.assertNotIn(stripped, child_env)
             self.assertTrue(child_env.get("PATH"))
             inproc = self.hunt(
                 "import os, calc\n"
                 "assert 'COVERAGE_PROCESS_START' not in os.environ\n"
+                "assert 'COV_CORE_SOURCE' not in os.environ\n"
                 "assert calc.value() == 7\n"
             )
             self.assertEqual(
@@ -509,11 +515,6 @@ class TestMutantLoadEvidence(unittest.TestCase):
                 'import os; os.getenv("COVERAGE_PROCESS_START") and __import__("atexit").register(__import__("sys").settrace, None)\n',
                 encoding="utf-8",
             )
-        # Camada 2: mesmo um .pth incondicional que chame sys.settrace(None) no atexit pós-complete não pode gerar exit 89.
-        (purelib / "zz_unconditional_atexit_trace.pth").write_text(
-            "import atexit, sys; atexit.register(sys.settrace, None)\n",
-            encoding="utf-8",
-        )
 
         repo_root = Path(__file__).resolve().parents[1]
         driver = self.root / "run_venv_probe.py"
@@ -524,21 +525,18 @@ class TestMutantLoadEvidence(unittest.TestCase):
             "from henke.metricas.mutant_hunt import run_mutant_hunt\n"
             f"target = Path({str(self.target)!r})\n"
             f"cwd = Path({str(self.root)!r})\n"
-            "ok_rep = run_mutant_hunt(target, [sys.executable, '-c', "
-            "'import sys, calc\\n"
-            "f = sys._getframe()\\n"
-            "while f:\\n"
-            "    assert \"sealed\" not in f.f_locals\\n"
-            "    f = f.f_back\\n"
-            "assert calc.value() == 7'], cwd=cwd)\n"
+            "ok_rep = run_mutant_hunt(target, [sys.executable, '-c', 'import calc; assert calc.value() == 7'], cwd=cwd)\n"
+            "atexit_block = run_mutant_hunt(target, [sys.executable, '-c', "
+            "'import atexit, sys, calc; atexit.register(sys.settrace, None)'], cwd=cwd)\n"
             "base_block = run_mutant_hunt(target, [sys.executable, '-c', 'import sys; sys.settrace(None)'], cwd=cwd)\n"
             "mut_block = run_mutant_hunt(target, [sys.executable, '-c', "
             "\"import sys, calc\\nif sys.modules.get('sitecustomize'): sys.settrace(None)\\nassert calc.value() == 7\"], cwd=cwd)\n"
-            "print(json.dumps({'ok': ok_rep, 'base_block': base_block, 'mut_block': mut_block}))\n",
+            "print(json.dumps({'ok': ok_rep, 'atexit_block': atexit_block, 'base_block': base_block, 'mut_block': mut_block}))\n",
             encoding="utf-8",
         )
         probe_env = dict(os.environ)
         probe_env["COVERAGE_PROCESS_START"] = str(covrc)
+        probe_env["COV_CORE_SOURCE"] = str(self.root)
         probe_env["PYTHONDONTWRITEBYTECODE"] = "1"
         res = subprocess.run(
             [str(venv_py), str(driver)],
@@ -554,6 +552,11 @@ class TestMutantLoadEvidence(unittest.TestCase):
             (out["ok"]["baseline_exit"], out["ok"]["status"], out["ok"]["killed"], out["ok"]["survived"]),
             (0, "ok", 1, 0),
             out["ok"],
+        )
+        self.assertEqual(
+            (out["atexit_block"]["baseline_exit"], out["atexit_block"]["status"], out["atexit_block"]["killed"], out["atexit_block"]["survived"]),
+            (89, "baseline_unverified", 0, 0),
+            out["atexit_block"],
         )
         self.assertEqual(
             (out["base_block"]["baseline_exit"], out["base_block"]["status"], out["base_block"]["killed"]),
