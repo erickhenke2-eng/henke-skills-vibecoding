@@ -59,6 +59,7 @@ SKILL_MANIFEST: tuple[str, ...] = (
     "henke-prepara",
     "henke-refactor-duplicado",
     "henke-refactor-nomes",
+    "henke-refactor-perf",
     "henke-skills",
     "henke-test-mutantes",
     "henke-ui-antislop",

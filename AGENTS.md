@@ -16,7 +16,7 @@ O cumprimento das diretrizes abaixo é **obrigatório e verificado mecanicamente
 
 ---
 
-## 1. Princípios Fundamentais (PROTOCOLO v5.0 — 61 Skills)
+## 1. Princípios Fundamentais (PROTOCOLO v5.0 — 62 Skills)
 
 1. **A Regra dos Dois Agentes (Elefante vs. Peixinho Dourado & Banca Adversarial):**
    - Nunca use o mesmo agente para implementar código e se auto-aprovar no mesmo prompt.
@@ -63,7 +63,7 @@ Ao receber uma tarefa, assuma a postura do arquétipo correto:
   - Siga a cadeia do sink até o source com prova física de `file:line`.
   - Nunca atribua severidade a hipóteses não comprovadas (`needs_validation` é estritamente proibido de ter `severity`).
 * **`CARPINTEIRO` (Construção Cirúrgica, Contratos, LLMs & Observabilidade):**
-  - Aplique a menor alteração suficiente (Minimal Diff) (`henke-code-cirurgico`, `henke-code-contratos`, `henke-code-llm`, `henke-ops-observa`).
+  - Aplique a menor alteração suficiente (Minimal Diff) (`henke-code-cirurgico`, `henke-code-contratos`, `henke-code-llm`, `henke-refactor-perf`, `henke-ops-observa`).
   - Feche contratos entre todas as pontas (Frontend $\leftrightarrow$ Preload $\leftrightarrow$ Backend $\leftrightarrow$ Banco de Dados $\leftrightarrow$ Saída estruturada de LLM).
   - Nunca esqueça canais literais de IPC, rotas HTTP (`ROUTE:METHOD`) ou exports/imports declarados (`contract_closure.py`).
 * **`ESTADISTA` (Planejamento de Longo Prazo):**
@@ -92,8 +92,9 @@ python henke/metricas/hazard_scan.py .
 python henke/metricas/assertless_scan.py <diretório_de_testes>
 python henke/metricas/a11y_scan.py .
 
-# 4. Testes de mutação cirúrgica no diff (caça a testes fracos)
+# 4. Testes de mutação cirúrgica no diff e verificação diferencial de performance
 python henke/metricas/mutant_hunt.py --target <arquivo.py> --diff --min-kill-rate 80 --test-cmd "<cmd_teste>"
+python henke/metricas/perf_verify.py --baseline <orig.py::fn> --candidate <novo.py::fn> --cases $TEMP/cases.json --rounds 5
 
 # 5. Verificação de deriva de escopo (exige spec aprovada)
 python henke/spec_drift.py --repo . --spec docs/designs/<sua-feature>.md

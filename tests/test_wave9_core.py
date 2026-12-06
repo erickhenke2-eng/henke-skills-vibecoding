@@ -483,7 +483,7 @@ class TestWave9Router(unittest.TestCase):
 
 class TestWave9Manifest(unittest.TestCase):
     def test_manifest_count_disk_and_install_inventory(self):
-        self.assertEqual(expected_skill_count(), 61)
+        self.assertEqual(expected_skill_count(), 62)
         disk = {p.parent.name for p in ROOT.glob("henke-*/SKILL.md")}
         self.assertEqual(disk, set(SKILL_MANIFEST))
         rels = {p.as_posix() for p in inventory(ROOT)}

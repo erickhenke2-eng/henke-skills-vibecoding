@@ -122,17 +122,18 @@ def _compute_static_sccs(henke_dir: Path) -> tuple[int, list[list[str]]]:
 
 
 class TestAcyclicKernelAndGateRegistry(unittest.TestCase):
-    """§2.1 — Grafo estático de importações com SCC = 0 e registro único de 17 portões."""
+    """§2.1 — Grafo estático de importações com SCC = 0 e registro único de 18 portões."""
 
     def test_static_import_graph_has_zero_scc(self):
         mod_count, sccs = _compute_static_sccs(REPO_ROOT / "henke")
         self.assertGreaterEqual(mod_count, 50)
         self.assertEqual(sccs, [], f"Ciclos estáticos detectados em henke/: {sccs}")
 
-    def test_gate_registry_exposes_17_gates_including_tornado_and_mode_gates(self):
-        self.assertEqual(len(gate_registry.GATES), 17)
-        self.assertEqual(len(gate_registry.GATE_MAP), 17)
+    def test_gate_registry_exposes_18_gates_including_tornado_perf_verify_and_mode_gates(self):
+        self.assertEqual(len(gate_registry.GATES), 18)
+        self.assertEqual(len(gate_registry.GATE_MAP), 18)
         self.assertIn("tornado", gate_registry.GATE_MAP)
+        self.assertIn("perf_verify", gate_registry.GATE_MAP)
         self.assertTrue(gate_registry.GATE_MAP["tornado"].is_file())
         for name, path in gate_registry.GATE_MAP.items():
             self.assertTrue(path.is_file(), f"Portão ausente no disco: {name} -> {path}")
@@ -968,7 +969,7 @@ class TestRouterPlainNormAuditPrecedenceAndPackaging(unittest.TestCase):
         with contextlib.redirect_stdout(buf):
             rc = validate_skills.main([])
         self.assertEqual(rc, 0, buf.getvalue())
-        self.assertIn("61 skills", buf.getvalue())
+        self.assertIn("62 skills", buf.getvalue())
 
         with tempfile.TemporaryDirectory() as td:
             uni_root = Path(td) / "usuário_α_李"

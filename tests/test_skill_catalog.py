@@ -35,8 +35,8 @@ def _description(frontmatter: str) -> str:
 
 
 class TestSkillCatalog(unittest.TestCase):
-    def test_manifest_disk_and_package_are_the_same_61(self):
-        self.assertEqual(len(SKILL_MANIFEST), 61)
+    def test_manifest_disk_and_package_are_the_same_62(self):
+        self.assertEqual(len(SKILL_MANIFEST), 62)
         self.assertEqual(disk_skill_names(ROOT), set(SKILL_MANIFEST))
         targets = _package_data()
         packaged = {key.removeprefix("henke_data/") for key in targets if key.startswith("henke_data/henke-")}
@@ -44,7 +44,7 @@ class TestSkillCatalog(unittest.TestCase):
 
     def test_readme_catalog_matches_each_frontmatter_description(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        catalog = readme.split("## 🧭 O Catálogo das 61 Macro-Skills", 1)[1]
+        catalog = readme.split("## 🧭 O Catálogo das 62 Macro-Skills", 1)[1]
         rows = dict(re.findall(r"(?m)^\* \[`(henke-[a-z0-9-]+)`\]\([^\n]+?\): (.+)$", catalog))
         self.assertEqual(set(rows), set(SKILL_MANIFEST))
         for name in SKILL_MANIFEST:
@@ -62,11 +62,11 @@ class TestSkillCatalog(unittest.TestCase):
         for rel in paths:
             with self.subTest(path=rel):
                 text = (ROOT / rel).read_text(encoding="utf-8")
-                self.assertIsNone(re.search(r"(?i)\b(?:53|58)\s+(?:macro-)?skills\b", text), rel)
+                self.assertIsNone(re.search(r"(?i)\b(?:53|58|61)\s+(?:macro-)?skills\b", text), rel)
                 self.assertFalse("0..3" in text, rel)
                 self.assertFalse("1 a 3 skills" in text, rel)
         protocol = (ROOT / "PROTOCOLO.md").read_text(encoding="utf-8").split("## Emendas", 1)[0]
-        self.assertNotRegex(protocol, r"(?i)\b(?:53|58)\s+(?:macro-)?skills\b")
+        self.assertNotRegex(protocol, r"(?i)\b(?:53|58|61)\s+(?:macro-)?skills\b")
 
     def test_demolab_attribution_and_license_are_packaged(self):
         skill = ROOT / "henke-ui-antislop"
