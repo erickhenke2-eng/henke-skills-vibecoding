@@ -10,6 +10,7 @@ import io
 import json
 import os
 from pathlib import Path
+import posixpath
 import shutil
 import subprocess
 import sys
@@ -482,12 +483,21 @@ class TestLedgerAntiStalePassAndAnalisarCustody(unittest.TestCase):
 
         self.assertEqual(
             audit_ledger._record_canon_key({"argv_resolvido": ["C:\\Py\\python.exe", "-m", "unittest"], "cwd": "C:\\Repo"}),
-            ("argv", ("c:\\py\\python.exe", "-m", "unittest"), "c:\\repo"),
+            ("argv", (os.path.normcase("C:\\Py\\python.exe"), "-m", "unittest"), os.path.normcase("C:\\Repo")),
         )
         self.assertEqual(
             audit_ledger._record_canon_key({"cmd": "pytest -q", "cwd": "C:\\Repo"}),
-            ("cmd", ("pytest", "-q"), "c:\\repo"),
+            ("cmd", ("pytest", "-q"), os.path.normcase("C:\\Repo")),
         )
+        with mock.patch("henke.audit_ledger.os.path.normcase", posixpath.normcase):
+            self.assertEqual(
+                audit_ledger._record_canon_key({"argv_resolvido": ["C:\\Py\\python.exe", "-m", "unittest"], "cwd": "C:\\Repo"}),
+                ("argv", ("C:\\Py\\python.exe", "-m", "unittest"), "C:\\Repo"),
+            )
+            self.assertEqual(
+                audit_ledger._record_canon_key({"cmd": "pytest -q", "cwd": "C:\\Repo"}),
+                ("cmd", ("pytest", "-q"), "C:\\Repo"),
+            )
 
         # 3. audit_ledger in-process: verify_exec_log local (.henke) + externo (HENKE_STATE_DIR) + main()
         self._write_det_test(True)

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -10,9 +12,10 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import venv
 
 from henke.metricas.mutant_hunt import _collect_mutants, _diff_hunk_lines, extract_diff_lines, main, run_mutant_hunt
-from henke.metricas.mutant_hunt import _prepare_stage, _run_attested_test
+from henke.metricas.mutant_hunt import _attested_child_env, _prepare_stage, _run_attested_test
 
 
 class TestMutantLoadEvidence(unittest.TestCase):
@@ -446,6 +449,123 @@ class TestMutantLoadEvidence(unittest.TestCase):
         )
         self.assertEqual((report['status'], report['killed'], report['survived']),
                          ('load_unverified', 0, 0))
+
+    def test_coverage_process_start_and_pth_atexit_do_not_break_attestation_while_midtest_settrace_stays_blocked(self):
+        with patch.dict(os.environ, {
+            "COVERAGE_PROCESS_START": str(self.root / "henke.coveragerc"),
+            "COVERAGE_FILE": str(self.root / ".coverage.parent"),
+            "coverage_lowercase_probe": "1",
+        }):
+            child_env = _attested_child_env(self.root)
+            self.assertIsInstance(child_env, dict)
+            self.assertNotIn("COVERAGE_PROCESS_START", child_env)
+            self.assertNotIn("COVERAGE_FILE", child_env)
+            self.assertNotIn("coverage_lowercase_probe", child_env)
+            self.assertTrue(child_env.get("PATH"))
+            inproc = self.hunt(
+                "import os, calc\n"
+                "assert 'COVERAGE_PROCESS_START' not in os.environ\n"
+                "assert calc.value() == 7\n"
+            )
+            self.assertEqual(
+                (inproc["baseline_exit"], inproc["status"], inproc["killed"], inproc["survived"]),
+                (0, "ok", 1, 0),
+                inproc,
+            )
+            self.assert_load(inproc, "calc")
+
+        venv_dir = Path(self.directory.name).resolve() / "cov_pth_venv"
+        venv.EnvBuilder(system_site_packages=True, with_pip=False).create(str(venv_dir))
+        venv_py = (
+            venv_dir / "Scripts" / "python.exe"
+            if os.name == "nt"
+            else venv_dir / "bin" / "python"
+        )
+        purelib = Path(
+            subprocess.check_output(
+                [str(venv_py), "-Es", "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
+                text=True,
+                encoding="utf-8",
+            ).strip()
+        )
+        cov_spec = importlib.util.find_spec("coverage")
+        has_coverage = cov_spec is not None
+        if cov_spec is not None and cov_spec.submodule_search_locations:
+            cov_site = str(Path(list(cov_spec.submodule_search_locations)[0]).resolve().parent)
+            (purelib / "aa_cov_site.pth").write_text(f"{cov_site}\n", encoding="utf-8")
+        covrc = self.root / "henke.coveragerc"
+        covdata = self.root / "henke_cov_data"
+        covrc.write_text(
+            f"[run]\nparallel = true\ndata_file = {covdata}\n",
+            encoding="utf-8",
+        )
+        if has_coverage:
+            (purelib / "zz_henke_subprocess_cov.pth").write_text(
+                'import os; os.getenv("COVERAGE_PROCESS_START") and __import__("coverage").process_startup()\n',
+                encoding="utf-8",
+            )
+        else:
+            (purelib / "zz_henke_subprocess_cov.pth").write_text(
+                'import os; os.getenv("COVERAGE_PROCESS_START") and __import__("atexit").register(__import__("sys").settrace, None)\n',
+                encoding="utf-8",
+            )
+        # Camada 2: mesmo um .pth incondicional que chame sys.settrace(None) no atexit pós-complete não pode gerar exit 89.
+        (purelib / "zz_unconditional_atexit_trace.pth").write_text(
+            "import atexit, sys; atexit.register(sys.settrace, None)\n",
+            encoding="utf-8",
+        )
+
+        repo_root = Path(__file__).resolve().parents[1]
+        driver = self.root / "run_venv_probe.py"
+        driver.write_text(
+            "import json, sys\n"
+            f"sys.path.insert(0, {str(repo_root)!r})\n"
+            "from pathlib import Path\n"
+            "from henke.metricas.mutant_hunt import run_mutant_hunt\n"
+            f"target = Path({str(self.target)!r})\n"
+            f"cwd = Path({str(self.root)!r})\n"
+            "ok_rep = run_mutant_hunt(target, [sys.executable, '-c', "
+            "'import sys, calc\\n"
+            "f = sys._getframe()\\n"
+            "while f:\\n"
+            "    assert \"sealed\" not in f.f_locals\\n"
+            "    f = f.f_back\\n"
+            "assert calc.value() == 7'], cwd=cwd)\n"
+            "base_block = run_mutant_hunt(target, [sys.executable, '-c', 'import sys; sys.settrace(None)'], cwd=cwd)\n"
+            "mut_block = run_mutant_hunt(target, [sys.executable, '-c', "
+            "\"import sys, calc\\nif sys.modules.get('sitecustomize'): sys.settrace(None)\\nassert calc.value() == 7\"], cwd=cwd)\n"
+            "print(json.dumps({'ok': ok_rep, 'base_block': base_block, 'mut_block': mut_block}))\n",
+            encoding="utf-8",
+        )
+        probe_env = dict(os.environ)
+        probe_env["COVERAGE_PROCESS_START"] = str(covrc)
+        probe_env["PYTHONDONTWRITEBYTECODE"] = "1"
+        res = subprocess.run(
+            [str(venv_py), str(driver)],
+            cwd=str(self.root),
+            env=probe_env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        out = json.loads(res.stdout.strip().splitlines()[-1])
+        self.assertEqual(
+            (out["ok"]["baseline_exit"], out["ok"]["status"], out["ok"]["killed"], out["ok"]["survived"]),
+            (0, "ok", 1, 0),
+            out["ok"],
+        )
+        self.assertEqual(
+            (out["base_block"]["baseline_exit"], out["base_block"]["status"], out["base_block"]["killed"]),
+            (89, "baseline_unverified", 0),
+            out["base_block"],
+        )
+        self.assertEqual(
+            (out["mut_block"]["baseline_exit"], out["mut_block"]["status"], out["mut_block"]["killed"], out["mut_block"]["survived"]),
+            (0, "load_unverified", 0, 0),
+            out["mut_block"],
+        )
+        self.assertEqual(out["mut_block"]["execution_evidence"][0]["exit_code"], 89)
 
 
 if __name__ == "__main__":

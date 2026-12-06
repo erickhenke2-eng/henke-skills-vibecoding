@@ -313,8 +313,8 @@ def _private_frame_key():
         _type=type, _frame_type=types.FrameType, _plain=plain, _normcase=os.path.normcase))
 
 
-def _worker(queue, replies, ready, key_path, receipt, expected, controls,
-            open_file=open, remove=os.unlink, write=os.write, open_fd=os.open,
+def _worker(queue, replies, ready, sealed, complete_id, key_path, receipt, expected, controls,
+            open_file=open, remove=os.unlink, write=os.write, close_fd=os.close, open_fd=os.open,
             mac=hashlib.blake2b, ident=id,
             encode=json.encoder.encode_basestring_ascii, dict_get=dict.get,
             exit_now=os._exit, error_type=BaseException):
@@ -324,13 +324,15 @@ def _worker(queue, replies, ready, key_path, receipt, expected, controls,
     remove(key_path)
     fd = open_fd(receipt, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     get, put = queue.get, replies.put
+    release_seal = sealed.release
     pinned = []
     ready.release()
     try:
         while key:
             item = get()
             pinned.append(item)
-            payload, next_key = controls.get(ident(item), (None, key))
+            item_id = ident(item)
+            payload, next_key = controls.get(item_id, (None, key))
             prefix = expected.get(frame_key(item))
             if prefix is not None:
                 payload = (prefix + encode(dict_get(item.f_globals, '__name__')) + '}').encode()
@@ -338,7 +340,11 @@ def _worker(queue, replies, ready, key_path, receipt, expected, controls,
                 line = payload.hex() + '\t' + mac(payload, key=key, digest_size=32).hexdigest() + '\n'
                 write(fd, line.encode())
             key = next_key
-            put(ident(item))
+            if not key:
+                close_fd(fd)
+                if item_id == complete_id:
+                    release_seal()
+            put(item_id)
     except error_type:
         exit_now(88)
 
@@ -355,17 +361,18 @@ def _profile(frame, event, arg, native_audit=sys.audit):
         native_audit('henke.mutation.frame', frame)
 
 
-def _install_guard(queue, violation, exit_now=os._exit):
+def _install_guard(queue, violation, sealed, exit_now=os._exit):
     forbidden = frozenset(('gc.get_objects', 'gc.get_referrers', 'gc.get_referents',
                            'sys._current_frames', 'sys._current_exceptions',
                            'sys.addaudithook', 'sys.setprofile', 'sys.settrace'))
     put = queue.put
+    is_sealed = sealed.locked
 
     def guard(event, args):
-        if event in forbidden:
+        if is_sealed() and event in forbidden:
             put(violation)
             exit_now(89)
-        if event == 'henke.mutation.frame':
+        if is_sealed() and event == 'henke.mutation.frame':
             put(args[0])
 
     sys.setprofile(_profile)
@@ -387,14 +394,17 @@ def _expected_code(configuration):
 def _start_attestor(configuration):
     queue, replies = _queue.SimpleQueue(), _queue.SimpleQueue()
     complete, violation = object(), object()
+    sealed = _thread.allocate_lock()
+    sealed.acquire()
     expected = _expected_code(configuration)
     controls = types.MappingProxyType({id(complete): (b'{"kind":"complete"}', b''),
                                        id(violation): (b'{"kind":"violation"}', b'')})
     ready = _thread.allocate_lock()
     ready.acquire()
-    _install_guard(queue, violation)
-    _thread.start_new_thread(_worker_entry, ((queue, replies, ready, configuration['key'],
-                                             configuration['receipt'], expected, controls),))
+    _install_guard(queue, violation, sealed)
+    _thread.start_new_thread(_worker_entry, ((queue, replies, ready, sealed, id(complete),
+                                             configuration['key'], configuration['receipt'],
+                                             expected, controls),))
     ready.acquire()
     return queue.put, replies.get, complete
 
@@ -558,6 +568,13 @@ def _read_proof(receipt: Path, key: bytes, target: Path, mutant_path: Path, expe
     return {"complete": complete, "loads": loads}
 
 
+def _attested_child_env(cwd: Path) -> dict:
+    return {
+        k: v for k, v in _git_env(cwd).items()
+        if k.upper()[:9] != "COVERAGE_"
+    }
+
+
 def _run_attested_test(
     test_cmd: list[str],
     timeout_sec: float,
@@ -600,7 +617,7 @@ def _run_attested_test(
     ]
     command = [sys.executable, *boot_flags, str(stage / "bootstrap.py"), str(config_path)]
     try:
-        returncode, result = _run_test_cmd(command, timeout_sec, env=_git_env(cwd), cwd=cwd)
+        returncode, result = _run_test_cmd(command, timeout_sec, env=_attested_child_env(cwd), cwd=cwd)
         proof = _read_proof(receipt, key, target, source_path, expected_sha256)
         if returncode in (88, 89):
             proof["complete"] = False
