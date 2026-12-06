@@ -23,11 +23,84 @@ from henke.cli_exec_proc import (  # noqa: F401
 from henke.cli_kernel import _now_iso
 from henke.rs_io import _file_lock
 from henke.state_paths import sanitized_child_env
-from henke.winpath import canonical_path
+from henke.winpath import canonical_path, is_reparse_path, resolve_filesystem_path
 
 
 def _absolute_state_path(path: Path) -> Path:
     return canonical_path(Path(os.path.abspath(path)), extended=False)
+
+
+def _lexical_under_root(path: Path, raw_root: Path, resolved_root: Path) -> Path:
+    """Normaliza prefixos 8.3 de `repo_root` preservando symlinks/junctions léxicos internos."""
+    abs_p = _absolute_state_path(path)
+    abs_raw_root = _absolute_state_path(raw_root)
+    try:
+        rel = abs_p.relative_to(abs_raw_root)
+        return canonical_path(resolved_root / rel, extended=False)
+    except ValueError:
+        return abs_p
+
+
+def _validated_coverage_config(repo_root: Path) -> str | None:
+    cfg = os.environ.get("HENKE_COVERAGE_CONFIG")
+    if not cfg:
+        return None
+    p = Path(cfg)
+    if not p.is_absolute():
+        return None
+    try:
+        for cur in (p, *p.parents):
+            if is_reparse_path(cur):
+                return None
+        st = p.lstat()
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            return None
+        resolved_cfg = resolve_filesystem_path(p)
+        resolved_repo = resolve_filesystem_path(repo_root)
+        if resolved_cfg.is_relative_to(resolved_repo):
+            return None
+        return str(resolved_cfg)
+    except (OSError, ValueError):
+        return None
+
+
+def _inspect_external_targets(ledger_path: Path, exec_log_path: Path) -> None:
+    checked_dirs: set[Path] = set()
+    for target in (ledger_path, exec_log_path):
+        abs_t = Path(os.path.abspath(target))
+        for cur in (abs_t, Path(str(abs_t) + ".lock"), *abs_t.parents):
+            if cur in checked_dirs:
+                continue
+            if is_reparse_path(cur):
+                raise ValueError(f"symlink/reparse point não é seguido: {cur}")
+            checked_dirs.add(cur)
+        for cand in (abs_t, Path(str(abs_t) + ".lock")):
+            try:
+                st = cand.lstat()
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                raise ValueError(f"tipo de arquivo inválido: {cand}")
+            if st.st_nlink != 1:
+                raise ValueError(f"hardlink recusado: {cand}")
+
+
+def _ledger_canon_key(item: object, default_cwd: str) -> tuple[str, tuple[str, ...], str] | None:
+    if not isinstance(item, dict):
+        return None
+    cwd_raw = item.get("cwd") or default_cwd
+    try:
+        cwd_norm = os.path.normcase(str(resolve_filesystem_path(Path(str(cwd_raw)))))
+    except (OSError, ValueError):
+        cwd_norm = os.path.normcase(str(cwd_raw))
+    argv_res = item.get("argv_resolvido")
+    if isinstance(argv_res, list) and argv_res:
+        tok0 = os.path.normcase(str(argv_res[0]))
+        return ("argv", (tok0, *(str(x) for x in argv_res[1:])), cwd_norm)
+    cmd_s = str(item.get("cmd", "")).strip()
+    if cmd_s:
+        return ("cmd", tuple(cmd_s.split()), cwd_norm)
+    return None
 
 
 def _normalize_local_target(path: Path, state: Path) -> Path:
@@ -45,7 +118,7 @@ def _inspect_implicit_state(repo_root: Path, ledger_path: Path, exec_log_path: P
     from henke.agent_bootstrap import _safe_file
     from henke.state_paths import state_dir
 
-    root = _absolute_state_path(repo_root.resolve())
+    root = canonical_path(resolve_filesystem_path(repo_root), extended=False)
     state = root / ".henke"
     state_key = os.path.normcase(os.path.abspath(state))
 
@@ -56,8 +129,8 @@ def _inspect_implicit_state(repo_root: Path, ledger_path: Path, exec_log_path: P
         except ValueError:
             return False
 
-    targets = [_absolute_state_path(p) for p in (ledger_path, exec_log_path)]
-    events_root = _absolute_state_path(state_dir(root))
+    targets = [_lexical_under_root(p, repo_root, root) for p in (ledger_path, exec_log_path)]
+    events_root = _lexical_under_root(state_dir(root), repo_root, root)
     use_local_state = local(events_root) or any(local(p) for p in targets)
     if not use_local_state:
         return None
@@ -175,12 +248,15 @@ def _cmd_exec(
         ledger_path = _normalize_local_target(ledger_path, state)
         exec_log_path = _normalize_local_target(exec_log_path, state)
         state_identity = _inspect_implicit_state(repo_root, ledger_path, exec_log_path)
+        if state_identity is None:
+            _inspect_external_targets(ledger_path, exec_log_path)
     except (OSError, ValueError) as exc:
         print(f"STATE-PATH-UNSAFE: {exc}", file=sys.stderr)
         return 2
 
     cmd_str = " ".join(cmd_tokens).strip()
     exec_tokens = list(cmd_tokens)
+    valid_cov_cfg = _validated_coverage_config(repo_root)
     # M5/H3 (banca v13) + Delta-F5: fonte única — sanitized_child_env cobre
     # GIT_*/loader-hooks de todos os toolchains (PYTHON*/NODE_*/JAVA_*/
     # DOTNET_*/GOFLAGS/RUST*/CARGO_/GEM_HOME/PERL5/PHP/BUNDLE_/PSModulePath/
@@ -194,8 +270,10 @@ def _cmd_exec(
     child_env = {
         k: v for k, v in child_env.items()
         if not (k.upper().startswith(("PYTEST_", "COVERAGE_"))
-                or k.upper() in ("PWD", "OLDPWD", "RUBYLIB", "CLASSPATH"))
+                or k.upper() in ("PWD", "OLDPWD", "RUBYLIB", "CLASSPATH", "HENKE_COVERAGE_CONFIG"))
     }
+    if valid_cov_cfg is not None:
+        child_env["HENKE_COVERAGE_CONFIG"] = valid_cov_cfg
     _rr: Path | None = None
     try:
         _rr = repo_root.resolve()
@@ -290,6 +368,8 @@ def _cmd_exec(
         current_identity = _inspect_implicit_state(repo_root, ledger_path, exec_log_path)
         if state_identity is not None and current_identity != state_identity:
             raise ValueError("diretório de estado mudou durante a execução")
+        if current_identity is None:
+            _inspect_external_targets(ledger_path, exec_log_path)
     except (OSError, ValueError) as exc:
         print(f"STATE-PATH-UNSAFE: {exc}", file=sys.stderr)
         return 2
@@ -358,22 +438,19 @@ def _cmd_exec(
             # A3 (banca v16): log DELETADO regenerava gênese e re-ancorava a
             # ponta — história inteira apagada sem vestígio. Se a âncora
             # diz que já existiu execução, gênese nova é forja.
-            if _is_canonical and (log_before is None or not log_before.st_size):
-                _tip = _rs.load_exec_tip(repo_root)
+            _ext_state_root = _absolute_state_path(exec_log_path.parent)
+            if log_before is None or not log_before.st_size:
+                if _is_canonical:
+                    _tip = _rs.load_exec_tip(repo_root)
+                else:
+                    from henke.rs_custody import load_exec_tip as _load_ext_tip
+                    _tip = _load_ext_tip(repo_root, state_root=_ext_state_root)
                 if _tip is not None:
                     print("ERRO: exec_log ausente/vazio mas âncora de ponta "
                           "existe — log foi apagado/truncado. Recusado; "
                           "restaure o log ou reset explícito.", file=sys.stderr)
                     return 2
             if log_before is not None and log_before.st_size and stat.S_ISREG(log_before.st_mode):
-                # A1 (banca v9): ANTES de encadear, a cadeia existente tem que
-                # verificar — append sobre um log plantado lavaria a âncora da
-                # ponta com uma execução legítima e tornaria a história
-                # fabricada "ancorada" para sempre. Log fora do caminho
-                # canônico não tem âncora: verifica-se só a cadeia interna.
-                # M4 (banca v15): fallback não-qualificado resolvia
-                # `audit_ledger.py` PLANTADO no sys.path → verify fake.
-                # Carrega por path explícito (mesma regra do _rs_tip).
                 try:
                     import importlib.util as _ilu
                     _al_p = Path(__file__).resolve().with_name("audit_ledger.py")
@@ -385,24 +462,24 @@ def _cmd_exec(
                     _vlc = getattr(_al_mod, "verify_log_chain", None)
                 except Exception:
                     _vlc = None  # type: ignore[assignment]
-                # A4 (banca v10): import falho no caminho CANÔNICO não pode
-                # pular a checagem em silêncio — fail closed.
-                if _is_canonical and _vlc is None:
+                if _vlc is None:
                     print("ERRO: verify_log_chain indisponível — append no "
-                          "log canônico recusado.", file=sys.stderr)
+                          "log recusado.", file=sys.stderr)
                     return 2
-                if _vlc is not None and _is_canonical:
-                    _chain_errors, _last = _vlc(exec_log_path)
-                    if _chain_errors:
-                        for _e in _chain_errors[:5]:
-                            print(f"ERRO: {_e}", file=sys.stderr)
-                        print(
-                            "ERRO: exec_log existente falhou a verificação de "
-                            "integridade — append recusado (remova o log "
-                            "corrompido explicitamente se for recomeçar).",
-                            file=sys.stderr,
-                        )
-                        return 2
+                _chain_errors, _last = (
+                    _vlc(exec_log_path) if _is_canonical
+                    else _vlc(exec_log_path, repo_root=repo_root, state_root=_ext_state_root)
+                )
+                if _chain_errors:
+                    for _e in _chain_errors[:5]:
+                        print(f"ERRO: {_e}", file=sys.stderr)
+                    print(
+                        "ERRO: exec_log existente falhou a verificação de "
+                        "integridade — append recusado (remova o log "
+                        "corrompido explicitamente se for recomeçar).",
+                        file=sys.stderr,
+                    )
+                    return 2
                 try:
                     lines = [
                         ln.strip()
@@ -412,12 +489,7 @@ def _cmd_exec(
                     if lines:
                         last_obj = json.loads(lines[-1])
                         prev_hash = str(last_obj.get("entry_hash", prev_hash))
-                    # A4 (banca v12): TOCTOU verify→append — driver truncava o
-                    # log para prefixo válido entre _vlc() e a releitura, e o
-                    # append 'lavava' entradas reais do rabo. A ponta relida
-                    # DEVE ser a mesma que o verificador aprovou.
-                    if (_is_canonical and _vlc is not None
-                            and _last is not None and prev_hash != _last):
+                    if _last is not None and prev_hash != _last:
                         print("ERRO: exec_log mudou entre a verificação da "
                               "cadeia e o append (ponta divergente) — "
                               "append recusado.", file=sys.stderr)
@@ -475,7 +547,8 @@ def _cmd_exec(
             # para sempre (linha extra sem tip-update).
             _ledger_pre: list[dict] | None = None
             ledger_before: bytes | None = None
-            if _verdict.is_test:
+            _is_test_invocation = bool(_verdict.is_test or is_test_command(cmd_tokens, cmd_str) or discovered > 0)
+            if _is_test_invocation:
                 _ledger_pre = []
                 try:
                     ledger_before = ledger_path.read_bytes()
@@ -504,8 +577,9 @@ def _cmd_exec(
                         not os.path.samestat(info, log_before)
                         or (info.st_size, info.st_mtime_ns) != (log_before.st_size, log_before.st_mtime_ns)):
                     raise ValueError("arquivo do log mudou após a leitura")
-                if local_log and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-                                  or not os.path.samestat(info, exec_log_path.lstat())):
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                        or is_reparse_path(exec_log_path)
+                        or not os.path.samestat(info, exec_log_path.lstat())):
                     raise ValueError("arquivo do log mudou durante a abertura")
                 _pre_size = info.st_size
             except (OSError, ValueError) as exc:
@@ -516,18 +590,8 @@ def _cmd_exec(
                 line = (json.dumps(log_entry, ensure_ascii=False) + os.linesep).encode("utf-8")
                 if f.write(line) != len(line):
                     raise OSError("gravação parcial do exec_log")
-                # A10 (banca v14): append sem fsync — crash entre a linha e
-                # o tip wedgiava a cadeia pra sempre.
                 os.fsync(f.fileno())
-                # Atualiza .henke/LEDGER.json apenas quando o COMANDO é de testes —
-                # qualquer saída contendo "N tests" (ex.: um README impresso por cat)
-                # não pode entrar no ledger sem ser um runner real (ALTO-6 banca).
-                # M6 (banca v15): entrada {tests:0} era gravada ANTES do check
-                # `discovered<=0` — run 0-testes envenenava o ledger pra sempre.
-                if _ledger_pre is not None and discovered > 0:
-                    # F-05: mesmo schema verbatim do exec_log
-                    # (PROTOCOLO §6: cmd,args,cwd,shell,executável,snapshot,
-                    # exit,evidência,testes_descobertos).
+                if _ledger_pre is not None:
                     ledger_item = {
                         "cmd": cmd_str,
                         "args": list(cmd_tokens),
@@ -536,26 +600,32 @@ def _cmd_exec(
                         "executavel_resolvido": resolved_exe,
                         "argv_resolvido": list(exec_tokens),
                         "snapshot": ctx_snapshot,
-                        "exit": rc,
+                        "exit": _persisted_exit,
                         "testes_descobertos": discovered,
                         "testes_passados": passed,
                         "stdout_sha256": stdout_sha256,
                         "entry_hash": entry_hash,
                     }
-                    _write_exec_ledger(ledger_path, _ledger_pre + [ledger_item])
-                    ledger_written = True
+                    new_key = _ledger_canon_key(ledger_item, str(repo_root))
+                    cmd_fallback_key = ("cmd", tuple(cmd_str.split()), os.path.normcase(str(repo_root)))
+                    had_prior_match = any(
+                        _ledger_canon_key(existing, str(repo_root)) in (new_key, cmd_fallback_key)
+                        for existing in _ledger_pre
+                    )
+                    if discovered > 0 or _persisted_exit != 0 or had_prior_match:
+                        filtered = [
+                            existing for existing in _ledger_pre
+                            if _ledger_canon_key(existing, str(repo_root)) not in (new_key, cmd_fallback_key)
+                        ]
+                        _write_exec_ledger(ledger_path, filtered + [ledger_item])
+                        ledger_written = True
 
-                # Âncora LOCAL da ponta da cadeia (F-13): a cadeia prova só
-                # consistência interna — truncar/reescrever o rabinho do jsonl
-                # produzia cadeia "válida". Com a ponta fora do repo, qualquer
-                # reescrita diverge do tip gravado nesta máquina. Só o caminho
-                # canônico ancora (B9).
                 if _is_canonical:
                     _rs.record_exec_tip(repo_root, entry_hash)
+                else:
+                    from henke.rs_custody import record_exec_tip as _record_ext_tip
+                    _record_ext_tip(repo_root, entry_hash, state_root=_ext_state_root)
             except (OSError, ValueError) as exc:
-                # A5 (banca v10): falha pós-append deixava rabo não-ancorado e
-                # wedgiava o log para sempre — rollback trunca a linha nova
-                # e restaura o ledger (senão a entrada fica órfã).
                 try:
                     f.truncate(_pre_size)
                     os.fsync(f.fileno())
@@ -577,10 +647,23 @@ def _cmd_exec(
             try:
                 from henke.event_store import append_event
                 from henke.state_paths import state_dir
-                pinned_events = os.name == "nt" and _absolute_state_path(state_dir(repo_root)).is_relative_to(
-                    repo_root.absolute() / ".henke")
-                append_event(repo_root, "exec", {"origin": "exec_log", "entry": log_entry},
-                             pinned_parent=pinned_events)
+                sdir_now = _absolute_state_path(state_dir(repo_root))
+                if not _is_canonical and sdir_now.is_relative_to(repo_root.absolute() / ".henke"):
+                    prev_sdir_env = os.environ.get("HENKE_STATE_DIR")
+                    os.environ["HENKE_STATE_DIR"] = str(_ext_state_root)
+                    try:
+                        append_event(repo_root, "exec", {"origin": "exec_log", "entry": log_entry},
+                                     pinned_parent=False)
+                    finally:
+                        if prev_sdir_env is None:
+                            os.environ.pop("HENKE_STATE_DIR", None)
+                        else:
+                            os.environ["HENKE_STATE_DIR"] = prev_sdir_env
+                else:
+                    pinned_events = os.name == "nt" and sdir_now.is_relative_to(
+                        repo_root.absolute() / ".henke")
+                    append_event(repo_root, "exec", {"origin": "exec_log", "entry": log_entry},
+                                 pinned_parent=pinned_events)
             except Exception as exc:
                 with suppress(OSError, ValueError):
                     print(f"AVISO: event_store mirror falhou: {exc}", file=sys.stderr)

@@ -13,6 +13,13 @@ import sys
 import tempfile
 import time
 
+for _s in (sys.stdout, sys.stderr):
+    if hasattr(_s, "reconfigure"):
+        try:
+            _s.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
 MANIFEST = ".henke-manifest.json"
 INSTALL_LOCK = ".henke-install.lock"
 LOCK_TIMEOUT_SEC = 120.0
@@ -224,20 +231,22 @@ def inventory(repo):
     # cheguem ao destino — falha ALTA e explícita se a contenção ou o glob
     # perder algum (nunca mais drop silencioso).
     _required = (
+        "__init__.py",
         "henke_router.py", "henke_cli.py", "state_paths.py", "winpath.py",
-        "gate_cache.py", "gate_parallel.py", "process_runner.py",
-        "process_supervisor.py", "test_impact.py", "mission_classifier.py",
-        "henke_clean.py", "import_graph.py", "henke_watch.py",
-        "henke_session.py", "ephemeral.py", "report_generator.py",
-        "install_hook.py", "spec_drift.py", "repo_signals.py",
-        "audit_ledger.py", "henke_gate.py", "run_state.py", "henke_auto.py",
-        "henke_detect.py", "henke_gates.py", "henke_report.py",
-        "henke_driver_agent.py", "_paths.py", "_isoboot.py", "gate_pipeline.py",
-        "validate_skills.py", "skills_manifest.py", "agent_bootstrap.py",
-        # Modulos do desmembramento (cli_*/rs_*/auto_*) — se o glob ou a
-        # contencao perder um, henke_cli/henke_auto/run_state quebram no import.
+        "gate_cache.py", "gate_parallel.py", "gate_registry.py",
+        "process_runner.py", "process_supervisor.py", "test_impact.py",
+        "mission_classifier.py", "henke_clean.py", "import_graph.py",
+        "henke_watch.py", "henke_session.py", "ephemeral.py",
+        "report_generator.py", "install_hook.py", "spec_drift.py",
+        "repo_signals.py", "audit_ledger.py", "henke_gate.py",
+        "run_state.py", "henke_auto.py", "henke_detect.py",
+        "henke_gates.py", "henke_report.py", "henke_driver_agent.py",
+        "_paths.py", "_isoboot.py", "gate_pipeline.py",
+        "validate_skills.py", "skills_manifest.py", "skill_selection.py",
+        "agent_bootstrap.py",
         "cli_kernel.py", "cli_base.py", "cli_exec.py", "cli_exec_proc.py",
         "cli_check.py", "cli_runs.py", "cli_ops.py", "cli_pipeline.py",
+        "cli_banca.py",
         "rs_io.py", "rs_custody.py", "rs_git.py", "rs_verify.py",
         "rs_mutations.py",
         "auto_kernel.py", "auto_policy.py", "auto_driver.py",
@@ -249,6 +258,18 @@ def inventory(repo):
     if _missing:
         raise SystemExit(
             f"FALHA instalador: módulos obrigatórios fora do pacote: {_missing}")
+    _required_metricas = (
+        "a11y_scan.py", "assertless_scan.py", "contract_closure.py",
+        "coverage_ledger.py", "crap_score.py", "fence_check.py",
+        "hazard_scan.py", "metaconfig_diff.py", "mutant_hunt.py",
+        "polyglot.py", "ratchet.py", "scan_manifest.py",
+        "tornado_scan.py", "ui_craft_scan.py",
+    )
+    _shipped_metricas = {f.name for f in confined if f.parent == Path("henke/metricas")}
+    _missing_metricas = [n for n in _required_metricas if n not in _shipped_metricas]
+    if _missing_metricas:
+        raise SystemExit(
+            f"FALHA instalador: portões em henke/metricas fora do pacote: {_missing_metricas}")
     missing_skills = {Path(name) / "SKILL.md" for name in manifest.SKILL_MANIFEST} - set(confined)
     if missing_skills:
         raise SystemExit(f"FALHA instalador: SKILL.md fora do pacote: {sorted(p.as_posix() for p in missing_skills)}")
@@ -520,6 +541,12 @@ if __name__ == "__main__":
     _ib_mod = _ilu.module_from_spec(_ib_spec)
     _ib_spec.loader.exec_module(_ib_mod)
     _ib_mod.ensure_isolated(__file__, sys.argv[1:])
+    for _s in (sys.stdout, sys.stderr):
+        if hasattr(_s, "reconfigure"):
+            try:
+                _s.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--user-root", type=Path, default=None)

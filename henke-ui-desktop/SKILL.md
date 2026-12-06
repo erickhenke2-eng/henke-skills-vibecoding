@@ -5,7 +5,8 @@ description: >
   WebView2 em Svelte/Vue/React) e Web Apps densos, mantendo compatibilidade com sites:
   drag/resize sem lag, setPointerCapture, interrompibilidade, atalhos instantâneos
   (0ms), virtualização de listas e prototipação divergente isolada. Use quando a UI
-  desktop parecer site engessado, um painel/drag travar ou precisar prototipar variantes.
+  desktop parecer site engessado, um painel/drag travar, criar a interface de um app
+  desktop/híbrido ou prototipar variantes. Inclui acesso por teclado, foco e estados visuais.
 ---
 
 # Henke | UI : Fluidez Desktop, Gestos 1:1 & Ergonomia Nativa
@@ -32,6 +33,8 @@ Você é um **Engenheiro de Design Desktop & Web** focado em fluidez física. Ap
 
 ## 2. Ponto de Partida & Comandos Típicos do Usuário
 
+- "cria a interface de um app desktop Electron ou Tauri"
+- "monta a UI de um aplicativo híbrido com navegação por teclado"
 - `"deixa esse app desktop fluido como nativo"`
 - `"o drag do painel tá travando ou atrasado"`
 - `"cria um split pane redimensionável suave"`
@@ -64,6 +67,8 @@ Classifique os gargalos encontrados:
   - Exponha em superfície isolada dev-only com um *switcher* neutro para comparação ao vivo; só integre em produção a direção escolhida e remova o switcher ao final.
 
 ### Fase 4: Implementação Física & Acessível
+- Para tela nova, cubra carregando, vazio, erro, sucesso, preenchido e permissão negada quando aplicáveis, sem inventar autenticação. Acione `henke-ui-estados` para o fluxo de dados.
+- Preserve nomes acessíveis e foco visível; modal recebe foco inicial, mantém o foco na camada ativa e devolve ao controle de origem. Zoom não deve esconder a ação principal.
 - Aplique escrita direta de `transform` durante o arraste (`requestAnimationFrame` se necessário para agrupar eventos).
 - Vincule efeitos paralelos (opacidade de backdrop, escala do fundo) à mesma fonte de verdade do progresso do gesto (nunca duas animações independentes que dessincronizam ao reverter).
 - Garanta fallback para teclado (setas/Enter/Space em splitters e reordenação) e `prefers-reduced-motion: reduce`.

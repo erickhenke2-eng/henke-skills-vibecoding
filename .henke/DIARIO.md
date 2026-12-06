@@ -1,5 +1,14 @@
 # DIÁRIO DE BORDO VIVO — SUÍTE HENKE
 
+## [2026-12-02] — Catálogo 61 e seleção visual proporcional
+
+- Spec: `docs/designs/skills-visuais-selecao-61.md`, escopo autorizado por Erick via Mark; implementação isolada em `fix/ui-routing-20261202` sobre `398046f` + dirty Wave 9 preservado por hash.
+- Catálogo README alinhado aos 61 frontmatters; contagens ativas, Maestro e prompts substituem leitura integral por seleção proporcional. Emendas históricas permanecem datadas.
+- UI nova/desktop/estados/overflow ganharam pontos de entrada e critérios de acesso por teclado/foco; sem redesign de produto.
+- Demolab: apenas abertura por finalidade e continuidade após rolagem adaptadas em ui-antislop; licença e atribuição Apache distribuídas. Sem nova Skill, código externo ou anti-REA.
+- Catálogo: quatro testes e validador de 61 Skills aprovados. Código, portões finais e revisão independente ainda em andamento; este registro não certifica conclusão.
+- Limitação de custódia: ledger canônico da worktree encontra a ponta Wave 9 por linhagem; recusa preservada. Execuções desta entrega usam estado externo documentado, cuja cadeia interna não tem a âncora canônica de audit_ledger.
+
 ## [2026-11-14] — Correção dos 9 achados da autoauditoria 2026-11-13 (F-01..F-09 + V-02)
 - **Autor:** Devin (execução sob spec `docs/designs/selfaudit-fixes-2026-11-14.md`)
 - **Fase:** EXECUTAR — correção cirúrgica da máquina de custódia/evidência

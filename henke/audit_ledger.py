@@ -437,11 +437,12 @@ def is_test_cmd(full_cmd: str) -> bool:
         return True
     # banca-v20 (F2b): `python tests/forged_runner.py` ganhava crédito de
     # teste só por morar em tests/ — exige basename de arquivo-teste ou
-    # runner real via -m (pytest/unittest).
+    # runner real via -m (pytest/unittest), suportando python.exe / paths Windows.
     return bool(re.search(
-        r"\bpython[\d.]*\s+(?:-m\s+(?:pytest|unittest)\b|"
+        r"(?:^|[\s\\/\"'])(?:python[\d.]*|py)(?:\.(?:exe|cmd|bat|com))?\s+"
+        r"(?:-\S+\s+)*(?:-m\s+(?:pytest|unittest)\b|"
         r"tests?[\\/](?:[^\s\\/]*[\\/])*(?:test_\w*|\w+_test)\.py|"
-        r"test_\w+\.py|\w+_test\.py)",
+        r"(?:[^\s\\/]*[\\/])*(?:test_\w+|\w+_test)\.py)",
         full_cmd, re.IGNORECASE))
 
 
@@ -476,17 +477,30 @@ def resolve_npm_lifecycle(cmd: str, pkg: dict) -> list[tuple[str, str]]:
 
 def _full_command_str(entry: dict) -> str:
     cmd = entry.get("cmd", "")
+    cmd_s = str(cmd).strip()
     args_list = entry.get("args", [])
     if isinstance(args_list, str) and args_list.strip():
-        return f"{cmd} {args_list}".strip()
+        arg_s = args_list.strip()
+        return cmd_s if cmd_s == arg_s else f"{cmd_s} {arg_s}".strip()
     if isinstance(args_list, list) and args_list:
-        return f"{cmd} {' '.join(str(a) for a in args_list)}".strip()
+        joined = " ".join(str(a) for a in args_list).strip()
+        if cmd_s == joined or (
+            len(args_list) >= 1 and cmd_s.split() == [str(a) for a in args_list]
+        ):
+            return cmd_s
+        return f"{cmd_s} {joined}".strip()
     if args_list:
-        # A6 (banca v14): args dict/int/escondido caía silencioso — o
-        # comando perigoso ficava invisível à denylist. Serializa qualquer
-        # tipo pra nunca ocultar conteúdo.
-        return f"{cmd} {json.dumps(args_list, ensure_ascii=False, default=str)}".strip()
-    return str(cmd).strip()
+        return f"{cmd_s} {json.dumps(args_list, ensure_ascii=False, default=str)}".strip()
+    return cmd_s
+
+
+def _record_canon_key(rec: dict) -> tuple[str, tuple[str, ...], str]:
+    cwd_s = os.path.normcase(str(rec.get("cwd") or ""))
+    argv_r = rec.get("argv_resolvido")
+    if isinstance(argv_r, list) and argv_r:
+        return ("argv", (os.path.normcase(str(argv_r[0])), *(str(x) for x in argv_r[1:])), cwd_s)
+    cmd_s = str(rec.get("cmd") or "").strip()
+    return ("cmd", tuple(cmd_s.split()), cwd_s)
 
 
 # r4-A: campos de custódia do PROTOCOLO §6 (contexto de replay) que precisam
@@ -495,13 +509,13 @@ _CTX_FIELDS = ("args", "cwd", "shell", "executavel_resolvido",
                "argv_resolvido", "snapshot")
 
 
-def verify_log_chain(log_p: Path) -> tuple[list[str], str | None]:
-    """Verifica a cadeia de hashes do exec_log e a âncora local da ponta.
-
-    Retorna (erros, último entry_hash válido). Usado por verify_exec_log e por
-    `henke exec` ANTES de fazer append — encadear sobre um log plantado
-    lavaria a âncora da ponta com uma execução legítima (banca v9 — A1).
-    """
+def verify_log_chain(
+    log_p: Path,
+    *,
+    repo_root: Path | None = None,
+    state_root: Path | None = None,
+) -> tuple[list[str], str | None]:
+    """Verifica a cadeia de hashes do exec_log e a âncora local da ponta."""
     log_p = Path(log_p)
     if not log_p.is_file():
         return [f"UNVERIFIED_EXECUTION_EVIDENCE: arquivo de log '{log_p}' inexistente."], None
@@ -510,7 +524,9 @@ def verify_log_chain(log_p: Path) -> tuple[list[str], str | None]:
         return [f"UNVERIFIED_EXECUTION_EVIDENCE: falha ao ler '{log_p}'."], None
     if not raw_lines:
         return [f"UNVERIFIED_EXECUTION_EVIDENCE: '{log_p}' está vazio."], None
-    errors, last, _recs = _verify_log_chain_core(raw_lines, log_p)
+    errors, last, _recs = _verify_log_chain_core(
+        raw_lines, log_p, repo_root=repo_root, state_root=state_root
+    )
     return errors, last
 
 
@@ -521,7 +537,13 @@ def _read_log_lines(log_p: Path) -> list[str] | None:
         return None
 
 
-def _verify_log_chain_core(raw_lines: list[str], log_p: Path) -> tuple[list[str], str | None, list[dict]]:
+def _verify_log_chain_core(
+    raw_lines: list[str],
+    log_p: Path,
+    *,
+    repo_root: Path | None = None,
+    state_root: Path | None = None,
+) -> tuple[list[str], str | None, list[dict]]:
     """Núcleo compartilhado: cadeia+âncora+registros válidos sobre UMA leitura.
     M6 (banca v13): verify_exec_log relia o arquivo depois de verify_log_chain
     — swap na janela entre as duas leituras casava o ledger com um arquivo
@@ -629,6 +651,8 @@ def _verify_log_chain_core(raw_lines: list[str], log_p: Path) -> tuple[list[str]
 
         last_ehash = ehash_r
         verified_records.append({
+            "_seq_idx": len(verified_records),
+            "entry_hash": ehash_r,
             "cmd": cmd_r,
             "exit": exit_r,
             "testes_descobertos": tests_r,
@@ -637,57 +661,68 @@ def _verify_log_chain_core(raw_lines: list[str], log_p: Path) -> tuple[list[str]
             **{k: rec[k] for k in _CTX_FIELDS if k in rec},
         })
 
-    # Âncora da ponta (F-13): a cadeia é consistente por construção até quando
-    # reescrita do zero — o tip gravado LOCALMENTE por `henke exec` é a prova
-    # de que a história termina onde a última execução real terminou.
-    repo_root = log_p.parent.parent if log_p.parent.name == ".henke" else None
-    if repo_root is None and last_ehash:
-        # A6 (banca v8): log fora de <repo>/.henke/ pulava o check da ponta
-        # em silêncio — sem âncora resolvível a cadeia é só auto-consistente.
+    eff_state = Path(state_root).resolve() if state_root is not None else log_p.resolve().parent
+    eff_repo: Path | None = None
+    if repo_root is not None:
+        eff_repo = Path(repo_root).resolve()
+    elif log_p.parent.name == ".henke":
+        eff_repo = log_p.parent.parent.resolve()
+    elif verified_records:
+        cwds = {str(r["cwd"]) for r in verified_records if isinstance(r.get("cwd"), str) and r["cwd"].strip()}
+        if len(cwds) == 1:
+            cand_repo = Path(next(iter(cwds)))
+            if cand_repo.exists():
+                eff_repo = cand_repo.resolve()
+
+    if eff_repo is None and last_ehash:
         errors.append(
             "UNVERIFIED_EXECUTION_EVIDENCE: exec_log fora de '<repo>/.henke/' "
-            "— âncora local da ponta não é resolvível, integridade não provada"
+            "— âncora local da ponta não é resolvível (informe --repo), integridade não provada"
         )
-    if repo_root is not None and last_ehash:
-        # A6 (banca v12): 'from henke import' resolve por PYTHONPATH —
-        # henke/run_state.py falso era importado e spoofava o tip.
-        # Carrega SEMPRE por path explícito ao lado deste arquivo.
+    if eff_repo is not None and last_ehash:
         _rs_tip = None
         try:
             import importlib.util as _ilu2
+            _pkg_dir = Path(__file__).resolve().parent
+            if str(_pkg_dir.parent) not in sys.path:
+                sys.path.insert(0, str(_pkg_dir.parent))
             _rs_spec = _ilu2.spec_from_file_location(
-                "run_state", Path(__file__).resolve().parent / "run_state.py")
+                "henke_rs_custody_anchor", _pkg_dir / "rs_custody.py")
             if _rs_spec and _rs_spec.loader:
                 _rs_tip = _ilu2.module_from_spec(_rs_spec)
                 _rs_spec.loader.exec_module(_rs_tip)
         except Exception:
             _rs_tip = None
         if _rs_tip is None:
-            # H1 (banca v13): falha de import silenciava a ÚNICA âncora
-            # anti-rewrite — log inteiramente forjado auditava verde.
             errors.append(
-                "UNVERIFIED_EXECUTION_EVIDENCE: módulo run_state "
+                "UNVERIFIED_EXECUTION_EVIDENCE: módulo rs_custody "
                 "indisponível — âncora de ponta não verificada"
             )
         else:
-            expected_tip = _rs_tip.load_exec_tip(repo_root)
+            expected_tip = _rs_tip.load_exec_tip(eff_repo, state_root=eff_state)
             if expected_tip is None:
                 errors.append(
-                    f"UNVERIFIED_EXECUTION_EVIDENCE: exec_log sem âncora local de ponta "
-                    f"(exec-tips ausente) — log possivelmente plantado."
+                    "UNVERIFIED_EXECUTION_EVIDENCE: exec_log sem âncora local de ponta "
+                    "(exec-tips ausente) — log possivelmente plantado."
                 )
             elif expected_tip != last_ehash:
                 errors.append(
-                    f"UNVERIFIED_EXECUTION_EVIDENCE: ponta do exec_log diverge da "
-                    f"âncora local — cadeia reescrita/truncada."
+                    "UNVERIFIED_EXECUTION_EVIDENCE: ponta do exec_log diverge da "
+                    "âncora local — cadeia reescrita/truncada."
                 )
 
     return errors, last_ehash, verified_records
 
 
-def verify_exec_log(entries: list[dict], exec_log_path: Path) -> list[str]:
-    """Verifica a cadeia de hashes de `.henke/exec_log.jsonl` e cruza cada comando
-    de teste do ledger contra os registros reais executados."""
+def verify_exec_log(
+    entries: list[dict],
+    exec_log_path: Path,
+    *,
+    repo_root: Path | None = None,
+    state_root: Path | None = None,
+) -> list[str]:
+    """Verifica a cadeia de hashes de `exec_log.jsonl` e cruza cada comando
+    de teste do ledger contra os registros reais executados, barrando stale-pass."""
     log_p = Path(exec_log_path)
     if not log_p.is_file():
         return [f"UNVERIFIED_EXECUTION_EVIDENCE: arquivo de log '{log_p}' inexistente."]
@@ -696,11 +731,12 @@ def verify_exec_log(entries: list[dict], exec_log_path: Path) -> list[str]:
         return [f"UNVERIFIED_EXECUTION_EVIDENCE: falha ao ler '{log_p}'."]
     if not raw_lines:
         return [f"UNVERIFIED_EXECUTION_EVIDENCE: '{log_p}' está vazio."]
-    errors, _last, verified_records = _verify_log_chain_core(raw_lines, log_p)
+    errors, _last, verified_records = _verify_log_chain_core(
+        raw_lines, log_p, repo_root=repo_root, state_root=state_root
+    )
+    all_records = list(verified_records)
 
-    # A9 (banca v16): denylist nunca tocava os records do exec_log —
-    # `henke exec -- cmd /c "del /s /q x"` ficava custodiado e nunca sinalizado.
-    for j, vrec in enumerate(verified_records, 1):
+    for j, vrec in enumerate(all_records, 1):
         vcmd = str(vrec.get("cmd", ""))
         for pattern, reason in HAZARDOUS_PATTERNS:
             if re.search(pattern, vcmd, flags=re.IGNORECASE):
@@ -717,9 +753,6 @@ def verify_exec_log(entries: list[dict], exec_log_path: Path) -> list[str]:
         if not (is_test_cmd(full_cmd) or "testes_descobertos" in entry or "stdout_sha256" in entry):
             continue
         if not is_test_cmd(full_cmd):
-            # H2 (banca v13): `echo "5 passed"` minta registro de log honesto
-            # que casava com entrada de ledger editada à mão — declaração de
-            # teste exige que o comando seja um runner reconhecido.
             errors.append(
                 f"UNVERIFIED_EXECUTION_EVIDENCE: entrada #{i} declara testes "
                 f"mas '{full_cmd}' não é runner de teste reconhecido."
@@ -729,37 +762,56 @@ def verify_exec_log(entries: list[dict], exec_log_path: Path) -> list[str]:
         e_tests = entry.get("testes_descobertos")
         e_passed = entry.get("testes_passados")
         e_sha = entry.get("stdout_sha256")
+        e_hash = str(entry.get("entry_hash") or "").strip() or None
 
-        matched = False
-        for vrec in verified_records:
+        matched_rec: dict | None = None
+        for vrec in reversed(verified_records):
+            if e_hash is not None and vrec.get("entry_hash") != e_hash:
+                continue
             if vrec["cmd"] not in (full_cmd, raw_cmd):
                 continue
             if vrec["exit"] != e_exit or vrec["testes_descobertos"] != e_tests:
                 continue
-            # banca r5 — P1: 'passed' decide elegibilidade — o cruzamento
-            # exige identidade com o log, senão uma edição do ledger (0→1)
-            # virava verde com cadeia íntegra. Revisão: se o log registra
-            # 'passed', OMITI-LO no ledger também é adulteração — entrada
-            # que declara testes não pode calar o placar observado.
             if vrec.get("testes_passados") is not None \
                     and vrec["testes_passados"] != e_passed:
                 continue
             if e_sha is not None and vrec["stdout_sha256"] != str(e_sha).strip():
                 continue
-            # r4-A: contexto declarado no ledger tem que ser o do registro
-            # autenticado — senão cwd/snapshot forjados só no ledger passam.
             if any(k in entry and entry[k] != vrec.get(k) for k in _CTX_FIELDS):
                 continue
-            matched = True
-            # A7 (banca v12): consumo 1:1 — um registro do log não pode
-            # validar N entradas duplicadas do ledger.
+            matched_rec = vrec
             verified_records.remove(vrec)
             break
-        if not matched:
+        if matched_rec is None:
             errors.append(
                 f"UNVERIFIED_EXECUTION_EVIDENCE: entrada #{i} ('{full_cmd}', testes_descobertos={e_tests}) "
                 f"sem registro correspondente íntegro em '{log_p.name}'."
             )
+            continue
+
+        # Defesa em profundidade (VETO-01): rejeita LEDGER.json antigo (stale-pass)
+        # se houver qualquer execução de teste posterior do mesmo comando canônico
+        # com falha (exit != 0) ou execução posterior não refletida no ledger.
+        idx_matched = int(matched_rec.get("_seq_idx", -1))
+        matched_key = _record_canon_key(matched_rec)
+        for later in all_records:
+            if int(later.get("_seq_idx", -1)) <= idx_matched:
+                continue
+            same_cmd = (
+                _record_canon_key(later) == matched_key
+                or (later["cmd"] in (full_cmd, raw_cmd)
+                    and os.path.normcase(str(later.get("cwd") or ""))
+                    == os.path.normcase(str(matched_rec.get("cwd") or "")))
+            )
+            if not same_cmd:
+                continue
+            if later["exit"] != 0 or later in verified_records:
+                errors.append(
+                    f"UNVERIFIED_EXECUTION_EVIDENCE: entrada #{i} ('{full_cmd}') obsoleta — "
+                    f"execução posterior do mesmo comando em '{log_p.name}' registrou "
+                    f"exit={later['exit']} (stale-pass / replay bloqueado)."
+                )
+                break
 
     return errors
 
@@ -767,7 +819,9 @@ def verify_exec_log(entries: list[dict], exec_log_path: Path) -> list[str]:
 def audit_ledger_content(ledger_data: list[dict], allow_zero_tests: bool = False,
                          pkg: dict | None = None, exec_log_path: Path | None = None,
                          require_exec_log: bool = False,
-                         pkg_dir: Path | None = None) -> tuple[bool, list[str], int]:
+                         pkg_dir: Path | None = None,
+                         repo_root: Path | None = None,
+                         state_root: Path | None = None) -> tuple[bool, list[str], int]:
     errors = []
     total_tests_discovered = 0
 
@@ -878,8 +932,10 @@ def audit_ledger_content(ledger_data: list[dict], allow_zero_tests: bool = False
         )
 
     if require_exec_log or exec_log_path is not None:
-        target_log = exec_log_path if exec_log_path is not None else Path(".henke/exec_log.jsonl")
-        errors.extend(verify_exec_log(ledger_data, target_log))
+        target_log = exec_log_path if exec_log_path is not None else (
+            (Path(state_root) / "exec_log.jsonl") if state_root is not None else Path(".henke/exec_log.jsonl")
+        )
+        errors.extend(verify_exec_log(ledger_data, target_log, repo_root=repo_root, state_root=state_root))
 
     return len(errors) == 0, errors, total_tests_discovered
 
@@ -906,9 +962,19 @@ def main():
                         help="Exige verificação de integridade contra .henke/exec_log.jsonl")
     parser.add_argument("--exec-log", type=Path, default=None,
                         help="Caminho explícito do exec_log.jsonl (default: .henke/exec_log.jsonl)")
+    parser.add_argument("--repo", type=Path, default=None,
+                        help="Raiz do repositório auditado (necessário se exec_log externo sem cwd)")
+    parser.add_argument("--state-dir", type=Path, default=None,
+                        help="Diretório de estado (default: HENKE_STATE_DIR ou pai do ledger)")
     args = parser.parse_args()
 
-    ledger_path = args.ledger.resolve()
+    state_dir_opt = args.state_dir or (
+        Path(os.environ["HENKE_STATE_DIR"]) if os.environ.get("HENKE_STATE_DIR") else None
+    )
+    if args.ledger == Path(".henke/LEDGER.json") and state_dir_opt is not None:
+        ledger_path = (Path(state_dir_opt) / "LEDGER.json").resolve()
+    else:
+        ledger_path = args.ledger.resolve()
     if not ledger_path.is_file():
         # B10 (banca v13): malformado/uso sai exit 2, não 1.
         print(f"ERRO: Arquivo de ledger não encontrado em: '{ledger_path}'",
@@ -955,7 +1021,15 @@ def main():
         exec_log_p = args.exec_log.resolve()
     elif args.require_exec_log or has_sha_entries or has_test_entries:
         cand_log = ledger_path.parent / "exec_log.jsonl"
-        exec_log_p = cand_log if cand_log.is_file() else Path(".henke/exec_log.jsonl").resolve()
+        if cand_log.is_file():
+            exec_log_p = cand_log
+        elif state_dir_opt is not None:
+            exec_log_p = (Path(state_dir_opt) / "exec_log.jsonl").resolve()
+        else:
+            exec_log_p = Path(".henke/exec_log.jsonl").resolve()
+
+    eff_state_root = Path(args.state_dir).resolve() if args.state_dir is not None else ledger_path.parent
+    eff_repo_root = args.repo.resolve() if args.repo is not None else None
 
     ok, errors, total_tests = audit_ledger_content(
         content,
@@ -964,6 +1038,8 @@ def main():
         exec_log_path=exec_log_p,
         require_exec_log=args.require_exec_log,
         pkg_dir=Path(pkg_path).resolve().parent if pkg_path else None,
+        repo_root=eff_repo_root,
+        state_root=eff_state_root,
     )
     if not ok:
         print(f"FALHA NA AUDITORIA DO LEDGER ({len(errors)} violações):", file=sys.stderr)

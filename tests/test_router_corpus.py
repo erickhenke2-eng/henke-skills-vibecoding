@@ -18,6 +18,7 @@ diferente da régua anterior de 85% agregado (que tolerava ~20 erros em 147).
 O % agregado permanece como métrica informativa + piso de regressão.
 """
 from pathlib import Path
+import hashlib
 import json
 import sys
 import unittest
@@ -59,7 +60,7 @@ def _top1_ok(expected, top1) -> bool:
 class TestRouterCorpus(unittest.TestCase):
 
     def test_planning_without_matching_skill_keeps_mode_gates(self):
-        result = route_request("planeje zyxwvut")
+        result = route_request("planeje zyxwvut", scope_paths=[])
         self.assertEqual(result["mode"], "PLANEJAR")
         self.assertEqual(result["skills"], [])
         self.assertEqual(result["gates_required"], list(MODE_GATES["PLANEJAR"]))
@@ -67,12 +68,64 @@ class TestRouterCorpus(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.rows = _load_corpus()
-        cls.results = [(row, route_request(row["prompt"])) for row in cls.rows]
+        cls.results = [(row, route_request(row["prompt"], scope_paths=[])) for row in cls.rows]
+
+    def test_complete_selection(self):
+        from henke.auto_driver import _build_envelope
+        from henke.auto_policy import _normalize_route
+
+        for row, route in self.results:
+            with self.subTest(prompt=row["prompt"]):
+                names = [s["name"] for s in route["skills"]]
+                self.assertEqual(names, row["expect_skills"])
+                self.assertEqual(len(names), len(set(names)))
+                self.assertLessEqual(len(names), 6)
+                gate_mode = "EXECUTAR_COMPOUND" if row.get("compound") else route["mode"]
+                self.assertEqual(route["gates_required"], list(MODE_GATES[gate_mode]))
+                if "expect_dependencies" in row:
+                    edges = [(s["name"][6:], dep[6:]) for s in route["skills"]
+                             for dep in s["dependencies"]]
+                    self.assertEqual(edges, [tuple(edge) for edge in row["expect_dependencies"]])
+                if row.get("check_envelope"):
+                    envelope, error = _build_envelope(row["prompt"], _normalize_route(route),
+                                                      {}, {}, repo_root, "corpus", "echo")
+                    self.assertEqual(error, "")
+                    self.assertEqual([s["name"] for s in envelope["skills"]], names)
+                    for key in ("skills", "mode", "requires_human_auth", "gates_required"):
+                        self.assertEqual(envelope["route_json"][key], route[key])
+                    for skill in envelope["skills"]:
+                        raw = (repo_root / skill["name"] / "SKILL.md").read_bytes()
+                        self.assertEqual(skill["content"].encode("utf-8"), raw)
+                        self.assertEqual(skill["sha256"], hashlib.sha256(raw).hexdigest())
 
     def test_corpus_size(self):
         self.assertGreaterEqual(
             len(self.rows), MIN_CORPUS_LINES,
             f"corpus com {len(self.rows)} linhas; mínimo {MIN_CORPUS_LINES}")
+
+    def test_negation_scope_without_git_affinity(self):
+        from henke.auto_driver import _build_envelope
+
+        rows = [row for row in self.rows if row.get("negation_scope")]
+        self.assertTrue(rows)
+        for row in rows:
+            with self.subTest(prompt=row["prompt"]):
+                route = route_request(row["prompt"], scope_paths=[])
+                names = [skill["name"] for skill in route["skills"]]
+                self.assertEqual(names, row["expect_skills"])
+                self.assertEqual(route["mode"], row["expect_mode"])
+                self.assertEqual(route["requires_human_auth"], row["expect_auth"])
+                self.assertEqual(route["gates_required"], list(MODE_GATES[row["expect_mode"]]))
+                edges = [(s["name"][6:], dep[6:]) for s in route["skills"]
+                         for dep in s["dependencies"]]
+                self.assertEqual(edges, [tuple(edge) for edge in row["expect_dependencies"]])
+                envelope, error = _build_envelope(row["prompt"], route, {}, {},
+                                                  repo_root, "negation", "echo")
+                self.assertEqual(error, "")
+                self.assertEqual([skill["name"] for skill in envelope["skills"]], names)
+                for skill in envelope["skills"]:
+                    self.assertEqual(skill["content"].encode("utf-8"),
+                                     (repo_root / skill["name"] / "SKILL.md").read_bytes())
 
     def test_mode_and_auth_per_line(self):
         for row, res in self.results:

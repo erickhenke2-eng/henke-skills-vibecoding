@@ -180,9 +180,6 @@ def main(argv: list[str] | None = None) -> int:
                   f"{sorted(_valid_modes)}.", file=sys.stderr)
             return 2
         if mode == "ANALISAR":
-            # F-07 (enforced): ANALISAR é read-only contra o objeto auditado
-            # (AGENTS.md §2 / PROTOCOLO §2). A evidência pertence a diretório
-            # externo — recusa qualquer caminho que resolva dentro do repo.
             def _inside_repo(p: Path) -> bool:
                 try:
                     p.resolve().relative_to(repo_root)
@@ -190,11 +187,19 @@ def main(argv: list[str] | None = None) -> int:
                 except ValueError:
                     return False
                 except OSError:
-                    # caminho irresolúvel não é "fora" — assume dentro (fail-closed)
                     return True
-            # sdir também precisa ser externo: exec grava events.jsonl (e
-            # qualquer consumidor de state_dir) sob ele — flags externas de
-            # ledger/exec-log sozinhas não bastam.
+
+            # Quando --ledger e --exec-log externos foram passados sem HENKE_STATE_DIR,
+            # deriva o diretório de estado efêmero externo a partir de exec_log_p.parent.
+            explicit_ext_state = (
+                ns.ledger is not None
+                and ns.exec_log is not None
+                and not os.environ.get("HENKE_STATE_DIR")
+                and not _inside_repo(ledger_p)
+                and not _inside_repo(exec_log_p)
+            )
+            if explicit_ext_state:
+                sdir = exec_log_p.parent
             _bad = [str(p) for p in (sdir, ledger_p, exec_log_p) if _inside_repo(p)]
             if _bad:
                 print("ERRO: modo ANALISAR não pode gravar evidência dentro "
@@ -204,6 +209,29 @@ def main(argv: list[str] | None = None) -> int:
                 print("Aponte --ledger/--exec-log para fora (ex.: %TEMP%) ou "
                       "defina HENKE_STATE_DIR absoluto.", file=sys.stderr)
                 return 2
+            prev_mode = os.environ.get("HENKE_MODE")
+            prev_b = os.environ.get("PYTHONDONTWRITEBYTECODE")
+            prev_sdir = os.environ.get("HENKE_STATE_DIR")
+            os.environ["HENKE_MODE"] = "ANALISAR"
+            os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+            if explicit_ext_state:
+                os.environ["HENKE_STATE_DIR"] = str(sdir)
+            try:
+                return _cmd_exec(repo_root, ledger_p, exec_log_p, ns.cmd, cli_timeout=ns.timeout)
+            finally:
+                if prev_mode is None:
+                    os.environ.pop("HENKE_MODE", None)
+                else:
+                    os.environ["HENKE_MODE"] = prev_mode
+                if prev_b is None:
+                    os.environ.pop("PYTHONDONTWRITEBYTECODE", None)
+                else:
+                    os.environ["PYTHONDONTWRITEBYTECODE"] = prev_b
+                if explicit_ext_state:
+                    if prev_sdir is None:
+                        os.environ.pop("HENKE_STATE_DIR", None)
+                    else:
+                        os.environ["HENKE_STATE_DIR"] = prev_sdir
         return _cmd_exec(repo_root, ledger_p, exec_log_p, ns.cmd, cli_timeout=ns.timeout)
 
     if head == "run":
@@ -318,6 +346,13 @@ def main(argv: list[str] | None = None) -> int:
     p_clean.add_argument("--purge-expired", action="store_true", help="Purgar batch expirado (exige --confirm-batch)")
     p_clean.add_argument("--confirm-batch", default=None, help="Confirmação humana do batch-id a purgar")
     p_clean.add_argument("--json", action="store_true", help="Saída em JSON")
+
+    p_ledger = sub.add_parser("ledger", help="Operações auditadas de manutenção do LEDGER.json e exec_log.jsonl")
+    ledger_sub = p_ledger.add_subparsers(dest="ledger_cmd", required=True)
+    p_lreset = ledger_sub.add_parser("reset", help="Reinicia LEDGER.json, exec_log.jsonl e exec-tips com registro auditado")
+    p_lreset.add_argument("--repo", type=Path, default=Path("."), help="Repositório alvo")
+    p_lreset.add_argument("--state-dir", type=Path, default=None, help="Diretório de estado absoluto opcional")
+    p_lreset.add_argument("--reason", required=True, help="Justificativa técnica obrigatória (>= 5 caracteres)")
 
     p_session = sub.add_parser("session", help="Sentinel de sessão com rastreamento de artefatos")
     session_sub = p_session.add_subparsers(dest="session_cmd", required=True)
@@ -507,6 +542,71 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.subcmd == "install-hook":
         return _cmd_install_hook(args.repo.resolve(), force=args.force)
+
+    if args.subcmd == "ledger" and args.ledger_cmd == "reset":
+        from henke.rs_custody import _exec_tip_path, _exec_tip_path_legacy, load_exec_tip
+        from henke.state_paths import state_dir as _state_dir
+        from henke.winpath import resolve_filesystem_path
+
+        reason = str(args.reason or "").strip()
+        if len(reason) < 5:
+            print("ERRO: --reason deve conter ao menos 5 caracteres.", file=sys.stderr)
+            return 2
+        repo_r = resolve_filesystem_path(args.repo.resolve())
+        if args.state_dir is not None:
+            if not Path(args.state_dir).is_absolute():
+                print("ERRO: --state-dir deve ser caminho absoluto.", file=sys.stderr)
+                return 2
+            target_sdir = resolve_filesystem_path(args.state_dir)
+        else:
+            try:
+                target_sdir = resolve_filesystem_path(_state_dir(repo_r))
+            except ValueError as exc:
+                print(f"ERRO: {exc}", file=sys.stderr)
+                return 2
+        if os.environ.get("HENKE_MODE", "").strip().upper() == "ANALISAR" and target_sdir.is_relative_to(repo_r):
+            print("ERRO: modo ANALISAR não pode alterar estado dentro do repo auditado.", file=sys.stderr)
+            return 2
+        is_canon = os.path.normcase(str(target_sdir)) == os.path.normcase(str(repo_r / ".henke"))
+        prior_tip = load_exec_tip(repo_r) if is_canon else load_exec_tip(repo_r, state_root=target_sdir)
+        for p in (
+            target_sdir / "exec_log.jsonl",
+            _exec_tip_path(repo_r, state_root=target_sdir),
+            *([_exec_tip_path_legacy(repo_r)] if is_canon else []),
+        ):
+            try:
+                p.unlink(missing_ok=True)
+            except OSError as exc:
+                print(f"ERRO: falha ao remover '{p}': {exc}", file=sys.stderr)
+                return 2
+        try:
+            target_sdir.mkdir(parents=True, exist_ok=True)
+            from henke.rs_io import _atomic_write_json
+            _atomic_write_json(target_sdir / "LEDGER.json", [])
+        except OSError as exc:
+            print(f"ERRO: falha ao reinicializar LEDGER.json: {exc}", file=sys.stderr)
+            return 2
+        try:
+            from henke.event_store import append_event
+            prev_sd = os.environ.get("HENKE_STATE_DIR")
+            os.environ["HENKE_STATE_DIR"] = str(target_sdir)
+            try:
+                append_event(repo_r, "ledger_reset", {"reason": reason, "previous_tip": prior_tip})
+            finally:
+                if prev_sd is None:
+                    os.environ.pop("HENKE_STATE_DIR", None)
+                else:
+                    os.environ["HENKE_STATE_DIR"] = prev_sd
+        except Exception:
+            pass
+        print(json.dumps({
+            "reset": True,
+            "repo": str(repo_r),
+            "state_dir": str(target_sdir),
+            "previous_tip": prior_tip,
+            "reason": reason,
+        }, ensure_ascii=False, indent=2))
+        return 0
 
     
     return 2

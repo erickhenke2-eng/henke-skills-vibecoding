@@ -34,6 +34,71 @@ if hasattr(sys.stderr, "reconfigure"):
 
 _FORBIDDEN_WILDCARD_SCOPES = {"*", "**", "**/*", "./*", "./**", "/*", "/**"}
 GATE_BASELINE_REL = ".henke/gate-baseline.json"
+DEFAULT_BASELINE = GATE_BASELINE_REL
+
+
+def _baseline_tip_path(repo: Path) -> Path:
+    from henke.state_paths import secret_dir, secret_key_name
+    from henke.winpath import resolve_filesystem_path, safe_regular_file
+
+    repo_res = resolve_filesystem_path(repo)
+    root = resolve_filesystem_path(secret_dir(repo_res))
+    if root.is_relative_to(repo_res):
+        raise ValueError("recibo de baseline deve ficar fora do repositório")
+    return safe_regular_file(root / "baselines" / (secret_key_name(repo_res) + ".tip"), root)
+
+
+def _git_config_fingerprint(cwd: Path) -> str | None:
+    from henke.rs_git import git_clean
+
+    res = git_clean(Path(cwd), "config", "--local", "--list", check=False)
+    if res.returncode != 0:
+        return None
+    lines = sorted(ln for ln in res.stdout.splitlines() if ln.strip())
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+
+
+def _hooks_fingerprint(cwd: Path) -> dict[str, str | None] | None:
+    from henke.rs_git import git_clean
+
+    res = git_clean(Path(cwd), "rev-parse", "--git-path", "hooks", check=False)
+    if res.returncode != 0:
+        return None
+    raw = res.stdout.strip()
+    hooks_dir = Path(raw) if Path(raw).is_absolute() else (Path(cwd) / raw)
+    if not hooks_dir.is_dir():
+        return {}
+    out: dict[str, str | None] = {}
+    for p in sorted(hooks_dir.iterdir()):
+        if p.is_file() and not p.name.endswith(".sample"):
+            try:
+                out[p.name] = hashlib.sha256(p.read_bytes()).hexdigest()
+            except OSError:
+                out[p.name] = None
+    return out
+
+
+def read_canonical_baseline(repo: Path | str) -> dict | None:
+    """Autentica os mesmos bytes de `.henke/gate-baseline.json` contra o `.tip` externo."""
+    from henke.winpath import resolve_filesystem_path, safe_regular_file
+
+    repo_res = resolve_filesystem_path(repo)
+    try:
+        path = safe_regular_file(repo_res / DEFAULT_BASELINE, repo_res)
+        tip = _baseline_tip_path(repo_res)
+        if not path.exists() and not tip.exists():
+            return None
+        if not path.is_file() or not tip.is_file():
+            raise ValueError("baseline ou recibo ausente; revise a custódia antes de recapturar com 'baseline --force'")
+        payload = path.read_bytes()
+        if hashlib.sha256(payload).hexdigest() != tip.read_text(encoding="ascii").strip():
+            raise ValueError("conteúdo diverge do recibo de emissão")
+        data = json.loads(payload)
+        if not isinstance(data, dict):
+            raise ValueError("baseline deve conter um objeto JSON")
+        return data
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"GATE-BASELINE-INVALID: {DEFAULT_BASELINE}: {exc}") from exc
 
 
 def _decode_spec(raw: bytes) -> str:
@@ -241,13 +306,13 @@ def _git_paths_z(git_root: Path, *args: str, index_snapshot: Path | None = None)
 
 def read_gate_baseline(repo: Path) -> dict | None:
     """Confere a custódia, a âncora e a metaconfiguração Git da baseline local."""
-    from henke.henke_gate import git, read_canonical_baseline, _git_config_fingerprint, _hooks_fingerprint
+    from henke.rs_git import git_clean
 
     data = read_canonical_baseline(repo)
     if data is None:
         return None
     try:
-        if git(repo, "check-ignore", "-q", "--", GATE_BASELINE_REL, check=False).returncode != 0:
+        if git_clean(repo, "check-ignore", "-q", "--", GATE_BASELINE_REL, check=False).returncode != 0:
             raise ValueError("arquivo precisa ser local e ignorado pelo Git")
         if (not isinstance(data, dict) or data.get("version") != 1
                 or data.get("_self_rel") != GATE_BASELINE_REL
@@ -257,9 +322,9 @@ def read_gate_baseline(repo: Path) -> dict | None:
             raise ValueError("formato incompatível com henke_gate.py baseline")
         datetime.fromisoformat(data["captured_at"])
         for key, args in (("head", ("rev-parse", "HEAD")), ("branch", ("branch", "--show-current"))):
-            if data.get(key) != git(repo, *args).stdout.strip():
+            if data.get(key) != git_clean(repo, *args).stdout.strip():
                 raise ValueError(f"{key} diverge do repositório atual")
-        git_root = Path(git(repo, "rev-parse", "--show-toplevel").stdout.strip()).resolve()
+        git_root = Path(git_clean(repo, "rev-parse", "--show-toplevel").stdout.strip()).resolve()
         if git_root != repo.resolve() or Path(data["toplevel"]).resolve() != git_root:
             raise ValueError("toplevel diverge do repositório atual")
         cfg = _git_config_fingerprint(repo)

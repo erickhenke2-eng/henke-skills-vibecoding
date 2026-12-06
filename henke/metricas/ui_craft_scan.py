@@ -735,12 +735,20 @@ def scan_ui_craft_path(
 
 
 def _git_text(repo: Path, args: list[str]) -> tuple[int, str]:
-    env = os.environ.copy()
+    try:
+        _suite_root = Path(__file__).resolve().parents[2]
+        if str(_suite_root) not in sys.path:
+            sys.path.insert(0, str(_suite_root))
+        from henke.state_paths import sanitized_child_env
+        env = sanitized_child_env(Path(repo).resolve())
+    except Exception:
+        return 2, "sanitized_child_env indisponível"
     env.setdefault("GIT_OPTIONAL_LOCKS", "0")
     env.setdefault("LC_ALL", "C")
     try:
         res = subprocess.run(
-            ["git", *args], cwd=str(repo), capture_output=True, timeout=10, env=env,
+            ["git", "-c", "core.fsmonitor=false", "-c", "diff.external=", *args],
+            cwd=str(repo), capture_output=True, timeout=10, env=env,
         )
         output = res.stdout if res.returncode == 0 else (res.stderr or res.stdout)
         return res.returncode, output.decode("utf-8")

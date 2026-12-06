@@ -93,7 +93,7 @@ python henke/metricas/assertless_scan.py <diretório_de_testes>
 python henke/metricas/a11y_scan.py .
 
 # 4. Testes de mutação cirúrgica no diff (caça a testes fracos)
-python henke/metricas/mutant_hunt.py --target <arquivo.py> --diff --test-cmd "<cmd_teste>"
+python henke/metricas/mutant_hunt.py --target <arquivo.py> --diff --min-kill-rate 80 --test-cmd "<cmd_teste>"
 
 # 5. Verificação de deriva de escopo (exige spec aprovada)
 python henke/spec_drift.py --repo . --spec docs/designs/<sua-feature>.md

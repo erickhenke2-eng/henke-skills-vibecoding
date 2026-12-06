@@ -23,10 +23,12 @@ from henke.gate_cache import (
     store_cached_gate,
 )
 from henke.process_runner import run_process
-
+from henke.process_supervisor import TIMEOUT_RETURNCODE
+from henke.winpath import resolve_filesystem_path
 
 
 def _cmd_gate(gate_name: str, extra_args: list[str], repo_root: Path = Path(".")) -> int:
+    repo_root = resolve_filesystem_path(repo_root)
     if extra_args and extra_args[0] == "--":
         extra_args = extra_args[1:]
     script_path = GATE_MAP.get(gate_name)
@@ -44,15 +46,12 @@ def _cmd_gate(gate_name: str, extra_args: list[str], repo_root: Path = Path(".")
             no_cache = True
         elif a == "--clear-cache":
             clear_cache(repo_root)
-            # DS-19: limpar e sair 0 SEM executar o portão parecia verde —
-            # o operador pedia veredito fresco e recebia nada. Limpa e SEGUE
-            # para a execução (equivalente a --no-cache nesta rodada).
             no_cache = True
             print("[OK] Cache de portões limpo — executando portão.")
         else:
             args.append(a)
 
-    if not args and gate_name in ("hazard", "a11y", "assertless", "ui-craft", "bootstrap"):
+    if not args and gate_name in ("hazard", "a11y", "assertless", "ui-craft", "tornado", "bootstrap"):
         if gate_name == "assertless" and (repo_root / "tests").is_dir():
             args = [str(repo_root / "tests")]
         elif gate_name == "bootstrap":
@@ -65,16 +64,17 @@ def _cmd_gate(gate_name: str, extra_args: list[str], repo_root: Path = Path(".")
         cached = get_cached_gate(cache_key, repo_root=repo_root)
         if cached is not None:
             code = cached.get("exit_code", cached.get("returncode", 0))
-            print(f"[CACHE HIT] {gate_name} (exit {code})")
-            if cached.get("stdout"):
-                sys.stdout.write(cached["stdout"])
-                if not cached["stdout"].endswith("\n"):
-                    sys.stdout.write("\n")
-            if cached.get("stderr"):
-                sys.stderr.write(cached["stderr"])
-                if not cached["stderr"].endswith("\n"):
-                    sys.stderr.write("\n")
-            return code
+            if code in (0, 1):
+                print(f"[CACHE HIT] {gate_name} (exit {code})")
+                if cached.get("stdout"):
+                    sys.stdout.write(cached["stdout"])
+                    if not cached["stdout"].endswith("\n"):
+                        sys.stdout.write("\n")
+                if cached.get("stderr"):
+                    sys.stderr.write(cached["stderr"])
+                    if not cached["stderr"].endswith("\n"):
+                        sys.stderr.write("\n")
+                return code
 
     res = run_process([sys.executable, "-Es", str(script_path), *args], cwd=str(repo_root), timeout_sec=120.0)
     out_text = res.stdout or ""
@@ -84,7 +84,12 @@ def _cmd_gate(gate_name: str, extra_args: list[str], repo_root: Path = Path(".")
     if err_text:
         sys.stderr.write(err_text)
 
-    if gate_name != "bootstrap":
+    if (
+        gate_name != "bootstrap"
+        and res.returncode in (0, 1)
+        and not res.timed_out
+        and not getattr(res, "capture_incomplete", False)
+    ):
         store_cached_gate(
             cache_key,
             {
@@ -93,12 +98,12 @@ def _cmd_gate(gate_name: str, extra_args: list[str], repo_root: Path = Path(".")
                 "returncode": res.returncode,
                 "stdout": out_text,
                 "stderr": err_text,
-                "passed": res.returncode == 0 and not res.timed_out,
+                "passed": res.returncode == 0,
             },
             repo_root=repo_root,
         )
     enforce_ram_limit(500.0, repo_root=repo_root)
-    return res.returncode
+    return TIMEOUT_RETURNCODE if res.timed_out else res.returncode
 
 
 def _format_manifest_output(scanner_id: str, res, repo_root: Path) -> str:
@@ -110,25 +115,25 @@ def _format_manifest_output(scanner_id: str, res, repo_root: Path) -> str:
     for r in res.reasons:
         lines.append(f"note: {r}")
     if scanner_id == "hazard":
-        # banca-v20 (F3): inventário PT-13 — supressão nunca é invisível no
-        # agregado. Standalone imprime SUPPRESSED; o check passava a mostrar
-        # só "0 finding(s)". Reconta por arquivo escaneado nesta rodada.
-        try:
-            import henke.metricas.hazard_scan as _hz
-            supp_log: list = []
-            # banca-v20r2 (V4): reutilizados pelo manifesto carregam as mesmas
-            # supressões — inventário por rodada cobre scanned + reused.
-            for rel in list(res.scanned_files) + list(res.reused_files):
-                p = Path(repo_root) / rel
-                try:
-                    raw = p.read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    continue
-                _hz._extract_suppressions(raw, rel, p.suffix, supp_log)
-            for rule, path, ln, motivo in supp_log:
+        stored_supps = getattr(res, "suppressions", None)
+        if stored_supps is not None:
+            for rule, path, ln, motivo in stored_supps:
                 lines.append(f"SUPPRESSED {rule} {path}:{ln} — {motivo}")
-        except Exception as exc:
-            lines.append(f"note: suppression_scan_error:{type(exc).__name__}")
+        else:
+            try:
+                import henke.metricas.hazard_scan as _hz
+                supp_log: list = []
+                for rel in list(res.scanned_files) + list(res.reused_files):
+                    p = Path(repo_root) / rel
+                    try:
+                        raw = p.read_text(encoding="utf-8", errors="replace")
+                    except OSError:
+                        continue
+                    _hz._extract_suppressions(raw, rel, p.suffix, supp_log)
+                for rule, path, ln, motivo in supp_log:
+                    lines.append(f"SUPPRESSED {rule} {path}:{ln} — {motivo}")
+            except Exception as exc:
+                lines.append(f"note: suppression_scan_error:{type(exc).__name__}")
     lines.append(
         f"{len(res.scanned_files)} file(s) scanned this round, "
         f"{len(res.reused_files)} reused, {len(res.findings)} finding(s)"
@@ -275,9 +280,11 @@ def _drop_repo_syspath(repo_root: Path) -> None:
     """PT-6: PYTHONPATH/sys.path apontando para dentro do repo auditado fazia
     `import henke.metricas.*` no PROCESSO PAI carregar código hostil
     (sitecustomize/meta-path finder) antes de qualquer sandbox. Remove toda
-    entrada que resolve dentro do alvo."""
+    entrada que resolve dentro do alvo, preservando a raiz instalada da própria
+    suíte quando o Henke audita o próprio repositório Henke."""
     try:
-        rr = Path(repo_root).resolve()
+        rr = resolve_filesystem_path(repo_root)
+        pkg_root = resolve_filesystem_path(SCRIPTS_DIR.parent)
     except OSError:
         return
     kept = []
@@ -285,8 +292,11 @@ def _drop_repo_syspath(repo_root: Path) -> None:
         if not entry:
             continue
         try:
-            resolved = Path(entry).resolve()
+            resolved = resolve_filesystem_path(Path(entry))
         except OSError:
+            continue
+        if resolved == pkg_root:
+            kept.append(entry)
             continue
         if resolved == rr or rr in resolved.parents:
             continue
@@ -295,22 +305,19 @@ def _drop_repo_syspath(repo_root: Path) -> None:
 
 
 def _record_check_evidence(repo_root: Path, run_path: Path, results: list[dict]) -> None:
-    """Grava stdout/stderr/exit de cada portão executado e registra a tríade.
-
-    O arquivo nasce confinado em `.henke/evidence/<run_id>/`; `record_gate` da
-    API interna calcula o sha256 dos bytes confinados e mantém `manual=False`.
-    A superfície manual `henke run record-gate` permanece inalterada.
-    """
+    """Grava stdout/stderr/exit de cada portão executado e registra a tríade."""
     from henke.rs_mutations import record_gate as internal_record_gate
     from henke.winpath import is_reparse_path
 
-    run_id = run_path.stem
-    state_root = repo_root / ".henke"
-    ev_root = state_root / "evidence" / run_id
     _validate_check_run_path(repo_root, run_path)
+    repo_res = resolve_filesystem_path(repo_root)
+    run_res = resolve_filesystem_path(run_path)
+    run_id = run_res.stem
+    state_root = repo_res / ".henke"
+    ev_root = state_root / "evidence" / run_id
     for directory in (ev_root.parent, ev_root):
         directory.mkdir(exist_ok=True)
-        if is_reparse_path(directory) or directory.resolve() != directory:
+        if is_reparse_path(directory) or resolve_filesystem_path(directory) != directory:
             raise ValueError(f"diretório de evidência fora do confinamento: {directory}")
     for item in results:
         gate = item["gate"]
@@ -333,7 +340,7 @@ def _record_check_evidence(repo_root: Path, run_path: Path, results: list[dict])
             stream.write(payload)
             evidence = Path(stream.name)
         internal_record_gate(
-            run_path,
+            run_res,
             gate,
             int(item.get("exit_code", 2)),
             f"henke check --record-run;cached={bool(item.get('cached'))}",
@@ -346,10 +353,15 @@ def _record_check_evidence(repo_root: Path, run_path: Path, results: list[dict])
 def _validate_check_run_path(repo_root: Path, run_path: Path) -> None:
     from henke.winpath import is_reparse_path
 
-    state_root = repo_root / ".henke"
-    if (run_path.parent != state_root / "runs" or not run_path.is_file()
-            or any(is_reparse_path(path) for path in (state_root, run_path.parent, run_path))
-            or run_path.resolve() != run_path):
+    raw_repo = Path(repo_root)
+    raw_state = raw_repo / ".henke"
+    if any(is_reparse_path(path) for path in (raw_repo, raw_state, run_path.parent, run_path)):
+        raise ValueError("run inexistente ou fora do layout seguro .henke/runs")
+    repo_res = resolve_filesystem_path(raw_repo)
+    state_root = repo_res / ".henke"
+    run_abs = resolve_filesystem_path(Path(os.path.abspath(run_path)))
+    if (run_abs.parent != state_root / "runs" or not run_abs.is_file()
+            or resolve_filesystem_path(run_path.resolve()) != run_abs):
         raise ValueError("run inexistente ou fora do layout seguro .henke/runs")
 
 
@@ -437,11 +449,19 @@ def _prepare_staged_hazard_manifest(
 
 def _capture_staged_index(repo_root: Path, snapshot: Path) -> tuple[Path, bool, bytes | None]:
     from henke.spec_drift import canonical_index_path, read_staged_index
+    from henke.winpath import is_reparse_path
 
-    canonical = canonical_index_path(repo_root)
+    repo_res = resolve_filesystem_path(repo_root)
+    canonical = resolve_filesystem_path(canonical_index_path(repo_res))
     native_lock = canonical.with_suffix(".lock")
     requested = os.environ.get("GIT_INDEX_FILE")
-    index_path = repo_root / requested if requested is not None else canonical
+    if requested is not None:
+        raw_req = Path(requested) if Path(requested).is_absolute() else (repo_res / requested)
+        if is_reparse_path(raw_req) or is_reparse_path(raw_req.parent):
+            raise ValueError("use o índice canônico do worktree ou git commit --all")
+        index_path = resolve_filesystem_path(Path(os.path.abspath(raw_req)))
+    else:
+        index_path = canonical
     if index_path not in (canonical, native_lock):
         raise ValueError("use o índice canônico do worktree ou git commit --all")
     locked = index_path == native_lock
@@ -477,6 +497,7 @@ def _cmd_check(
     record_run: str | None = None,
     allow_proto: bool = False,
 ) -> int:
+    repo_root = resolve_filesystem_path(repo_root)
     _drop_repo_syspath(repo_root)
     record_run_path: Path | None = None
     record_anchor: tuple[str | None, str | None] | None = None
@@ -850,7 +871,14 @@ def _cmd_check(
                     return 2
             except (OSError, TypeError):
                 return 2
+            from henke.import_graph import build_import_graph
+
             spec_by_id = {s.scanner_id: s for s in scanner_specs()}
+            shared_graph = None
+            try:
+                shared_graph = build_import_graph(repo_root)
+            except Exception:
+                shared_graph = None
             manifest_results: dict[str, dict] = {}
             for name, _script, _args in checks_to_run:
                 scanner_id = name.replace("_scan", "")
@@ -859,27 +887,26 @@ def _cmd_check(
                 res = run_incremental_scan(
                     repo_root, spec_by_id[scanner_id],
                     full=full or effective_no_cache,
+                    import_graph=shared_graph,
                 )
-                # DS-4: exit 3 = n/a (nada elegível a verificar) é veredito
-                # físico honesto — não reprova, mas também não é PASS.
                 passed = res.exit_code in (0, 3)
                 if not passed:
                     overall_ok = False
-                # P1-03: espelha o resultado incremental no event store v2.
                 _mirror_event(repo_root, "scan_result", {
                     "scanner": scanner_id,
                     "exit_code": res.exit_code,
                     "full_scan": res.full_scan,
                     "scanned": list(res.scanned_files)[:200],
                 })
+                fmt_out = _format_manifest_output(scanner_id, res, repo_root)
                 manifest_results[name] = {
                     "gate": name,
                     "exit_code": res.exit_code,
                     "passed": passed,
-                    "output": _format_manifest_output(scanner_id, res, repo_root),
+                    "output": fmt_out,
                     "cached": False,
                     "command": f"scan-manifest:{scanner_id}",
-                    "raw_stdout": _format_manifest_output(scanner_id, res, repo_root),
+                    "raw_stdout": fmt_out,
                     "raw_stderr": "",
                     "manifest": {
                         "full_scan": res.full_scan,
@@ -903,9 +930,12 @@ def _cmd_check(
             uncached: list[tuple[int, str, Path, list[str]]] = []
             cached_results: dict[int, dict] = {}
             for idx, (name, script_path, gate_args) in enumerate(script_gates):
+                if effective_no_cache or name == "bootstrap":
+                    uncached.append((idx, name, script_path, gate_args))
+                    continue
                 key = compute_cache_key(name, script_path, gate_args, repo_root)
-                cached = None if effective_no_cache or name == "bootstrap" else get_cached_gate(key, repo_root=repo_root)
-                if cached is not None:
+                cached = get_cached_gate(key, repo_root=repo_root)
+                if cached is not None and cached.get("exit_code", cached.get("returncode", 0)) in (0, 1):
                     exit_code = cached.get("exit_code", cached.get("returncode", 0))
                     passed = exit_code in (0, 3)
                     if not passed:
@@ -931,11 +961,18 @@ def _cmd_check(
             par_results = run_gates_parallel(
                 specs, max_parallel=jobs, filter_root=repo_root)
             for (idx, name, script_path, gate_args), gres in zip(uncached, par_results):
-                passed = gres.passed
+                passed = gres.passed and not getattr(gres, "timed_out", False) and not getattr(gres, "output_error", False)
                 if not passed:
                     overall_ok = False
                 out_text = ((gres.stdout or "") + (gres.stderr or "")).strip()
-                if not staged and name != "bootstrap":
+                cacheable = (
+                    not staged
+                    and name != "bootstrap"
+                    and gres.exit_code in (0, 1)
+                    and not getattr(gres, "timed_out", False)
+                    and not getattr(gres, "output_error", False)
+                )
+                if cacheable:
                     store_cached_gate(
                         compute_cache_key(name, script_path, gate_args, repo_root),
                         {
@@ -950,7 +987,6 @@ def _cmd_check(
                         repo_root=repo_root,
                     )
                     enforce_ram_limit(500.0, repo_root=repo_root)
-                    # P1-03: espelha veredito no event store v2 (best-effort).
                     _mirror_event(repo_root, "gate_result", {
                         "key": compute_cache_key(
                             name, script_path, gate_args, repo_root),
@@ -962,6 +998,8 @@ def _cmd_check(
                     "passed": passed,
                     "output": out_text,
                     "cached": False,
+                    "timed_out": bool(getattr(gres, "timed_out", False)),
+                    "output_error": bool(getattr(gres, "output_error", False)),
                     "command": command_by_idx.get(idx, f"gate:{name}"),
                     "raw_stdout": gres.stdout or "",
                     "raw_stderr": gres.stderr or "",
@@ -972,6 +1010,25 @@ def _cmd_check(
         if staged and not _verify_native_index_lock(index_path, locked_index, index_data):
             return 1
 
+        # Agregação integral sobre results = manifest_results + script_gates (VETO-02 / AGENTS.md §4):
+        has_infra_err = any(
+            r["exit_code"] in (2, 125) or r.get("output_error")
+            for r in results
+        )
+        has_gate_fail = any(
+            r["exit_code"] in (1, 124) or r.get("timed_out")
+            for r in results
+        )
+        has_real_green = any(r["exit_code"] == 0 for r in results)
+        all_na = (not has_infra_err) and (not has_gate_fail) and (not has_real_green)
+        overall_ok = (not has_infra_err) and (not has_gate_fail) and has_real_green
+        final_exit = (
+            2 if has_infra_err
+            else 1 if has_gate_fail
+            else 2 if all_na
+            else 0
+        )
+
         if record_run_path is not None:
             try:
                 _record_check_evidence(repo_root, record_run_path, results)
@@ -980,16 +1037,17 @@ def _cmd_check(
                 return 2
 
         if as_json:
-            print(json.dumps({
+            json_payload: dict[str, object] = {
                 "repo": str(repo_root),
                 "passed": overall_ok,
                 "staged": staged,
                 "gates": results,
-                # banca-v20r2 (N3): consumidor JSON lia "passed":true como
-                # "suíte verificada" — mesmo marcador n/a do modo texto.
                 "test_execution": {"na": True,
                     "note": "fora do escopo deste comando; prove a suíte via `henke exec`"},
-            }, ensure_ascii=False, indent=2))
+            }
+            if all_na:
+                json_payload["blocked_reason"] = "ALL-GATES-N/A"
+            print(json.dumps(json_payload, ensure_ascii=False, indent=2))
         else:
             for item in results:
                 if item["exit_code"] == 3:
@@ -1002,15 +1060,14 @@ def _cmd_check(
                 if item["output"]:
                     for ln in item["output"].splitlines():
                         print(f"  {ln}")
-            # banca-v20 (F4): `henke check` não executa suíte de testes — o
-            # verde aqui cobre só os portões estáticos; suíte prova-se via
-            # `henke exec`. Sem a nota, verde era lido como "testes passam".
+            if all_na:
+                print("[BLOCKED] ALL-GATES-N/A — nenhum portão retornou veredito verde real (exit 0).")
             print("[N/A] test_execution — fora do escopo deste comando; "
                   "prove a suíte via `henke exec`")
 
         if not staged:
             enforce_ram_limit(500.0, repo_root=repo_root)
-        return 0 if overall_ok else 1
+        return final_exit
     finally:
         if staged_temp_ctx is not None:
             try:

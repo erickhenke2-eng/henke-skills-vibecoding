@@ -11,6 +11,7 @@ pública: todo encerramento passa por um handle devolvido por
 """
 from __future__ import annotations
 
+from dataclasses import replace
 import os
 from pathlib import Path
 import shlex
@@ -123,18 +124,4 @@ def run_process(
     with ChildSupervisor() as supervisor:
         child = supervisor.start(tokens, cwd=work_dir, env=child_env, max_output_bytes=max_output_bytes)
         res = supervisor.wait(child, timeout_sec=float(timeout_sec) if timeout_sec is not None else None)
-    if res.timed_out:
-        # Semântica Wave 6: timeout reporta código não-zero legado (1), nunca 124.
-        res = ProcessExecutionResult(
-            returncode=1,
-            stdout=res.stdout,
-            stderr=res.stderr,
-            timed_out=res.timed_out,
-            killed_tree=res.killed_tree,
-            duration_ms=res.duration_ms,
-            stdout_sha256=res.stdout_sha256,
-            stderr_sha256=res.stderr_sha256,
-            output_truncated=res.output_truncated,
-            termination_reason=res.termination_reason,
-        )
-    return res
+    return replace(res, returncode=1) if res.timed_out else res

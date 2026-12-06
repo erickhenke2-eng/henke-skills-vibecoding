@@ -78,6 +78,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("gate", choices=sorted(GATES))
     ap.add_argument("--repo", required=True, type=Path)
     ap.add_argument("--baseline", type=Path, default=None, help="TSV baseline (ratchet)")
+    ap.add_argument("--coverage", type=Path, default=None, help="Relatório de cobertura opcional (ratchet)")
     ap.add_argument("--fence", type=Path, default=None, help="fence.json de camadas (fence)")
     try:
         args = ap.parse_args(argv)
@@ -95,8 +96,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     # 1) Coletor: produz o artefato fresco que o portão consome.
+    collector_cmd = [sys.executable, "-Es", str(REPO_SIGNALS), *COLLECTORS[gate], "--root", str(repo)]
+    if gate == "ratchet" and args.coverage is not None:
+        if not args.coverage.is_file():
+            print(f"ERRO: arquivo --coverage inexistente: {args.coverage}", file=sys.stderr)
+            return 2
+        collector_cmd += ["--coverage", str(args.coverage)]
     try:
-        collector = _run([sys.executable, "-Es", str(REPO_SIGNALS), *COLLECTORS[gate], "--root", str(repo)])
+        collector = _run(collector_cmd)
     except subprocess.TimeoutExpired:
         # B8 (banca v13): TimeoutExpired virava traceback exit 1.
         print(f"gate_pipeline: coletor '{COLLECTORS[gate]}' expirou", file=sys.stderr)
@@ -137,7 +144,20 @@ def main(argv: list[str] | None = None) -> int:
             print("N/A: nenhuma aresta interna no repo — fence não tem o que verificar")
             return 3
 
-    ev_dir = repo / ".henke" / "evidence" / "pipeline"
+    try:
+        from henke.state_paths import state_dir
+    except ImportError:
+        from state_paths import state_dir  # type: ignore[no-redef]
+    try:
+        sdir = state_dir(repo).resolve()
+    except ValueError as exc:
+        print(f"gate_pipeline: state_dir inválido: {exc}", file=sys.stderr)
+        return 2
+    if os.environ.get("HENKE_MODE", "").strip().upper() == "ANALISAR" and sdir.is_relative_to(repo):
+        print("gate_pipeline: modo ANALISAR recusa gravar evidência dentro do repo auditado "
+              "(defina HENKE_STATE_DIR externo).", file=sys.stderr)
+        return 2
+    ev_dir = sdir / "evidence" / "pipeline"
     try:
         ev_dir.mkdir(parents=True, exist_ok=True)
         artifact = ev_dir / EVIDENCE_NAME[gate]

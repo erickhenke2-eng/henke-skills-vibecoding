@@ -10,6 +10,8 @@ import subprocess
 
 from henke.cli_kernel import _PYTEST_FAIL_RE
 
+_STDLIB_POPEN = subprocess.Popen
+
 _PYTEST_RE = re.compile(r"(?i)\b(\d+)\s+passed\b")
 _UNITTEST_RAN_RE = re.compile(r"Ran\s+(\d+)\s+tests?\s+in\s+", flags=re.I)
 _UNITTEST_FAIL_RE = re.compile(r"FAILED\s*\(([^)]+)\)", flags=re.I)
@@ -183,34 +185,32 @@ def _kill_process_tree(proc: subprocess.Popen) -> None:
 
 def _run_capture_tree(argv: list[str], *, cwd: Path, env: dict,
                       timeout_sec: float) -> tuple[int, bytes, bytes, bool]:
-    """Popen com kill de árvore no timeout. Retorna (rc, stdout, stderr,
-    timed_out) — o chamador registra o timeout no ledger em vez de sair
-    sem rastro (DS-12)."""
+    """Executa comando sob ChildSupervisor (Job Object no Windows / PGID próprio no POSIX).
+    Retorna (rc, stdout_bytes, stderr_bytes, timed_out) — o chamador registra o timeout
+    no exec_log em vez de sair sem rastro (DS-12)."""
+    child_env = dict(env) if env is not None else {}
     if os.name == "nt":
+        for k in ("SystemRoot", "windir", "ComSpec", "PATHEXT"):
+            if k in os.environ:
+                child_env.setdefault(k, os.environ[k])
+    if subprocess.Popen is not _STDLIB_POPEN:
         proc = subprocess.Popen(
-            argv, cwd=str(cwd), env=env,
+            argv, cwd=str(cwd), env=child_env,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            creationflags=getattr(
-                subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200))
-    else:
-        proc = subprocess.Popen(
-            argv, cwd=str(cwd), env=env,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            start_new_session=True)
-    timed_out = False
-    try:
-        out, err = proc.communicate(timeout=timeout_sec)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        _kill_process_tree(proc)
-        # banca-v18 (rev B-F3): communicate() pós-kill sem timeout travava o
-        # exec para sempre quando neto órfão (setsid escapa do killpg)
-        # segurava o pipe — henke_gates já tinha o mesmo fix com timeout=10.
+        )
         try:
-            out, err = proc.communicate(timeout=10)
+            out, err = proc.communicate(timeout=float(timeout_sec))
+            return int(proc.returncode or 0), out or b"", err or b"", False
         except subprocess.TimeoutExpired:
-            out, err = b"", b""
-    return proc.returncode, out or b"", err or b"", timed_out
+            _kill_process_tree(proc)
+            return 124, b"", b"", True
+
+    from henke.process_supervisor import ChildSupervisor
+
+    with ChildSupervisor() as supervisor:
+        handle = supervisor.start(argv, cwd=Path(cwd), env=child_env, max_output_bytes=None)
+        res = supervisor.wait(handle, timeout_sec=float(timeout_sec))
+    return res.returncode, res.raw_stdout, res.raw_stderr, res.timed_out
 
 
 def _resolve_exec_timeout(repo_root: Path, cli_timeout: float | None) -> float:

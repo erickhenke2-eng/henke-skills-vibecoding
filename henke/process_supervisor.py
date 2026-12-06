@@ -132,6 +132,9 @@ class ProcessExecutionResult:
     stderr_sha256: str
     output_truncated: bool
     termination_reason: str
+    capture_incomplete: bool = False
+    raw_stdout: bytes = b""
+    raw_stderr: bytes = b""
 
 
 def _win_create_job() -> int:
@@ -273,7 +276,8 @@ class ChildSupervisor:
     # ------------------------------------------------------------------ start
     def start(self, argv: Sequence[str], *, cwd: Path,
               env: Mapping[str, str] | None = None,
-              max_output_bytes: int | None = 1024 * 1024) -> ChildHandle:
+              max_output_bytes: int | None = 1024 * 1024,
+              stdin_data: bytes | None = None) -> ChildHandle:
         if self._closed:
             raise RuntimeError("ChildSupervisor fechado")
         tokens = [str(a) for a in argv]
@@ -284,9 +288,9 @@ class ChildSupervisor:
 
         try:
             if _IS_WINDOWS:
-                handle = self._start_windows(tokens, work_dir, child_env, max_output_bytes)
+                handle = self._start_windows(tokens, work_dir, child_env, max_output_bytes, stdin_data=stdin_data)
             else:
-                handle = self._start_posix(tokens, work_dir, child_env, max_output_bytes)
+                handle = self._start_posix(tokens, work_dir, child_env, max_output_bytes, stdin_data=stdin_data)
         except SupervisorUnavailableError:
             # Filho nunca executou: handle morto cujo wait() reporta 125.
             handle = ChildHandle(self, 0, None, None, None, None)
@@ -298,7 +302,32 @@ class ChildSupervisor:
             self._children[handle._id] = handle
         return handle
 
-    def _open_pipes(self, proc: subprocess.Popen, max_output_bytes: int) -> tuple[_StreamDrain, _StreamDrain]:
+    @staticmethod
+    def _start_stdin_feeder(stream, payload: bytes) -> None:
+        def _feed() -> None:
+            try:
+                view = memoryview(payload)
+                offset = 0
+                while offset < len(view):
+                    written = stream.write(view[offset:])
+                    if not written:
+                        break
+                    offset += written
+                stream.flush()
+            except Exception:
+                pass
+            finally:
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+
+        threading.Thread(target=_feed, daemon=True).start()
+
+    def _open_pipes(self, proc: subprocess.Popen, max_output_bytes: int | None,
+                    stdin_data: bytes | None = None) -> tuple[_StreamDrain, _StreamDrain]:
+        if stdin_data is not None and proc.stdin is not None:
+            self._start_stdin_feeder(proc.stdin, stdin_data)
         drains = (
             _StreamDrain(proc.stdout, max_output_bytes),
             _StreamDrain(proc.stderr, max_output_bytes),
@@ -307,13 +336,16 @@ class ChildSupervisor:
         drains[1].start()
         return drains
 
-    def _start_windows(self, tokens, work_dir, child_env, max_output_bytes) -> ChildHandle:
+    def _start_windows(self, tokens, work_dir, child_env, max_output_bytes,
+                       *, stdin_data: bytes | None = None) -> ChildHandle:
         job = _win_create_job()
+        stdin_pipe = subprocess.PIPE if stdin_data is not None else None
         try:
             proc = subprocess.Popen(
                 tokens,
                 cwd=work_dir,
                 env=child_env,
+                stdin=stdin_pipe,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 close_fds=True,
@@ -341,7 +373,7 @@ class ChildSupervisor:
                     proc.wait(timeout=2.0)
                 except Exception:
                     pass
-            for stream in (proc.stdout, proc.stderr):
+            for stream in (proc.stdout, proc.stderr, proc.stdin):
                 if stream is not None:
                     try:
                         stream.close()
@@ -350,14 +382,17 @@ class ChildSupervisor:
             if job:
                 _k32.CloseHandle(job)
             raise
-        drains = self._open_pipes(proc, max_output_bytes)
+        drains = self._open_pipes(proc, max_output_bytes, stdin_data=stdin_data)
         return ChildHandle(self, 0, proc, job, None, drains)
 
-    def _start_posix(self, tokens, work_dir, child_env, max_output_bytes) -> ChildHandle:
+    def _start_posix(self, tokens, work_dir, child_env, max_output_bytes,
+                     *, stdin_data: bytes | None = None) -> ChildHandle:
+        stdin_pipe = subprocess.PIPE if stdin_data is not None else None
         proc = subprocess.Popen(
             tokens,
             cwd=work_dir,
             env=child_env,
+            stdin=stdin_pipe,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             close_fds=True,
@@ -367,7 +402,7 @@ class ChildSupervisor:
             pgid = os.getpgid(proc.pid)
         except OSError:
             pgid = proc.pid
-        drains = self._open_pipes(proc, max_output_bytes)
+        drains = self._open_pipes(proc, max_output_bytes, stdin_data=stdin_data)
         return ChildHandle(self, 0, proc, None, pgid, drains)
 
     # -------------------------------------------------------------- terminate
@@ -496,9 +531,20 @@ class ChildSupervisor:
                 d.error is not None or d.is_alive() for d in child._drains)
             out_text, out_hash, out_trunc = child._drains[0].finish()
             err_text, err_hash, err_trunc = child._drains[1].finish()
+            raw_out = (
+                bytes(child._drains[0].retained)
+                if isinstance(child._drains[0], _StreamDrain)
+                else out_text.encode("utf-8", errors="replace")
+            )
+            raw_err = (
+                bytes(child._drains[1].retained)
+                if isinstance(child._drains[1], _StreamDrain)
+                else err_text.encode("utf-8", errors="replace")
+            )
         else:
             out_text, out_hash, out_trunc = _EMPTY_DRAIN_RESULT
             err_text, err_hash, err_trunc = _EMPTY_DRAIN_RESULT
+            raw_out, raw_err = b"", b""
         self._close_streams(child)
 
         if timed_out:
@@ -524,6 +570,9 @@ class ChildSupervisor:
             stderr_sha256=err_hash,
             output_truncated=out_trunc or err_trunc,
             termination_reason=child._term_reason,
+            capture_incomplete=capture_incomplete,
+            raw_stdout=raw_out,
+            raw_stderr=raw_err,
         )
 
     def _close_streams(self, child: ChildHandle) -> None:

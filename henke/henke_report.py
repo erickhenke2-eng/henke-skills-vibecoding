@@ -86,7 +86,9 @@ def _resolve_run_path(repo_root: Path, run_ref: str) -> Path:
     Paths arbitrários fora de .henke/runs/ são recusados (mesma política de
     _resolve_run_ref do CLI): `henke report C:\\x.json` não lê JSON solto
     como se fosse run (banca v7 — F-11)."""
-    runs_dir = (Path(repo_root) / ".henke" / "runs").resolve()
+    from henke.state_paths import state_dir
+    sdir = state_dir(repo_root).resolve()
+    runs_dir = (sdir / "runs") if (sdir / "runs").is_dir() else (Path(repo_root) / ".henke" / "runs").resolve()
     cand = Path(run_ref)
     if cand.is_file():
         resolved = cand.resolve()
@@ -148,9 +150,11 @@ def _derive_outcome(repo_root: Path, run_path: Path, data: dict) -> tuple[str, l
         except Exception:
             pass
     try:
+        from henke.state_paths import sanitized_child_env
         res = subprocess.run(
             [sys.executable, "-Es", str(SCRIPTS_DIR / "run_state.py"), "verify", "--json", str(run_path)],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
+            env=sanitized_child_env(repo_root), timeout=30,
         )
         payload = json.loads(res.stdout or "{}")
         derived = payload.get("derived_outcome")
@@ -197,7 +201,9 @@ def render_run_report(repo_root: Path, run_ref: str) -> str:
     if not isinstance(data, dict):
         raise ValueError(f"run inválida (raiz não é um objeto JSON): {run_path}")
 
-    henke_dir = repo_root / ".henke"
+    from henke.state_paths import state_dir
+    sdir = state_dir(repo_root).resolve()
+    henke_dir = sdir if sdir.is_dir() else (repo_root / ".henke")
     exec_entries = _load_jsonl(henke_dir / "exec_log.jsonl")
     ledger_path = henke_dir / "LEDGER.json"
     ledger: list = []

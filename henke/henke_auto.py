@@ -31,9 +31,11 @@ Códigos de saída:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util as _ilu_auto
 import json
 import math
+import os
 from pathlib import Path
 import sys
 
@@ -136,21 +138,40 @@ from henke.auto_policy import (  # noqa: E402
     _route,
     _write_project,
 )
+from henke.state_paths import state_dir  # noqa: E402
+from henke.winpath import resolve_filesystem_path  # noqa: E402
 
 
 def run_auto(args: argparse.Namespace) -> int:
     """Single-writer por worktree — vale tanto para `henke auto` (cli-pack, que
     antes travava por fora) quanto para `python henke/henke_auto.py` direto,
     que não tinha lock nenhum (ALTO-1 da banca)."""
+    if bool(getattr(args, "dry_run", False)):
+        return _run_auto_inner(args)
     repo_root = Path(getattr(args, "repo", ".") or ".").resolve()
-    lock_target = repo_root / ".henke" / "auto-writer"
+    repo_r = resolve_filesystem_path(repo_root)
+    try:
+        henke_dir = state_dir(repo_r)
+    except ValueError as exc:
+        print(f"ERRO: {exc}", file=sys.stderr)
+        return 2
+    if os.environ.get("HENKE_MODE", "").strip().upper() == "ANALISAR" and (
+        henke_dir == repo_r or repo_r in henke_dir.parents
+    ):
+        print(
+            "ERRO: modo ANALISAR não pode gravar estado/lock dentro do repo auditado; "
+            "defina HENKE_STATE_DIR externo.",
+            file=sys.stderr,
+        )
+        return 2
+    lock_target = henke_dir / "auto-writer"
     try:
         with _file_lock(lock_target, timeout=2.0):
             return _run_auto_inner(args)
     except TimeoutError:
         print(
             "ERRO: outra run `auto`/`trigger` ativa nesta worktree (single-writer). "
-            "Se a run anterior morreu, remova '.henke/auto-writer.lock'.",
+            f"Se a run anterior morreu, remova '{lock_target}.lock'.",
             file=sys.stderr,
         )
         return 2
@@ -226,7 +247,7 @@ def _run_auto_inner(args: argparse.Namespace) -> int:
     conf_err = _check_henke_confinement(repo_root)
     if conf_err is not None:
         return conf_err
-    henke_dir = repo_root / ".henke"
+    henke_dir = state_dir(resolve_filesystem_path(repo_root))
 
     # ---- estágio 3: autorização por escopo (M8) + nascimento/vínculo da run ----
     scopes = _classify_scopes(_norm(prompt), route)
@@ -315,9 +336,18 @@ def _run_auto_inner(args: argparse.Namespace) -> int:
         )
 
         # ---- estágio 4b: PRE-FLIGHT de portões obrigatórios ----
-        if gates_required:
+        is_planejar = str(route.get("mode", "")).upper() == "PLANEJAR"
+        preflight_gates = [
+            g for g in gates_required
+            if not (
+                is_planejar
+                and spec_path is None
+                and Path(str(g)).stem in ("spec_drift", "contract_closure", "fence_check")
+            )
+        ]
+        if preflight_gates:
             pf_ok, pf_problems = _preflight_gates(
-                repo_root, gates_required, str(spec_path) if spec_path else None
+                repo_root, preflight_gates, str(spec_path) if spec_path else None
             )
             if not pf_ok:
                 detail = "; ".join(pf_problems)
@@ -340,7 +370,7 @@ def _run_auto_inner(args: argparse.Namespace) -> int:
                 return 2
             _record_stage(
                 run_path, "preflight",
-                f"{len(gates_required)} portão(ões) obrigatório(s) viáveis",
+                f"{len(preflight_gates)} portão(ões) obrigatório(s) viáveis",
             )
 
         # ---- estágio 5: driver + auditoria forense files_changed↔diff ----
@@ -351,6 +381,20 @@ def _run_auto_inner(args: argparse.Namespace) -> int:
             _record_stage(run_path, "dispatch", f"ERRO: {drv_err}", exit_code=drv_exit or 2)
             print(drv_err, file=sys.stderr)
             return drv_exit or 2
+        if is_planejar and spec_path is None:
+            new_spec = _discover_spec(repo_root)
+            if new_spec is not None and new_spec.is_file():
+                spec_path = new_spec
+                try:
+                    spec_sha = hashlib.sha256(
+                        new_spec.read_bytes().replace(b"\r\n", b"\n")
+                    ).hexdigest()
+                    _patch_run(run_path, lambda d: d.update({
+                        "spec_path": str(new_spec),
+                        "spec_sha256": spec_sha,
+                    }))
+                except OSError:
+                    pass
         echo_dispatched = (driver == "echo")
         declared_changes = list(driver_result.get("files_changed") or [])
         _patch_run(run_path, lambda d: d.update({

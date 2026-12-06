@@ -31,27 +31,11 @@ if str(_PKG_ROOT) not in sys.path:
     sys.path.insert(0, str(_PKG_ROOT))
 
 from henke._paths import suite_root as _suite_root  # noqa: E402
+from henke import gate_registry as _gate_registry  # noqa: E402
+from henke.rs_io import _atomic_write_json as _rs_atomic_write_json  # noqa: E402
 
+GATE_MAP: dict[str, Path] = dict(_gate_registry.GATE_MAP)
 SUITE_ROOT = _suite_root()  # checkout OU <prefix>/henke_data (wheel)
-
-GATE_MAP: dict[str, Path] = {
-    "hazard": METRICAS_DIR / "hazard_scan.py",
-    "assertless": METRICAS_DIR / "assertless_scan.py",
-    "contracts": METRICAS_DIR / "contract_closure.py",
-    "drift": SCRIPTS_DIR / "spec_drift.py",
-    "a11y": METRICAS_DIR / "a11y_scan.py",
-    "ui-craft": METRICAS_DIR / "ui_craft_scan.py",
-    "bootstrap": SCRIPTS_DIR / "agent_bootstrap.py",
-    "metaconfig": METRICAS_DIR / "metaconfig_diff.py",
-    "coverage": METRICAS_DIR / "coverage_ledger.py",
-    "ledger": SCRIPTS_DIR / "audit_ledger.py",
-    "mutant": METRICAS_DIR / "mutant_hunt.py",
-    "custody": SCRIPTS_DIR / "henke_gate.py",
-    "fence": METRICAS_DIR / "fence_check.py",
-    "ratchet": METRICAS_DIR / "ratchet.py",
-    "crap": METRICAS_DIR / "crap_score.py",
-    "signals": SCRIPTS_DIR / "repo_signals.py",
-}
 _PYTEST_FAIL_RE = re.compile(r"(?i)\b(\d+)\s+(?:failed|errors?)\b")
 
 
@@ -60,11 +44,7 @@ def _now_iso() -> str:
 
 
 def _atomic_write_json(path: Path, data: object) -> None:
-    path = Path(path).resolve()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp_path, path)
+    _rs_atomic_write_json(Path(path).resolve(), data)
 
 
 def _scrub_env(repo: Path | None = None) -> dict:

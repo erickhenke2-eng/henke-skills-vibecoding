@@ -315,11 +315,74 @@ def _diff_pkg_keys(old_text: str | None, new_text: str | None) -> list[str]:
     return diffs
 
 
+def _strip_toml_comments_py310(text: str) -> str:
+    """Normaliza comentários `#` e linhas em branco fora de strings TOML para Python < 3.11."""
+    out_lines: list[str] = []
+    in_multiline: str | None = None
+    for raw_line in text.replace("\r\n", "\n").splitlines():
+        buf: list[str] = []
+        i = 0
+        n = len(raw_line)
+        in_quote: str | None = None
+        while i < n:
+            if in_multiline is not None:
+                if raw_line.startswith(in_multiline, i):
+                    buf.append(in_multiline)
+                    i += 3
+                    in_multiline = None
+                else:
+                    buf.append(raw_line[i])
+                    i += 1
+                continue
+            if in_quote is None and raw_line.startswith(('"""', "'''"), i):
+                in_multiline = raw_line[i:i + 3]
+                buf.append(in_multiline)
+                i += 3
+                continue
+            ch = raw_line[i]
+            if in_quote is not None:
+                buf.append(ch)
+                if ch == "\\" and in_quote == '"' and i + 1 < n:
+                    buf.append(raw_line[i + 1])
+                    i += 2
+                    continue
+                if ch == in_quote:
+                    in_quote = None
+                i += 1
+                continue
+            if ch in ('"', "'"):
+                in_quote = ch
+                buf.append(ch)
+                i += 1
+                continue
+            if ch == "#":
+                break
+            buf.append(ch)
+            i += 1
+        cleaned = "".join(buf).strip()
+        if cleaned:
+            out_lines.append(cleaned)
+    return "\n".join(out_lines)
+
+
 def _toml_sections(text: str) -> dict:
     if tomllib is None:
-        # py<3.11 sem parser TOML: fail-closed — arquivo não-vazio que não
-        # podemos parsear conta como mutação, nunca como "sem diff".
-        return {"_unparsed": text} if text.strip() else {}
+        # py<3.11 sem tomllib: normaliza comentários e linhas vazias para que
+        # edições puramente de comentário não acusem falso-vermelho, mantendo
+        # qualquer diferença semântica/textual real como mutação (fail-closed).
+        norm = _strip_toml_comments_py310(text)
+        if not norm:
+            return {}
+        sections: dict[str, list[str]] = {}
+        cur = "_root"
+        for ln in norm.splitlines():
+            m = re.match(r"^\[+([^\[\]]+)\]+$", ln)
+            if m:
+                cur = m.group(1).strip().split(".")[0]
+                sections.setdefault(cur, [])
+            else:
+                sections.setdefault(cur, []).append(ln)
+        return {k: "\n".join(v) for k, v in sections.items()}
     try:
         return tomllib.loads(text)
     except Exception:
@@ -416,11 +479,13 @@ def _ignored_inventory(repo, run_id, snapshot):
 
 
 def _unchanged_ignored(repo, rel, snapshot):
+    from henke.winpath import is_reparse_path
+
     prior = snapshot.get(rel)
     target = repo / rel
     try:
-        parents = [target, *target.relative_to(repo).parents]
-        safe = all(not (repo / p).is_symlink() and not getattr(repo / p, "is_junction", lambda: False)() for p in parents)
+        parents = [target, *(repo / p for p in target.relative_to(repo).parents)]
+        safe = all(not is_reparse_path(p) for p in parents)
         data = target.read_bytes() if safe and target.is_file() else None
         return (data is not None and isinstance(prior, dict)
                 and len(data) == prior.get("size")

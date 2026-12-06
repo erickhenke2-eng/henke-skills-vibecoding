@@ -4,10 +4,12 @@ Testes dos portões métricos assimilados (spec: docs/designs/portoes-metricos-u
 """
 from pathlib import Path
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 repo_root = Path(__file__).resolve().parents[1]
 if str(repo_root) not in sys.path:
@@ -34,7 +36,11 @@ def run(script, *args, input_text=None, cwd=None):
 class TestMetricGates(unittest.TestCase):
 
     def test_canary_battery_passes(self):
-        passed, total, reports = run_all_metric_canaries()
+        # M80 verifica o log canônico do seu repositório temporário. Isolar o
+        # estado do chamador evita que a fixture grave no ledger da missão.
+        with patch.dict(os.environ):
+            os.environ.pop("HENKE_STATE_DIR", None)
+            passed, total, reports = run_all_metric_canaries()
         self.assertEqual(passed, total, f"Canários falharam: {reports}")
 
     def test_crap_formula(self):

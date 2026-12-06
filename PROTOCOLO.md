@@ -154,6 +154,8 @@ instalação (`henke setup`), não na run.
 - Ciclo auditoria→correção: `MAX_REWORK = 2`. Após, escalar ao humano com a lista de achados restantes.
 - Convergência: zero 🔴/🟠 ou débito aceito por escrito no registro da execução `.henke/runs/<run_id>.json`.
 - **[PROSA]** Seleção por necessidade: correção de CSS não dispara `code-ponte` + `blindagem`; trilhas são fases, e dentro da fase escolhem-se skills **do domínio tocado**. Pipelines fixos que executam todas as skills da lista independente de contexto estão proibidos. É este mecanismo — não sequências mais longas — que deve alcançar as famílias de domínio (`ui-*`, `mem-*`, `arch-*`, `refactor-*) que a taxonomia por fase não despacha.
+- **[MECÂNICO]** Seleção do catálogo de 61 Skills: zero fora do domínio, 1–6 necessárias dentro dele, com dependências explícitas, deduplicação e motivos. Seis é limite, nunca preenchimento obrigatório. O roteador e o envelope recusam dependência ausente/cíclica ou seleção que não caiba inteira; preservam modo, aprovação e portões.
+- **[MECÂNICO]** Contexto limitado antes de despacho: Skills verbatim até 98.304 bytes UTF-8; envelope JSON inteiro até 262.144 bytes UTF-8. Não são contagens de tokens. CLI/normalização preservam a seleção; o despacho revalida a entrada, sem truncar conteúdo.
 - **Proporcionalidade:** alteração trivial (< ~15 linhas, sem superfície arquitetural, sem spec requerida pelo usuário) dispensa manifesto e spec — mantém apenas ledger + baseline. Impor burocracia a ajuste pequeno incentiva bypass do sistema inteiro.
 - Evidência reutilizável apenas enquanto os inputs permanecerem iguais (mesmo conteúdo-hash, mesma spec-hash).
 

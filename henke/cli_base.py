@@ -141,14 +141,21 @@ def _cmd_route(prompt: str, repo_root: Path, compact: bool = True) -> int:
     if not prompt or not prompt.strip():
         print("ERRO: prompt vazio.", file=sys.stderr)
         return 2
-    res = route_request(prompt, repo_root=repo_root, suite_root=SUITE_ROOT)
+    try:
+        res = route_request(prompt, repo_root=repo_root, suite_root=SUITE_ROOT)
+    except (ValueError, OSError) as exc:
+        print(f"SKILL-SELECTION: {exc}", file=sys.stderr)
+        return 2
     if compact:
         compact_payload = {
             "mode": res["mode"],
             "archetype": res["archetype"],
             "confidence": res["confidence"],
             "requires_human_auth": res["requires_human_auth"],
-            "skills": [s["name"] for s in res.get("skills", [])],
+            "skills": [s["name"] for s in res["skills"]],
+            "skill_selection": res["skills"],
+            "negative_rules_triggered": res["negative_rules_triggered"],
+            "unrouted_catalog_skills": res["unrouted_catalog_skills"],
             "gates_required": res.get("gates_required", []),
             "scope_paths": res.get("scope_paths", []),
         }

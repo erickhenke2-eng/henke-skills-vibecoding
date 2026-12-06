@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 import shlex
-import signal          # killpg POSIX no timeout (avaliado só fora do Windows)
+import signal          # killpg POSIX no fallback legado (avaliado só fora do Windows)
 import subprocess
 import sys
 
@@ -19,6 +19,28 @@ from henke.auto_kernel import (
     _now_iso,
     _redact_secrets,
 )
+from henke.henke_router import route_request
+from henke.process_supervisor import ChildSupervisor
+from henke.skill_selection import MAX_ENVELOPE_BYTES, MAX_SKILL_BYTES, MAX_SKILLS, skill_chunks
+
+
+def _verify_route(prompt: str, route: dict, repo_root: Path) -> None:
+    # O próprio driver pode sujar arquivos UI entre o despacho e o rework.
+    # Recalcular a afinidade sobre o escopo registrado mantém a seleção aprovada.
+    scope = route.get("scope_paths")
+    if not isinstance(scope, list) or not all(isinstance(path, str) for path in scope):
+        raise ValueError("SKILL-ROUTE: scope_paths inválido")
+    canonical = route_request(prompt, repo_root, SUITE_ROOT, scope_paths=scope)
+    for key in ("skills", "mode", "archetype", "confidence", "gates_required", "requires_human_auth"):
+        if route.get(key) != canonical[key]:
+            raise ValueError(f"SKILL-ROUTE: campo divergente: {key}")
+
+
+def _check_envelope_size(envelope: dict) -> None:
+    # O JSON persistido é a maior representação (indentação e newline nativo).
+    stored = json.dumps(envelope, ensure_ascii=False, indent=2) + "\n"
+    if len(stored.replace("\n", os.linesep).encode("utf-8")) > MAX_ENVELOPE_BYTES:
+        raise ValueError(f"ENVELOPE-BYTES: limite de {MAX_ENVELOPE_BYTES} bytes")
 
 
 def _build_envelope(
@@ -32,30 +54,28 @@ def _build_envelope(
 ) -> tuple[dict | None, str]:
     """Monta o envelope. Retorna (envelope, erro) — erro != "" falha o despacho."""
     skills_payload: list[dict] = []
-    for sk in route.get("skills") or []:
-        name = str(sk.get("name", "")).strip()
-        raw_path = str(sk.get("path", "")).strip()
-        skill_path = Path(raw_path) if raw_path else (SUITE_ROOT / name / "SKILL.md")
-        # A1 (banca v10): route_snapshot do resume é texto do repo adulterável —
-        # skill apontando p/ ~/.ssh/id_rsa exfiltrava conteúdo no envelope.
-        # Toda SKILL.md precisa resolver DENTRO da suíte.
-        try:
-            skill_path.resolve().relative_to(SUITE_ROOT.resolve())
-        except ValueError:
-            return None, f"SKILL-PATH-ESCAPE: '{name}' aponta fora da suíte: {skill_path}"
-        if not skill_path.is_file():
-            return None, f"SKILL.md ilegível para a skill roteada '{name}': {skill_path}"
-        try:
-            raw_bytes = skill_path.read_bytes()
-            content = raw_bytes.decode("utf-8")
-        except Exception as exc:
-            return None, f"falha ao ler SKILL.md de '{name}': {exc}"
-        skills_payload.append({
-            "name": name,
-            "path": str(skill_path.resolve()).replace("\\", "/"),
-            "sha256": hashlib.sha256(raw_bytes).hexdigest(),  # prova de injeção verbatim
-            "content": content,
-        })
+    try:
+        # Chamadores de inspeção podem montar um envelope vazio só com o modo.
+        # O despacho exige sempre a rota completa, inclusive no resume.
+        if "gates_required" in route or route.get("skills"):
+            _verify_route(prompt, route, repo_root)
+        remaining = MAX_SKILL_BYTES
+        for sk in route.get("skills") or []:
+            raw = b"".join(skill_chunks(SUITE_ROOT, sk["name"], sk.get("path", f"{sk['name']}/SKILL.md"), remaining))
+            remaining -= len(raw)
+            digest = hashlib.sha256(raw).hexdigest()
+            if "sha256" in sk and sk["sha256"] != digest:
+                raise ValueError(f"SKILL-CONTENT: {sk['name']}")
+            if "bytes" in sk and sk["bytes"] != len(raw):
+                raise ValueError(f"SKILL-CONTENT: {sk['name']}")
+            skills_payload.append(dict(
+                name=sk["name"],
+                path=sk.get("path", f"{sk['name']}/SKILL.md"),
+                sha256=digest,
+                content=raw.decode("utf-8"),
+            ))
+    except (KeyError, ValueError, OSError, TypeError) as exc:
+        return None, str(exc)
     envelope = {
         "run_id": run_id,
         "repo_root": str(repo_root),
@@ -68,23 +88,8 @@ def _build_envelope(
         "skills": skills_payload,
         "tools": list(ENVELOPE_TOOLS),
     }
-    # Item6/P1-02: capacidades EXPLÍCITAS por modo — driver em ANALISAR não
-    # recebe write/exec nem memória (análise nunca muta); o objeto é parte
-    # do contrato do envelope e entra no approval_hash (escopo aprovado).
     _mode = str(route.get("mode", "")).upper()
     _is_analisar_env = _mode == "ANALISAR"
-    # Memória do projeto injetada (BambooAI-style): driver com contexto
-    # das decisões/diário recentes — sem isso cada run nasce amnésica.
-    # PT-injection: o conteúdo vem do REPO auditado — é DADO, nunca
-    # instrução. O marcador viaja com o valor até o LLM e a policy veda
-    # ampliação de escopo/exec derivada de memória.
-    #
-    # Item6 (driver sandbox): NUNCA injetar memória em driver não
-    # supervisionado (cmd:/agent:/opencode — full-auto sem humano no loop)
-    # nem em modo ANALISAR: memória de repo hostil pode conter instruções
-    # que um agente autônomo execute ("rode git push --force"). Só vai para
-    # stdin/echo — fluxos com humano supervisionando o envelope, e mesmo
-    # assim marcada untrusted + redact_secrets.
     _driver_supervised = driver in (None, "echo", "stdin")
     _memory_allowed = _driver_supervised and not _is_analisar_env
     memory: dict[str, str] = {}
@@ -117,6 +122,10 @@ def _build_envelope(
         "memory": bool(memory),
         "supervised_driver": _driver_supervised,
     }
+    try:
+        _check_envelope_size(envelope)
+    except ValueError as exc:
+        return None, str(exc)
     return envelope, ""
 
 
@@ -134,16 +143,14 @@ def _validate_driver_result(obj: object) -> dict | None:
 
 
 def _popen_tree_kwargs() -> dict:
-    """Isola o filho num grupo próprio para o timeout derrubar a ÁRVORE
-    (adapter + CLI-neto), não só o filho direto."""
+    """Compatibilidade de contrato de isolamento de grupo."""
     if os.name == "nt":
         return {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
-    return {"start_new_session": True}  # POSIX: novo process group (killpg)
+    return {"start_new_session": True}
 
 
 def _kill_process_tree(proc: subprocess.Popen) -> None:
-    """Derruba `proc` e todos os descendentes (Windows: taskkill /T; POSIX:
-    SIGKILL no process group criado por _popen_tree_kwargs)."""
+    """Compatibilidade legada; a execução ativa usa ChildSupervisor."""
     if proc.poll() is not None:
         return
     if os.name == "nt":
@@ -173,30 +180,21 @@ def _run_capturing_tree(
     timeout_sec: float,
     input_text: str | None = None,
 ) -> tuple[int | None, str, str, bool]:
-    """subprocess.run(timeout=) que NUNCA deixa órfãos: timeout derruba a
-    árvore do processo. Retorna (returncode|None, stdout, stderr, timed_out)."""
-    proc = subprocess.Popen(  # OSError propaga p/ o chamador tratar
-        argv,
-        stdin=subprocess.PIPE if input_text is not None else None,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        cwd=str(cwd),
-        env=_child_env(cwd),
-        **_popen_tree_kwargs(),
-    )
-    try:
-        out, err = proc.communicate(input=input_text, timeout=timeout_sec)
-        return proc.returncode, out or "", err or "", False
-    except subprocess.TimeoutExpired:
-        _kill_process_tree(proc)
-        try:
-            proc.communicate(timeout=15)
-        except Exception:
-            pass
+    """Executa subprocesso supervisionado via ChildSupervisor sem deixar órfãos.
+    Retorna (returncode|None, stdout, stderr, timed_out)."""
+    stdin_bytes = input_text.encode("utf-8") if input_text is not None else None
+    with ChildSupervisor() as supervisor:
+        handle = supervisor.start(
+            argv,
+            cwd=Path(cwd),
+            env=_child_env(cwd),
+            max_output_bytes=None,
+            stdin_data=stdin_bytes,
+        )
+        res = supervisor.wait(handle, timeout_sec=float(timeout_sec))
+    if res.timed_out:
         return None, "", "", True
+    return res.returncode, res.stdout or "", res.stderr or "", False
 
 
 def _run_driver_argv(
@@ -206,8 +204,7 @@ def _run_driver_argv(
     timeout_sec: float,
     desc: str,
 ) -> tuple[dict | None, str]:
-    """Roda `argv` como LISTA direta (nunca string p/ shlex — WinError no
-    Windows) com o envelope JSON no stdin; stdout = JSON de resultado."""
+    """Roda `argv` como LISTA direta com o envelope JSON no stdin."""
     payload = json.dumps(envelope, ensure_ascii=False)
     try:
         rc, out, err, timed_out = _run_capturing_tree(
@@ -253,14 +250,7 @@ def _dispatch_driver(
     timeout_sec: float,
     findings: list[dict] | None = None,
 ) -> tuple[dict | None, str, int]:
-    """Despacha o envelope ao driver. Retorna (resultado, erro, exit_code_sugerido).
-
-    - echo  : modo teste/CI — envelope persistido, estágio 'dispatch' simulado.
-    - stdin : envelope no stdout, JSON de resultado lido do stdin (schema validado).
-    - cmd:X : subprocess do template com envelope no stdin (timeout ns ou 600s).
-    - None  : fail-closed — envelope gravado + instrução de uso (exit 2).
-    - outro : exit 2.
-    """
+    """Despacha o envelope ao driver. Retorna (resultado, erro, exit_code_sugerido)."""
     if driver is None:
         msg = (
             "NENHUM DRIVER CONFIGURADO — fail-closed.\n"
@@ -272,11 +262,28 @@ def _dispatch_driver(
         )
         return None, msg, 2
 
-    if findings is not None:  # rework: alimenta findings de portões vermelhos ao driver
+    if findings is not None:
+        envelope = dict(envelope)
         envelope["rework"] = {
             "findings": findings,
             "instruction": "Corrija APENAS os achados listados e responda o mesmo JSON de resultado.",
         }
+    try:
+        _check_envelope_size(envelope)
+        if "route_json" in envelope:
+            route = envelope["route_json"]
+            _verify_route(envelope["prompt"], route, repo_root)
+            payload = envelope["skills"]
+            if len(payload) != len(route["skills"]) or len(payload) > MAX_SKILLS:
+                raise ValueError("SKILL-COUNT: envelope divergente")
+            for entry, sk in zip(payload, route["skills"]):
+                raw = entry["content"].encode("utf-8")
+                if (any(entry[k] != sk[k] for k in ("name", "path", "sha256"))
+                        or hashlib.sha256(raw).hexdigest() != sk["sha256"]):
+                    raise ValueError(f"SKILL-CONTENT: {sk['name']}")
+    except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
+        return None, str(exc), 2
+    if findings is not None:
         _atomic_write_json(envelope_path, envelope)
 
     if driver == "echo":
@@ -301,22 +308,18 @@ def _dispatch_driver(
     if driver.startswith("cmd:"):
         result, err = _call_cmd_driver(driver[4:], envelope, repo_root, timeout_sec)
         if err:
-            return None, err, 1  # driver executou e falhou: falha mecânica, não uso
+            return None, err, 1
         return result, "", 0
 
-    # B7 (banca v11): `--driver agent` bare virava opencode silenciosamente —
-    # o usuário rodava um driver diferente do que imaginava.
     if driver == "agent":
         return None, "driver 'agent' sem alvo — use agent:<cli>[:model]", 2
     if isinstance(driver, str) and driver.split(":", 1)[0] in ("opencode", "agent"):
-        # agent:<cli>[:model] → adapter genérico; 'opencode' é atalho de 'agent:opencode'.
         spec = driver.split(":", 1)[1] if driver.startswith("agent:") else (
             "opencode:" + driver.split(":", 1)[1] if ":" in driver else "opencode"
         )
         parts = spec.split(":", 1)
         cli_name, model = parts[0], (parts[1] if len(parts) > 1 else "")
         adapter = SCRIPTS_DIR / "henke_driver_agent.py"
-        # argv de lista direta — NUNCA montar string p/ shlex (WinError no Windows).
         argv = [sys.executable, "-Es", str(adapter), cli_name] + ([model] if model else [])
         result, err = _run_driver_argv(
             argv, envelope, repo_root, timeout_sec, desc=f"driver '{driver}'"

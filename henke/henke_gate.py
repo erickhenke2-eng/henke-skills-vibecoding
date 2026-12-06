@@ -43,63 +43,34 @@ class InvalidBaseline(ValueError):
 
 
 def _baseline_tip_path(repo):
-    from henke.agent_bootstrap import _safe_file
-    from henke.state_paths import secret_dir, secret_key_name
+    from henke.spec_drift import _baseline_tip_path as _sd_baseline_tip_path
 
-    root = secret_dir(repo).resolve()
-    if root.is_relative_to(repo):
-        raise ValueError("recibo de baseline deve ficar fora do repositório")
-    return _safe_file(root / "baselines" / (secret_key_name(repo) + ".tip"), root)
+    return _sd_baseline_tip_path(Path(repo))
 
 
 def read_canonical_baseline(repo):
     """Autentica os mesmos bytes que serão interpretados pelos portões."""
-    from henke.agent_bootstrap import _safe_file
+    from henke.spec_drift import read_canonical_baseline as _sd_read_canonical_baseline
 
-    repo = Path(repo).resolve()
     try:
-        path = _safe_file(repo / DEFAULT_BASELINE, repo)
-        tip = _baseline_tip_path(repo)
-        if not path.exists() and not tip.exists():
-            return None
-        if not path.is_file() or not tip.is_file():
-            raise ValueError("baseline ou recibo ausente; revise a custódia antes de recapturar com 'baseline --force'")
-        payload = path.read_bytes()
-        if hashlib.sha256(payload).hexdigest() != tip.read_text(encoding="ascii").strip():
-            raise ValueError("conteúdo diverge do recibo de emissão")
-        data = json.loads(payload)
-        if not isinstance(data, dict):
-            raise ValueError("baseline deve conter um objeto JSON")
-        return data
-    except (OSError, ValueError) as exc:
-        raise InvalidBaseline(f"GATE-BASELINE-INVALID: {DEFAULT_BASELINE}: {exc}") from exc
+        return _sd_read_canonical_baseline(Path(repo))
+    except ValueError as exc:
+        raise InvalidBaseline(str(exc)) from exc
 
 # A11 (banca v10): GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE/GIT_CONFIG_* plantados
 # no ambiente redirecionariam o git dos vereditos para outro repo/index.
 # Delta-F11: strip-list mais fraca e SEM filtro de PATH — shim `git` no
 # repo mintava o baseline/check. Delega para o helper canônico.
 def _git_env(root) -> dict:
-    try:
-        from henke.state_paths import sanitized_child_env
-    except ImportError:
-        from state_paths import sanitized_child_env
+    from henke.state_paths import sanitized_child_env
+
     return sanitized_child_env(Path(root))
 
 
 def git(cwd, *args, check=True):
-    try:
-        result = subprocess.run(
-            ["git", "-C", str(cwd), "-c", "core.quotePath=false",
-             "-c", "core.fsmonitor=false", "-c", "diff.external=", *args],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=30, env=_git_env(cwd),
-        )
-    except subprocess.TimeoutExpired as exc:
-        # H4 (banca v15): timeout vestia exit 1 (veredito) — infra é erro.
-        raise RuntimeError(f"git {' '.join(args)} timeout: {exc}") from exc
-    if check and result.returncode != 0:
-        raise RuntimeError(f"git {' '.join(args)} falhou: {result.stderr.strip()}")
-    return result
+    from henke.rs_git import git_clean
+
+    return git_clean(Path(cwd), *args, check=check, timeout=30)
 
 
 def file_hash(path):
@@ -152,32 +123,15 @@ def get_staged_blobs(cwd):
 
 
 def _git_config_fingerprint(cwd):
-    """sha256 do `git config --local --list` ordenado — captura core.hooksPath,
-    remotes e aliases (superfícies de ataque invisíveis ao `git status`)."""
-    res = git(cwd, "config", "--local", "--list", check=False)
-    if res.returncode != 0:
-        return None
-    lines = sorted(l for l in res.stdout.splitlines() if l.strip())
-    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+    from henke.spec_drift import _git_config_fingerprint as _sd_cfg_fp
+
+    return _sd_cfg_fp(Path(cwd))
 
 
 def _hooks_fingerprint(cwd):
-    """{nome: sha256} dos arquivos no diretório de hooks efetivo.
+    from henke.spec_drift import _hooks_fingerprint as _sd_hooks_fp
 
-    `git rev-parse --git-path hooks` já resolve core.hooksPath — cobre o caso
-    de hooks fora de .git/hooks."""
-    res = git(cwd, "rev-parse", "--git-path", "hooks", check=False)
-    if res.returncode != 0:
-        return None
-    raw = res.stdout.strip()
-    hooks_dir = Path(raw) if Path(raw).is_absolute() else (Path(cwd) / raw)
-    if not hooks_dir.is_dir():
-        return {}
-    out = {}
-    for p in sorted(hooks_dir.iterdir()):
-        if p.is_file() and not p.name.endswith(".sample"):
-            out[p.name] = file_hash(p)
-    return out
+    return _sd_hooks_fp(Path(cwd))
 
 
 def _ignored_fingerprint(cwd):
@@ -371,14 +325,14 @@ def main(argv=None):
         canonical_path = repo / DEFAULT_BASELINE
         if args.command == "baseline":
             from contextlib import nullcontext
-            from henke.agent_bootstrap import _atomic_write, _safe_file
-            from henke.rs_io import _file_lock
+            from henke.rs_io import _file_lock, atomic_write_bytes
+            from henke.winpath import safe_regular_file
 
             out = args.out or canonical_path
             canonical = Path(os.path.abspath(out)) == canonical_path or out.resolve() == canonical_path
             tip = _baseline_tip_path(repo) if canonical else None
             if canonical:
-                out = _safe_file(canonical_path, repo)
+                out = safe_regular_file(canonical_path, repo)
             with _file_lock(tip) if tip is not None else nullcontext():
                 exists = out.exists() or (tip is not None and tip.exists())
                 if exists and not args.force:
@@ -393,8 +347,8 @@ def main(argv=None):
                     baseline["_self_rel"] = out.resolve().relative_to(repo).as_posix()
                 content = json.dumps(baseline, indent=2, ensure_ascii=False) + "\n"
                 if tip is not None:
-                    _atomic_write(out, content)
-                    _atomic_write(tip, hashlib.sha256(content.encode("utf-8")).hexdigest() + "\n")
+                    atomic_write_bytes(out, content.encode("utf-8"))
+                    atomic_write_bytes(tip, (hashlib.sha256(content.encode("utf-8")).hexdigest() + "\n").encode("ascii"))
                 else:
                     out.parent.mkdir(parents=True, exist_ok=True)
                     out.write_text(content, encoding="utf-8")

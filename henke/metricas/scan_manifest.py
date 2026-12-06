@@ -24,6 +24,7 @@ nunca findings zerados aceitos.
 """
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import hmac
 import json
@@ -69,6 +70,7 @@ class IncrementalScanResult:
     invalidated_files: tuple[str, ...]
     full_scan: bool
     reasons: tuple[str, ...]
+    suppressions: tuple[tuple[str, str, int, str], ...] = ()
 
 
 # ---------------------------------------------------------------------------
@@ -152,8 +154,38 @@ def _engine_sha256(spec: ScannerSpec) -> str:
     return agg.hexdigest()
 
 
-def _config_sha256(spec: ScannerSpec) -> str:
-    """Configs declaradas pelo adapter — arquivos da suíte, não do repo alvo."""
+def _load_repo_scan_excludes(repo_root: Path) -> tuple[list[str], bytes]:
+    """Carrega padrões de `<repo>/.henke/scan-excludes` e seus bytes brutos p/ fingerprint."""
+    excludes_file = Path(repo_root) / ".henke" / "scan-excludes"
+    if not excludes_file.is_file() or winpath.is_reparse_path(excludes_file):
+        return [], b""
+    try:
+        raw = excludes_file.read_bytes()
+        text = raw.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return [], b"UNREADABLE"
+    pats = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    return pats, raw
+
+
+def _is_scan_excluded(rel: str, excludes: list[str]) -> bool:
+    if not excludes:
+        return False
+    rel_posix = rel.replace("\\", "/").lstrip("./")
+    name = rel_posix.rsplit("/", 1)[-1]
+    for pat in excludes:
+        p = pat.strip().replace("\\", "/").lstrip("./")
+        if not p:
+            continue
+        if fnmatch.fnmatch(rel_posix, p) or fnmatch.fnmatch(name, p):
+            return True
+        if p.endswith("/") and rel_posix.startswith(p.rstrip("/") + "/"):
+            return True
+    return False
+
+
+def _config_sha256(spec: ScannerSpec, repo_root: Path | None = None) -> str:
+    """Configs declaradas pelo adapter + `.henke/scan-excludes` do repositório alvo."""
     agg = hashlib.sha256()
     for rel in sorted(spec.config_paths):
         p = _SUITE_ROOT / rel
@@ -162,6 +194,10 @@ def _config_sha256(spec: ScannerSpec) -> str:
         except OSError:
             data = b""
         agg.update(rel.encode("utf-8") + b"\x00" + data + b"\x00")
+    if repo_root is not None:
+        _pats, raw_exc = _load_repo_scan_excludes(repo_root)
+        if raw_exc:
+            agg.update(b"repo:.henke/scan-excludes\x00" + raw_exc + b"\x00")
     return agg.hexdigest()
 
 
@@ -239,8 +275,15 @@ def _scan_one(repo_root: Path, spec: ScannerSpec, path: Path, rel: str, mod,
         sc, fnd, ov = mod.scan_file(path)
         findings = [{"rule": r, "location": loc, "scope": sc_, "message": msg}
                     for r, loc, sc_, msg in fnd]
+        supp_log: list = []
+        if not ov and hasattr(mod, "_extract_suppressions"):
+            try:
+                raw_txt = path.read_text(encoding="utf-8", errors="replace")
+                mod._extract_suppressions(raw_txt, rel, path.suffix, supp_log)
+            except OSError:
+                pass
         status = "skipped_oversize" if ov else "scanned"
-        return status, sc, findings
+        return status, sc, findings, [[r, p_s, int(ln), m] for r, p_s, ln, m in supp_log]
     if spec.scanner_id == "assertless":
         out = mod.scan_test_file(path, set())
         if out is None:
@@ -248,14 +291,14 @@ def _scan_one(repo_root: Path, spec: ScannerSpec, path: Path, rel: str, mod,
         n, fnd = out
         findings = [{"rule": v, "location": f"{rel}:{fn.lineno}", "fn": fn.name,
                      "message": why} for v, _p, fn, why in fnd]
-        return "scanned", n, findings
+        return "scanned", n, findings, []
     if spec.scanner_id == "a11y":
         if content is None:
             fnd = mod.scan_a11y_file(path, root=Path(repo_root).resolve())
         else:
             fnd = mod.scan_a11y_content(content, rel)
         findings = [{"rule": r, "location": loc, "message": msg} for r, loc, msg in fnd]
-        return "scanned", 1 if path.suffix.lower() in mod.A11Y_EXTS else 0, findings
+        return "scanned", 1 if path.suffix.lower() in mod.A11Y_EXTS else 0, findings, []
     raise ValueError(f"scanner desconhecido: {spec.scanner_id}")
 
 
@@ -385,7 +428,7 @@ def _write_manifest_atomic(repo_root: Path, spec: ScannerSpec, manifest: dict) -
         raise
 
 
-def _fingerprint(spec: ScannerSpec, args_sha256: str) -> dict:
+def _fingerprint(spec: ScannerSpec, args_sha256: str, repo_root: Path | None = None) -> dict:
     py = f"{sys.version_info.major}.{sys.version_info.minor}"
     return {
         "id": spec.scanner_id,
@@ -394,16 +437,18 @@ def _fingerprint(spec: ScannerSpec, args_sha256: str) -> dict:
         "engine_sha256": _engine_sha256(spec),
         "python": py,
         "args_sha256": args_sha256,
-        "config_sha256": _config_sha256(spec),
+        "config_sha256": _config_sha256(spec, repo_root=repo_root),
         "graph_version": _GRAPH_VERSION,
     }
 
 
-def _graph_edges(repo_root: Path) -> dict[str, frozenset[str]]:
+def _graph_edges(repo_root: Path, import_graph=None) -> tuple[dict[str, frozenset[str]], dict]:
     try:
+        if import_graph is not None:
+            return dict(import_graph.direct), dict(import_graph.unresolved)
         from henke.import_graph import build_import_graph
         g = build_import_graph(repo_root)
-        return dict(g.direct), g.unresolved
+        return dict(g.direct), dict(g.unresolved)
     except Exception:
         return {}, {"__engine__": ("graph_build_failed",)}
 
@@ -441,15 +486,16 @@ def _write_signed_manifest(repo_root: Path, spec: ScannerSpec,
 
 
 def run_incremental_scan(repo_root: Path, spec: ScannerSpec, *,
-                         full: bool = False) -> IncrementalScanResult:
+                         full: bool = False, import_graph=None) -> IncrementalScanResult:
     """Executa scan incremental transacional para `spec`."""
-    repo = Path(repo_root).resolve()
+    repo = winpath.resolve_filesystem_path(repo_root)
     reasons: list[str] = []
     mod = _load_scanner_module(spec)
     version = str(getattr(mod, "SCANNER_VERSION", spec.scanner_version))
     spec = ScannerSpec(spec.scanner_id, version, spec.script_path, spec.config_paths)
     args_sha256 = hashlib.sha256(f"{spec.scanner_id}|{spec.scanner_version}".encode()).hexdigest()
-    fp = _fingerprint(spec, args_sha256)
+    fp = _fingerprint(spec, args_sha256, repo_root=repo)
+    scan_excludes, _ = _load_repo_scan_excludes(repo)
 
     lock = _ManifestLock(_manifest_dir(repo) / f"{spec.scanner_id}.lock")
     locked = lock.acquire()
@@ -461,29 +507,21 @@ def run_incremental_scan(repo_root: Path, spec: ScannerSpec, *,
         files_now: dict[str, dict] = {}
         unstable = False
         depth_truncated = False
-        # banca-v20r2 (N4): a poda vem da fonte única _pg.MANIFEST_PRUNE —
-        # standalone (os.walk) e manifesto (iter_tree) enxergam a mesma árvore.
         for entry in winpath.iter_tree(repo, prune_names=_pg.MANIFEST_PRUNE):
             if entry.kind == "error":
                 unstable = True
                 reasons.append(f"tree_error:{entry.relative_path}:{entry.reason}")
                 continue
-            # banca r4 — H1: `iter_tree` para de descer em max_depth e emite
-            # skipped/max_depth. Tratar como `continue` silencioso deixava um
-            # diretório não-atravessado (que pode conter arquivos elegíveis)
-            # sair verde — o scanner standalone (os.walk sem limite) escaneia
-            # os mesmos arquivos e reprova. Árvore truncada não é veredito.
             if entry.kind == "skipped" and entry.reason == "max_depth":
                 depth_truncated = True
                 reasons.append(f"max_depth_truncated:{entry.relative_path}")
                 continue
-            # banca-v20 (F5): reparse points (junction/symlink) pulavam em
-            # silêncio — divergência do standalone (os.walk segue) invisível.
-            # Todo skipped vira reason: a fronteira da varredura é declarada.
             if entry.kind == "skipped":
                 reasons.append(f"skipped:{entry.reason}:{entry.relative_path}")
                 continue
             if entry.kind != "file" or not _eligible(spec, entry.relative_path, mod):
+                continue
+            if _is_scan_excluded(entry.relative_path, scan_excludes):
                 continue
             try:
                 dig = winpath.sha256_file(entry.path)
@@ -500,17 +538,27 @@ def run_incremental_scan(repo_root: Path, spec: ScannerSpec, *,
                 tuple([*_clean_reasons(reasons), _SNAPSHOT_UNSTABLE]),
             )
 
-        # Grafo: arestas atuais + (depois) arestas antigas do manifesto.
-        direct_now, unresolved = _graph_edges(repo)
-        if unresolved:
+        # Grafo: separa dynamic_import localizável de falhas estruturais do grafo.
+        direct_now, unresolved = _graph_edges(repo, import_graph=import_graph)
+        hard_unresolved = {
+            rel: rsns for rel, rsns in unresolved.items()
+            if any(not str(r).startswith("dynamic_import:") for r in rsns)
+        }
+        dyn_importers = {
+            rel for rel, rsns in unresolved.items()
+            if rsns and all(str(r).startswith("dynamic_import:") for r in rsns)
+        }
+        if hard_unresolved:
             reasons.append("graph_unresolved:full_rebuild")
+        elif dyn_importers:
+            reasons.append("dynamic_import_localized")
 
         secret = _manifest_secret(repo)
         old, manifest_reject = (_load_manifest(repo, spec, secret)
                                 if locked else (None, None))
         old_files: dict[str, dict] = {}
         manifest_valid = False
-        if old and not full and not unresolved:
+        if old and not full and not hard_unresolved:
             manifest_valid = _manifest_fingerprint_ok(old, fp)
             if manifest_valid:
                 old_files = old.get("files") or {}
@@ -528,6 +576,8 @@ def run_incremental_scan(repo_root: Path, spec: ScannerSpec, *,
             if rel not in old_files
             or old_files[rel].get("sha256") != files_now[rel]["sha256"]
             or old_files[rel].get("status") not in ("scanned", "skipped_oversize")
+            or (spec.scanner_id == "hazard" and "suppressions" not in old_files[rel])
+            or rel in dyn_importers
         )
         merged: dict[str, set[str]] = {}
         for src, deps in direct_now.items():
@@ -535,7 +585,7 @@ def run_incremental_scan(repo_root: Path, spec: ScannerSpec, *,
         for rel, ent in old_files.items():
             for dep in ent.get("dependencies") or ():
                 merged.setdefault(rel, set()).add(dep)
-        dirty = _reverse_closure(merged, set(changed) | set(removed))
+        dirty = _reverse_closure(merged, set(changed) | set(removed) | (dyn_importers & set(files_now)))
         dirty_existing = sorted(r for r in dirty if r in files_now)
         reused = sorted(r for r in files_now if r not in dirty)
 
@@ -544,14 +594,9 @@ def run_incremental_scan(repo_root: Path, spec: ScannerSpec, *,
         failed = False
         for rel in dirty_existing:
             fpath = repo / rel
-            # Scanners com leitura em memória recebem exatamente os bytes
-            # avaliados — o hash re-verificado abaixo fecha a janela TOCTOU.
             content = None
             if spec.scanner_id == "a11y":
                 try:
-                    # UTF-8 estrito como o scan direto: errors="replace"
-                    # escaneava mojibake — divergência que aceitava bytes que
-                    # scan_a11y_file rejeita como ilegível (falso-verde).
                     content = fpath.read_bytes().decode("utf-8")
                 except (OSError, UnicodeDecodeError) as exc:
                     reasons.append(f"scan_error:{rel}:{type(exc).__name__}")
@@ -562,10 +607,6 @@ def run_incremental_scan(repo_root: Path, spec: ScannerSpec, *,
                 reasons.append(f"scan_error:{rel}")
                 failed = True
                 break
-            # Anti-TOCTOU: se (sha256, size, mtime_ns) divergir do snapshot
-            # pré-scan, a entrada casaria hash de uma versão com findings de
-            # outra — falso-verde permanente. A entrada é descartada e a
-            # rodada falha fechada (manifesto anterior permanece intocado).
             try:
                 post = winpath.sha256_file(fpath)
             except (winpath.UnstableFileError, winpath.PathSafetyError,
@@ -579,17 +620,23 @@ def run_incremental_scan(repo_root: Path, spec: ScannerSpec, *,
                 reasons.append(f"race:{rel}")
                 failed = True
                 break
-            status, sc_count, findings = out
+            if len(out) == 4:
+                status, sc_count, findings, supps = out
+            else:
+                status, sc_count, findings = out
+                supps = []
             deps = sorted(direct_now.get(rel, ()))
-            new_entries[rel] = {
+            entry_dict: dict[str, object] = {
                 **files_now[rel],
                 "status": status,
                 "scanned_count": sc_count,
                 "dependencies": deps,
                 "findings": findings,
             }
+            if spec.scanner_id == "hazard":
+                entry_dict["suppressions"] = supps
+            new_entries[rel] = entry_dict
         if failed:
-            # Falha parcial: manifesto anterior intocado, veredito impossível.
             return IncrementalScanResult(
                 spec.scanner_id, 2, (),
                 tuple(dirty_existing), (), tuple(sorted(dirty)), True,
@@ -601,12 +648,14 @@ def run_incremental_scan(repo_root: Path, spec: ScannerSpec, *,
             new_entries[rel].update(files_now[rel])
 
         all_findings: list[dict] = []
+        all_suppressions: list[tuple[str, str, int, str]] = []
         for rel in sorted(new_entries):
             all_findings.extend(new_entries[rel].get("findings") or [])
+            for sp_item in new_entries[rel].get("suppressions") or ():
+                if isinstance(sp_item, (list, tuple)) and len(sp_item) == 4:
+                    all_suppressions.append((str(sp_item[0]), str(sp_item[1]), int(sp_item[2]), str(sp_item[3])))
         all_findings.extend(_global_findings(repo, spec, mod))
 
-        # 8. Escrita atômica única somente em sucesso total — e somente
-        # assinada: sem chave confiável o manifesto não é persistido.
         if locked:
             _write_signed_manifest(repo, spec, secret, fp, new_entries,
                                    reasons)
@@ -614,31 +663,29 @@ def run_incremental_scan(repo_root: Path, spec: ScannerSpec, *,
         scanned_now = sorted(rel for rel in dirty_existing
                              if new_entries[rel]["status"] == "scanned"
                              and new_entries[rel].get("scanned_count"))
-        # "Nada auditado" nunca é PASS: a soma real de scanned_count decide,
-        # não a presença de arquivos reaproveitados (2ª rodada com reuse de
-        # entradas com scanned_count=0 continuava verde por engano).
         total_scanned = sum(
             int(e.get("scanned_count") or 0) for e in new_entries.values()
         )
-        if not new_entries or total_scanned == 0:
+        # RC-07: findings globais (ex.: ENV-COMMITTED) reprovam com exit 1
+        # mesmo quando zero arquivos de código foram escaneados!
+        if all_findings:
+            exit_code = 1
+        elif not new_entries or total_scanned == 0:
             exit_code = _empty_exit(spec)
         else:
             exit_code = _nonempty_exit(spec, all_findings)
-        # PT-08: arquivo oversize nunca é veredito — o scanner standalone já
-        # sai 2 nele; o manifesto reaproveitava a lacuna como PASS eterno.
-        if any(e.get("status") == "skipped_oversize"
-               for e in new_entries.values()):
+        if exit_code != 1 and any(e.get("status") == "skipped_oversize"
+                                  for e in new_entries.values()):
             reasons.append("oversize_present:not_a_verdict")
             exit_code = 2
-        # banca r4 — H1: diretório não-atravessado por max_depth é lacuna de
-        # cobertura, nunca PASS (mesma classe do oversize acima).
-        if depth_truncated:
+        if exit_code != 1 and depth_truncated:
             reasons.append("depth_truncated:not_a_verdict")
             exit_code = 2
         return IncrementalScanResult(
             spec.scanner_id, exit_code, tuple(all_findings),
             tuple(scanned_now), tuple(reused), tuple(sorted(dirty)),
             full or not manifest_valid, tuple(_clean_reasons(reasons)),
+            tuple(all_suppressions),
         )
     finally:
         lock.release()

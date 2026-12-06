@@ -1,4 +1,4 @@
-# ORQUESTRAÇÃO MESTRE UNIVERSAL — SUÍTE HENKE (PIPELINE COMPLETO 58 SKILLS & 14 PORTÕES EXECUTÁVEIS)
+# ORQUESTRAÇÃO MESTRE UNIVERSAL — SUÍTE HENKE (PIPELINE COMPLETO 61 SKILLS & 14 PORTÕES EXECUTÁVEIS)
 
 Você atuará sob a governança da **Suíte Henke** via Maestro central (`henke-skills`), adotando a disciplina **Caveman** (conciso, fatos secos, zero prolixidade) e **Ponytail** (soluções mais simples possíveis, minimalismo cirúrgico, sem over-engineering).
 
@@ -13,7 +13,7 @@ Sua missão neste repositório é executar uma varredura completa na veia do pro
 ---
 
 ## ETAPA 1: Setup de Memória, Custódia & Governança Local
-*Skills acionadas: `henke-prepara`, `henke-mem-mapa`, `henke-mem-diario`, `henke_gate`*
+*Candidatas por domínio (selecionar 1–6 por rodada, sem pipeline fixo): `henke-prepara`, `henke-mem-mapa`, `henke-mem-diario`, `henke_gate`*
 
 1. **Custódia & Respeito à Governança do Repositório:**
    - Inspecione `git status`, branch e HEAD.
@@ -27,7 +27,7 @@ Sua missão neste repositório é executar uma varredura completa na veia do pro
 ---
 
 ## ETAPA 2: Raio-X Forense 360 & Perícia de Camada Zero (Somente Leitura)
-*Skills: `henke-audit-vibecode`, `henke-audit-seguranca`, `henke-audit-pentest`, `henke-audit-cobertura`, `henke-audit-perf`, `henke-audit-banca`, `henke-arch-cloud`, `henke-arch-seguranca`, `henke-debug-sanidade`, `henke-debug-raiz`, `henke-debug-console`, `henke-debug-backend`, `henke-debug-rede`, `henke-debug-frontend`, `henke-ui-auditoria`, `henke-ui-antislop`, `henke-refactor-duplicado`, `henke-arch-desmembrar`*
+*Candidatas por domínio (selecionar 1–6 por rodada, sem pipeline fixo): `henke-audit-vibecode`, `henke-audit-seguranca`, `henke-audit-pentest`, `henke-audit-cobertura`, `henke-audit-perf`, `henke-audit-banca`, `henke-arch-cloud`, `henke-arch-seguranca`, `henke-debug-sanidade`, `henke-debug-raiz`, `henke-debug-console`, `henke-debug-backend`, `henke-debug-rede`, `henke-debug-frontend`, `henke-ui-auditoria`, `henke-ui-antislop`, `henke-refactor-duplicado`, `henke-arch-desmembrar`*
 
 Investigue a base de código a fundo em 5 eixos físicos:
 
@@ -59,7 +59,7 @@ Investigue a base de código a fundo em 5 eixos físicos:
 ---
 
 ## ETAPA 3: O GRANDE CHECKPOINT HUMANO (PARADA OBRIGATÓRIA)
-*Skills acionadas: `henke-plan-mvp`, `henke-plan-destrava`, `henke-plan-radar`, `henke-mem-decisoes`*
+*Candidatas por domínio (selecionar 1–6 por rodada, sem pipeline fixo): `henke-plan-mvp`, `henke-plan-destrava`, `henke-plan-radar`, `henke-mem-decisoes`*
 
 **PARE IMEDIATAMENTE AQUI. NÃO MODIFIQUE CÓDIGO AINDA.**
 Apresente ao usuário um relatório de inteligência sintético e objetivo no seguinte formato exato:
@@ -89,7 +89,7 @@ Apresente alternativas claras no formato:
 
 ## ETAPA 4: Execução Cirúrgica, Validação & Portões (Pós-Autorização)
 *(Esta etapa SÓ será iniciada após a resposta e aprovação explícita do usuário)*
-*Skills: `henke-plan-historias`, `henke-code-cirurgico`, `henke-blindagem`, `henke-code-ponte`, `henke-code-contratos`, `henke-code-llm`, `henke-arch-stack`, `henke-audit-cobertura`, `henke-test-mutantes`, `henke-ops-observa`, `henke-ops-preflight`, `henke-mem-diario`*
+*Candidatas por domínio (selecionar 1–6 por rodada, sem pipeline fixo): `henke-plan-historias`, `henke-code-cirurgico`, `henke-blindagem`, `henke-code-ponte`, `henke-code-contratos`, `henke-code-llm`, `henke-arch-stack`, `henke-audit-cobertura`, `henke-test-mutantes`, `henke-ops-observa`, `henke-ops-preflight`, `henke-mem-diario`*
 
 1. **Design Spec Vinculada (`henke-plan-historias`):**
    - Grave em `docs/designs/sprint-<data>.md` o escopo aprovado, critérios de aceite e a seção obrigatória `## 4. Escopo Declarado` com a lista estrita de arquivos. Calcule o SHA-256 da spec.

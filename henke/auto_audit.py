@@ -276,11 +276,18 @@ def _audit_rework_changes(repo_root: Path, run_path: Path, driver_result: dict |
             record_gate(
                 run_path, "files_changed_audit", 1,
                 "REWORK-UNDECLARED: edição do rework fora da declaração/"
-                f"invisível: {', '.join((_und2 + _newig2)[:20])}")
+                f"invisível: {', '.join((_und2 + _newig2)[:20])}",
+                manual=True,
+            )
         else:
             record_gate(
                 run_path, "files_changed_audit", 0,
-                "rework audit: diff ⊆ declaração, ignorados intactos")
+                "rework audit: diff ⊆ declaração, ignorados intactos",
+                manual=True,
+            )
     except Exception as _ae:
-        record_gate(run_path, "files_changed_audit", 2,
-                    f"rework audit indisponível: {_ae}")
+        record_gate(
+            run_path, "files_changed_audit", 2,
+            f"rework audit indisponível: {_ae}",
+            manual=True,
+        )

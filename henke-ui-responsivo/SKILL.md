@@ -84,6 +84,7 @@ Teste mentalmente (ou no navegador se possível) os pontos de falha:
 
 ### Fase 4: Implementação Responsiva
 
+- Em tela nova, desenhe a adaptação junto da composição. Confira nomes acessíveis, foco visível, teclado e zoom, preservando a ação principal e os mesmos dados em todas as larguras.
 - Aplique as adaptações seguindo o sistema do projeto (Tailwind `sm: md: lg:`, media queries, CSS Grid/Flex responsivo).
 - **Priorize o que quebra feio** (corte de conteúdo, scroll lateral) antes do que só "fica apertado".
 - Garanta que interações mobile funcionam (menu abre, drawer fecha, toque acerta).

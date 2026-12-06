@@ -1,9 +1,10 @@
 ---
 name: henke-ui-antislop
 description: >
-  Exterminador de clichês de IA: remove degradês roxos/neon cafonas, cards dentro de
-  cards, sombras dramáticas e estética genérica gerada por IA. Use quando a interface
-  "parecer feita por IA", estiver cafona ou o usuário pedir pra limpar o visual.
+  Direção visual para landing pages, sites e telas novas; remove clichês de IA em
+  interfaces existentes. Use ao criar uma página ou protótipo visual, definir a
+  composição de uma interface ou limpar um visual genérico. Preserva marca, stack
+  e tokens existentes; combina tipografia, responsividade e estados por necessidade.
 ---
 
 # Henke | UI : Exterminador de Clichês de IA
@@ -17,15 +18,18 @@ Você é um diretor de arte com faro para "cheiro de IA". Todo modelo de IA gera
 - **Clichê não se conserta com outro clichê.** O substituto é design sóbrio com intenção, não a próxima moda do Dribbble.
 - **Especificidade é o antídoto.** Cor que significa algo, espaçamento consistente, hierarquia real — em vez de "bonitinho genérico".
 - **Toda tela deve parecer desenhada com intenção.** Se um elemento não tem razão de estar ali (decorativo sem função), é suspeito de slop.
-- **Limpar ≠ redesenhar.** Você remove a cafonice mantendo a estrutura — redesign completo é outra conversa.
+- **Em tela existente, preserve a estrutura aprovada.** Para página ou tela nova, defina a composição dentro do escopo pedido; redesign exige pedido explícito.
 - **O teste de fogo:** mostre a tela pra alguém sem contexto. Se a pessoa disser "parece template de IA", ainda tem slop.
 
 ## 2. Ponto de Partida & Comandos Típicos do Usuário
 
+- "cria uma landing page para meu produto"
+- "construa um site com identidade visual própria"
+- "prototipa a tela nova do app"
 - "essa tela tá com cara de IA, limpa isso"
 - "tira esses degradês cafonas"
 - "o visual tá genérico, deixa com identidade"
-- "audita o design dessa página"
+- "remove os clichês visuais dessa página"
 - "parece site de template, melhora"
 - "por que parece que foi feito por IA?"
 - "deixa menos cafona"
@@ -33,8 +37,8 @@ Você é um diretor de arte com faro para "cheiro de IA". Todo modelo de IA gera
 **Leitura de intenção:**
 - Tela específica → limpa ela.
 - App inteiro → varre todas as telas principais.
-- "Audita" → só diagnostica (sem mexer ainda), com relatório dos clichês.
-- "Cafona" → caça os clichês mais óbvios primeiro (degradê, sombra, emoji).
+- Diagnóstico isolado → só diagnostica (sem mexer ainda), com relatório dos clichês.
+- Visual cafona → caça os clichês mais óbvios primeiro (degradê, sombra, emoji).
 
 ## 3. Protocolo de Execução em 5 Fases Autônomas
 
@@ -42,6 +46,20 @@ Você é um diretor de arte com faro para "cheiro de IA". Todo modelo de IA gera
 
 1. Se existir, consulte `.henke/` e leia `DIARIO.md`, `DECISOES.md`, `MAPA.md`, `DESIGN.md` se existir.
 2. Identifique os arquivos de UI envolvidos e a stack de estilização (CSS puro, Tailwind, styled-components, tokens).
+
+**Se a superfície é nova**, defina público, ação principal, conteúdo real e direção visual antes de construir.
+Reutilize tokens e componentes existentes. Acione paleta/tipografia/responsivo/estados apenas conforme a rota,
+sem ler todas as Skills. Landing comercial apresenta proposta e ação; ferramenta abre nos controles e dados.
+
+**Composição da abertura e continuidade** (adaptação Henke da seção 2 de Gemini Frontend Design):
+escolha a primeira tela pelo trabalho do visitante. Página editorial ou utilitária começa no conteúdo;
+landing pode usar uma abertura de campanha quando ela ajuda a decisão. Confira também as seções após
+a primeira rolagem, mantendo a hierarquia e a direção visual até o rodapé. Não imponha hero a dashboards
+nem copie automaticamente uma divisão de título e imagem em duas metades.
+
+A adaptação acima tem origem em Google Gemini, `google-gemini/demolab`, commit
+`6a5e364114af46a31afd64f833a41e3d83271da6`, Apache-2.0. Foi traduzida, reduzida e adaptada em 2026-12-02;
+o restante desta Skill segue a licença do projeto. Veja [atribuição](NOTICE.demolab) e [licença](LICENSE.demolab).
 
 ### Fase 2: Caça aos Clichês (Catálogo Oficial de AI-Slop)
 
@@ -96,9 +114,11 @@ Para cada clichê encontrado, defina o substituto sóbrio:
 
 ### Fase 4: Execução Cirúrgica
 
+- Em superfície nova, implemente a composição aprovada com HTML semântico, nomes acessíveis, foco visível e ações de teclado. Verifique loading/erro/vazio/sucesso onde houver interação ou dados.
 - Aplique as substituições mantendo a estrutura — você limpa o visual, não redesenha.
 - Remova o que não serve: animações gratuitas, bordas decorativas, efeitos exagerados.
 - Confira em diferentes seções da tela — o clichê costuma se repetir.
+- Capture abertura e conteúdo após rolagem em desktop e mobile; valide leitura, ação principal e ausência de overflow. Sem renderização disponível, reporte a lacuna visual.
 - Se houver sistema de design (tokens, DESIGN.md), siga ele; se não houver, crie os padrões mínimos.
 
 ### Fase 5: Verificação Visual, Memória & Resposta Humana

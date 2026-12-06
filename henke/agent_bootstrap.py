@@ -15,6 +15,10 @@ import subprocess
 import sys
 import tempfile
 
+_PKG_ROOT = Path(__file__).resolve().parent.parent
+if str(_PKG_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PKG_ROOT))
+
 for _s in (sys.stdout, sys.stderr, sys.stdin):
     if hasattr(_s, "reconfigure"):
         try:
@@ -25,6 +29,7 @@ for _s in (sys.stdout, sys.stderr, sys.stdin):
 BEGIN = "<!-- HENKE:PROTOCOLO:BEGIN -->"
 END = "<!-- HENKE:PROTOCOLO:END -->"
 ACK_REL = ".henke/session_ack.json"
+DEFAULT_BASELINE = ".henke/gate-baseline.json"
 POLICY_REL = ".henke/POLICY.json"
 PROTOCOL_REL = "PROTOCOLO.md"
 MAPA_REL = ".henke/MAPA.md"
@@ -82,53 +87,39 @@ def _parse_iso(value: object) -> datetime | None:
 
 
 def _atomic_write(path: Path, content: str | bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    from henke.rs_io import atomic_write_bytes
+
+    raw = content.encode("utf-8") if isinstance(content, str) else content
     mode = None
     if os.name != "nt":
         try:
             mode = stat.S_IMODE(path.lstat().st_mode)
         except FileNotFoundError:
             pass
-    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as f:
-        tmp = Path(f.name)
+    atomic_write_bytes(path, raw)
+    if mode is not None:
         try:
-            f.write(content.encode("utf-8") if isinstance(content, str) else content)
-            f.flush()
-            if mode is not None:
-                os.fchmod(f.fileno(), mode)
-            os.fsync(f.fileno())
-            f.close()
-            os.replace(tmp, path)
-        finally:
-            f.close()
-            tmp.unlink(missing_ok=True)
+            os.chmod(path, mode)
+        except OSError:
+            pass
 
 
 def _safe_repo(repo_root: Path | str) -> Path:
-    return Path(repo_root).resolve()
+    from henke.winpath import resolve_filesystem_path
+
+    return resolve_filesystem_path(repo_root)
 
 
 def _safe_file(path: Path, root: Path) -> Path:
-    current = root
-    for part in path.relative_to(root).parts:
-        current /= part
-        try:
-            info = current.lstat()
-        except FileNotFoundError:
-            break
-        attributes = getattr(info, "st_file_attributes", 0)
-        if stat.S_ISLNK(info.st_mode) or attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-            raise ValueError(f"symlink/reparse point não é seguido: {current}")
-        valid_type = stat.S_ISREG if current == path else stat.S_ISDIR
-        if not valid_type(info.st_mode):
-            raise ValueError(f"tipo de arquivo inválido: {current}")
-    return path
+    from henke.winpath import safe_regular_file
+
+    return safe_regular_file(path, root)
 
 
 def _unignored_git_paths(repo: Path, paths: tuple[str, ...]) -> list[str]:
-    from henke.henke_gate import git
+    from henke.rs_git import git_clean
 
-    result = git(repo, "check-ignore", "--", *paths, check=False)
+    result = git_clean(repo, "check-ignore", "--", *paths, check=False)
     if result.returncode not in (0, 1):
         raise ValueError(f"git check-ignore falhou: {result.stderr.strip()}")
     ignored = set(result.stdout.splitlines())
@@ -137,19 +128,19 @@ def _unignored_git_paths(repo: Path, paths: tuple[str, ...]) -> list[str]:
 
 def ensure_local_git_excludes(repo: Path) -> bool:
     """Registra os arquivos locais de bootstrap no exclude do Git, se houver."""
-    from henke.henke_gate import DEFAULT_BASELINE, git
+    from henke.rs_git import git_clean
     from henke.rs_io import _file_lock
 
     if not (repo / ".git").exists():
         return False
     paths = (DEFAULT_BASELINE, ACK_REL)
-    tracked = git(repo, "ls-files", "-z", "--", *paths).stdout.split("\0")[:-1]
+    tracked = git_clean(repo, "ls-files", "-z", "--", *paths).stdout.split("\0")[:-1]
     if tracked:
         raise ValueError("estado local já rastreado pelo Git: " + ", ".join(tracked))
     if not _unignored_git_paths(repo, paths):
         return True
 
-    common_dir = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    common_dir = git_clean(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
     git_dir = Path(common_dir.stdout.rstrip("\r\n")).resolve(strict=True)
     exclude = _safe_file(git_dir / "info" / "exclude", git_dir)
     lock_target = _safe_file(exclude.with_name("exclude.henke"), git_dir)
@@ -313,12 +304,36 @@ def _head_sha(repo: Path) -> str | None:
     return value if res.returncode == 0 else None
 
 
-def _ack_path(repo: Path) -> Path:
+def _state_root(repo: Path) -> tuple[Path, bool]:
+    from henke.state_paths import state_dir
+    from henke.winpath import resolve_filesystem_path
+
+    sdir = resolve_filesystem_path(state_dir(repo))
+    is_external = not sdir.is_relative_to(repo)
+    return sdir, is_external
+
+
+def _external_analisar_ack_path(repo: Path) -> Path:
+    from henke.state_paths import secret_dir, secret_key_name
+    from henke.winpath import resolve_filesystem_path
+
+    root = resolve_filesystem_path(secret_dir(repo))
+    path = _safe_file(root / "bootstrap" / (secret_key_name(repo) + ".ack.json"), root)
+    if resolve_filesystem_path(path).is_relative_to(repo):
+        raise ValueError("recibo externo de ANALISAR deve ficar fora do repositório")
+    return path
+
+
+def _ack_path(repo: Path, *, mode: str | None = None) -> Path:
+    sdir, is_external = _state_root(repo)
+    if is_external:
+        return _safe_file(sdir / "session_ack.json", sdir)
+    if mode is not None and str(mode).strip().upper() == "ANALISAR":
+        return _external_analisar_ack_path(repo)
     return _safe_file(repo / ACK_REL, repo)
 
 
-def _load_ack(repo: Path) -> dict | None:
-    path = _ack_path(repo)
+def _read_ack_dict(path: Path) -> dict | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError, RecursionError):
@@ -326,15 +341,35 @@ def _load_ack(repo: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def _load_ack(repo: Path) -> dict | None:
+    sdir, is_external = _state_root(repo)
+    if is_external:
+        return _read_ack_dict(_safe_file(sdir / "session_ack.json", sdir))
+    local_path = _safe_file(repo / ACK_REL, repo)
+    ext_path = _external_analisar_ack_path(repo)
+    local_exists = local_path.exists()
+    ext_exists = ext_path.exists()
+    if local_exists and ext_exists:
+        tip = _load_tip(_ack_tip_path(repo))
+        ext_data = _read_ack_dict(ext_path)
+        if ext_data is not None and tip and ext_data.get("chain_sha256") == tip:
+            return ext_data
+        return _read_ack_dict(local_path)
+    if local_exists:
+        return _read_ack_dict(local_path)
+    if ext_exists:
+        return _read_ack_dict(ext_path)
+    return None
+
+
 def _ack_tip_path(repo: Path) -> Path:
     """Âncora de emissão local, fora da árvore que o portão avalia."""
-    if __package__:
-        from .state_paths import secret_dir, secret_key_name
-    else:
-        from state_paths import secret_dir, secret_key_name
-    root = secret_dir(repo).resolve()
+    from henke.state_paths import secret_dir, secret_key_name
+    from henke.winpath import resolve_filesystem_path
+
+    root = resolve_filesystem_path(secret_dir(repo))
     path = _safe_file(root / "bootstrap" / (secret_key_name(repo) + ".tip"), root)
-    if path.resolve().is_relative_to(repo):
+    if resolve_filesystem_path(path).is_relative_to(repo):
         raise ValueError("âncora de recibo deve ficar fora do repositório")
     return path
 
@@ -374,16 +409,19 @@ def ack_session(repo_root: Path | str, agent: str, mode: str) -> dict:
     sync = sync_agent_entrypoints(repo, check=True)
     if not sync["ok"]:
         raise ValueError("entrypoints Henke ausentes/divergentes: " + "; ".join(sync["errors"]))
-    ack_path = _ack_path(repo)
+    ack_path = _ack_path(repo, mode=mode)
+    _, is_external = _state_root(repo)
+    writes_inside_repo = not is_external and mode != "ANALISAR"
     protocol_sha = _protocol_sha256(repo)
     mapa_sha = _document_sha256(repo, MAPA_REL)
     decisoes_sha = _document_sha256(repo, DECISOES_REL)
     head_sha = _head_sha(repo)
     tip_path = _ack_tip_path(repo)
-    try:
-        ensure_local_git_excludes(repo)
-    except RuntimeError as exc:
-        raise ValueError(f"não foi possível garantir a exclusão local no Git: {exc}") from exc
+    if writes_inside_repo:
+        try:
+            ensure_local_git_excludes(repo)
+        except RuntimeError as exc:
+            raise ValueError(f"não foi possível garantir a exclusão local no Git: {exc}") from exc
     with _file_lock(tip_path):
         data = {
             "schema": 1,
@@ -398,6 +436,11 @@ def ack_session(repo_root: Path | str, agent: str, mode: str) -> dict:
         }
         data["chain_sha256"] = _chain_hash(data)
         _atomic_write(ack_path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+        if writes_inside_repo:
+            try:
+                _external_analisar_ack_path(repo).unlink(missing_ok=True)
+            except OSError:
+                pass
         _atomic_write(tip_path, data["chain_sha256"] + "\n")
     return data
 
@@ -455,8 +498,18 @@ def validate_ack(
     return not errors, errors
 
 
-def ci_bypass_active() -> bool:
-    return os.environ.get("CI") == "true" or os.environ.get("GITHUB_ACTIONS") == "true"
+def ci_bypass_active(*, staged: bool = False, strict: bool = True) -> bool:
+    if staged:
+        return False
+    if os.environ.get("HENKE_CI_BYPASS") == "1":
+        return True
+    if os.environ.get("GITHUB_ACTIONS") == "true" and bool(
+        os.environ.get("RUNNER_TEMP") or os.environ.get("GITHUB_WORKSPACE")
+    ):
+        return True
+    if not strict and os.environ.get("CI") == "true":
+        return True
+    return False
 
 
 def bootstrap_status(
@@ -465,12 +518,16 @@ def bootstrap_status(
     *,
     agent: str | None = None,
     required_mode: str | None = None,
+    strict_ci: bool = False,
 ) -> dict:
     repo = _safe_repo(repo_root)
     snapshot = repo if entrypoints_root is None else _safe_repo(entrypoints_root)
     sync = sync_agent_entrypoints(snapshot, check=True)
     ack_ok, ack_errors = validate_ack(repo, agent=agent, mode=required_mode, documents_root=snapshot)
-    bypass = not ack_ok and ci_bypass_active()
+    is_staged_or_mode_gated = entrypoints_root is not None or required_mode is not None
+    bypass = not ack_ok and ci_bypass_active(
+        staged=is_staged_or_mode_gated, strict=strict_ci or is_staged_or_mode_gated
+    )
     errors = list(sync["errors"])
     if not ack_ok and not bypass:
         errors.extend(ack_errors)
@@ -513,8 +570,10 @@ def main(argv: list[str] | None = None) -> int:
         args = ap.parse_args(argv)
     except SystemExit:
         return 2
-    status = bootstrap_status(args.repo, entrypoints_root=args.entrypoints_root,
-                              agent=args.agent, required_mode=args.required_mode)
+    status = bootstrap_status(
+        args.repo, entrypoints_root=args.entrypoints_root,
+        agent=args.agent, required_mode=args.required_mode, strict_ci=True,
+    )
     payload = json.dumps(status, ensure_ascii=False, indent=2 if args.json else None)
     print(payload)
     return 0 if status["ok"] else 1

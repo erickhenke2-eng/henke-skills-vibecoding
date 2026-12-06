@@ -55,16 +55,15 @@ for _p in (str(_HERE), str(_SCRIPTS)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+_SUITE_ROOT = _SCRIPTS.parent
+if str(_SUITE_ROOT) not in sys.path:
+    sys.path.insert(0, str(_SUITE_ROOT))
+from henke.state_paths import sanitized_child_env  # noqa: E402
+
 import repo_signals as _rs  # noqa: E402
 import hazard_scan as _hs   # noqa: E402
 
-# A11 (banca v10): GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE/GIT_CONFIG_* plantados
-# no ambiente redirecionariam o git dos vereditos para outro repo/index.
-_GIT_ENV = {k: v for k, v in os.environ.items() if not (k.startswith("GIT_") or k.startswith("PYTHON")
-                or k.startswith("LD_") or k.startswith("DYLD_")
-                or k in ("BASH_ENV", "ENV", "ZDOTDIR", "NODE_OPTIONS",
-                         "PERL5OPT", "PERL5LIB", "RUBYOPT",
-                         "DOTNET_STARTUP_HOOKS"))}
+_GIT_ENV = sanitized_child_env(None)
 
 VALID_PROFILES = ("quick", "standard", "deep")
 VALID_UNIT_STATUS = ("pending", "covered", "finding_confirmed", "needs_validation", "deferred", "out_of_scope")

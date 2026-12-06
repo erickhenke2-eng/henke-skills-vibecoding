@@ -3,7 +3,8 @@ name: henke-ui-estados
 description: >
   Cobre todos os estados de uma interface: carregando, vazio, erro, sucesso e
   preenchido. Garante que nenhuma tela fique "em branco" ou "travada" sem feedback.
-  Use quando o app mostrar tela branca ao carregar, sumir com erros ou não responder visualmente às ações.
+  Use em telas novas com dados ou ações, quando a tela ficar branca ao carregar,
+  sumir com erros ou não responder visualmente às ações; inclui offline e acesso negado quando aplicáveis.
 ---
 
 # Henke | UI : Cobertura Total de Estados de UI
@@ -29,6 +30,7 @@ Você é um especialista em UX de estados. A maior falha de vibecoding não é a
 - "o app não mostra se a ação funcionou"
 - "cliquei e nada aconteceu visualmente"
 - "cobre os estados dessa tela"
+- "cria os estados visuais da tela nova"
 
 **Leitura de intenção:**
 - Sintoma específico ("branca quando carrega") → corrige aquele estado naquela tela.
@@ -56,6 +58,11 @@ Para cada tela/fluxo de dados, identifique os 5 estados e o que existe hoje:
 | **Preenchido** | Estado normal com dados | (o que geralmente existe) |
 
 Crie o mapa dos estados faltantes por tela — o que NÃO tem resposta visual hoje.
+
+Inclua offline, sessão expirada e acesso negado somente quando o fluxo possuir esses estados.
+Mensagem de estado usa semântica acessível (`status`/`alert` conforme urgência), não apenas cor;
+preserve foco e permita tentar novamente por teclado. Não crie login nem altere autorização para
+resolver um estado visual. Em página estática, não fabrique loaders ou estados de dados inexistentes.
 
 ### Fase 3: Padrões de Solução por Estado
 

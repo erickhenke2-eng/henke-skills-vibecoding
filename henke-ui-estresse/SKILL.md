@@ -4,7 +4,8 @@ description: >
   Stress-test adversarial de UI com dados de pior caso plausíveis (worst-case data):
   nomes longos/CJK/RTL/emojis ZWJ, URLs/e-mails sem espaço, caminhos Windows longos,
   nomes de arquivos de mídia, contagens 0/1/1000+ e campos ausentes. Use quando quiser
-  testar casos de borda na interface, achar onde o layout estoura ou blindar componentes.
+  testar casos de borda na interface, verificar overflow, achar onde o layout estoura
+  ou blindar componentes web e desktop sob zoom, texto longo e estados vazios.
 ---
 
 # Henke | UI : Stress-Test Adversarial de UI (Worst-Case Data)
@@ -27,6 +28,7 @@ Você é o usuário mais difícil que a interface vai enfrentar em produção (p
 - `"testa o pior caso nos nomes e caminhos de arquivo"`
 - `"verifica onde o layout estoura com texto longo"`
 - `"testa casos de borda na interface"`
+- `"verifica overflow e zoom na interface"`
 
 **Leitura de intenção:**
 - "Tenta quebrar / verifica onde estoura" → mapeia campos, aplica catálogo de pior caso e lista as falhas antes de sair alterando regras de negócio.
