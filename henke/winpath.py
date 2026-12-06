@@ -46,6 +46,9 @@ __all__ = [
     "TreeEntry",
     "FileDigest",
     "canonical_path",
+    "resolve_filesystem_path",
+    "safe_regular_file",
+    "is_reparse_path",
     "is_reserved_component",
     "assert_safe_relative",
     "is_within",
@@ -232,6 +235,33 @@ def canonical_path(
     return Path(_canonical_posix(raw, base_raw))
 
 
+def resolve_filesystem_path(path: Path | str) -> Path:
+    """Resolve ``path`` contra o filesystem real e remove prefixos ``\\\\?\\``.
+
+    - Expande aliases curtos ``8.3`` (``RUNNER~1``, ``PROGRA~1``) e links nos
+      ancestrais existentes via ``Path.resolve(strict=False)``, preservando
+      segmentos folha/intermediários que ainda não existam em disco.
+    - Remove ``\\\\?\\UNC\\`` e ``\\\\?\\`` na entrada e na saída para garantir
+      comparação e chaveamento canônico uniforme entre grafias estendidas e
+      caminhos normais.
+    - Rejeita entrada vazia, NUL e namespace de dispositivo ``\\\\.\\``.
+    """
+    raw = os.fspath(path)
+    if not isinstance(raw, str) or not raw:
+        raise PathSafetyError("caminho vazio ou inválido")
+    if "\x00" in raw:
+        raise PathSafetyError("caminho contém byte NUL")
+    _check_not_device_ns(raw)
+    cleaned = _strip_extended(raw.replace("/", "\\")) if _IS_WIN else raw
+    is_abs = _is_abs_win32(cleaned) if _IS_WIN else os.path.isabs(cleaned)
+    abs_str = os.path.normpath(cleaned if is_abs else os.path.abspath(cleaned))
+    try:
+        resolved_str = str(Path(abs_str).resolve())
+    except OSError:
+        resolved_str = abs_str
+    return Path(os.path.normpath(_strip_extended(resolved_str)) if _IS_WIN else resolved_str)
+
+
 def assert_safe_relative(path: PurePath | str) -> str:
     """Valida um caminho relativo persistível e devolve a forma ``a/b/c``.
 
@@ -299,16 +329,90 @@ def _err_reason(exc: OSError) -> str:
 
 
 def is_reparse_path(path: Path) -> bool:
-    """True se symlink/junction/reparse point — portável py3.11+
-    (``Path.is_junction`` só existe em 3.12+). Em dúvida, True."""
+    """True se symlink/junction/reparse point — portável py3.10+
+    (``Path.is_junction`` só existe em 3.12+). Inexistente -> False; erro de
+    acesso/leitura -> True (fail-closed)."""
+    p = Path(path)
     try:
-        if path.is_symlink():
+        if p.is_symlink():
             return True
-        st = path.lstat()
+        st = _lstat(os.fspath(p))
+    except FileNotFoundError:
+        return False
     except OSError:
         return True
-    return bool(
-        getattr(st, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT)
+    return _st_is_reparse(st)
+
+
+def safe_regular_file(path: Path, root: Path) -> Path:
+    """Valida que ``path`` está contido em ``root`` sem reparse points nem hardlinks.
+
+    Percorre componente a componente a partir de ``root`` usando ``lstat``:
+    - Rejeita se ``root`` ou qualquer diretório intermediário existente for
+      symlink/junction/reparse point ou não for diretório.
+    - Quando o arquivo folha já existe, exige arquivo regular (``S_ISREG``),
+      sem atributo de reparse e com ``st_nlink == 1`` (bloqueando hardlinks).
+    - Componentes finais ainda inexistentes são validados contra nomes vazios,
+      ``..`` e dispositivos reservados Win32.
+    """
+    target = Path(path)
+    base = Path(root)
+    try:
+        root_info = _lstat(os.fspath(base))
+    except FileNotFoundError:
+        root_info = None
+    if root_info is not None:
+        if _st_is_reparse(root_info):
+            raise PathSafetyError(f"symlink/reparse point não é seguido: {base}")
+        if not stat_mod.S_ISDIR(root_info.st_mode):
+            raise PathSafetyError(f"tipo de arquivo inválido: {base}")
+
+    try:
+        rel_parts = target.relative_to(base).parts
+        walk_root = base
+    except ValueError:
+        res_base = resolve_filesystem_path(base)
+        res_target = resolve_filesystem_path(target)
+        try:
+            rel_parts = res_target.relative_to(res_base).parts
+        except ValueError as exc:
+            raise PathSafetyError(
+                f"caminho '{target}' escapa da raiz '{base}'"
+            ) from exc
+        walk_root = res_base
+        try:
+            rb_info = _lstat(os.fspath(walk_root))
+        except FileNotFoundError:
+            rb_info = None
+        if rb_info is not None and _st_is_reparse(rb_info):
+            raise PathSafetyError(f"symlink/reparse point não é seguido: {walk_root}")
+
+    if not rel_parts:
+        raise PathSafetyError(f"tipo de arquivo inválido (é a própria raiz): {target}")
+
+    current = walk_root
+    last_idx = len(rel_parts) - 1
+    for idx, part in enumerate(rel_parts):
+        if part in ("", ".", "..") or is_reserved_component(part):
+            raise PathSafetyError(f"componente inseguro {part!r} em {target}")
+        current = current / part
+        try:
+            info = _lstat(os.fspath(current))
+        except FileNotFoundError:
+            for rem in rel_parts[idx + 1:]:
+                if rem in ("", ".", "..") or is_reserved_component(rem):
+                    raise PathSafetyError(f"componente inseguro {rem!r} em {target}")
+            break
+        if _st_is_reparse(info):
+            raise PathSafetyError(f"symlink/reparse point não é seguido: {current}")
+        if idx == last_idx:
+            if not stat_mod.S_ISREG(info.st_mode):
+                raise PathSafetyError(f"tipo de arquivo inválido: {current}")
+            if info.st_nlink != 1:
+                raise PathSafetyError(f"hardlink recusado: {current}")
+        elif not stat_mod.S_ISDIR(info.st_mode):
+            raise PathSafetyError(f"tipo de arquivo inválido: {current}")
+    return target
 
 
 def iter_tree(

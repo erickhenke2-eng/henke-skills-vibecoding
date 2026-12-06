@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from henke.ephemeral import _MARKER_NAME, _parse_iso, _utcnow, _iso, _validate_marker, ephemeral_gc
+from henke.rs_io import _atomic_write_json
 from henke.state_paths import state_dir
 import henke.winpath as winpath
 
@@ -75,10 +76,7 @@ def _load(session_id: str, workspace: Path | None = None) -> dict:
 
 def _save(session_id: str, data: dict, workspace: Path | None = None) -> None:
     path = _sentinel_path(session_id, workspace)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+    _atomic_write_json(path, data)
 
 
 def _to_sentinel(data: dict) -> SessionSentinel:
@@ -182,9 +180,7 @@ def session_gc(workspace: Path, *, now: datetime) -> int:
             if now < expires:
                 continue
             data["state"] = "reaped"
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-            tmp.replace(path)
+            _atomic_write_json(path, data)
             reaped += 1
     ephemeral_gc(ws, now=now)
     return reaped

@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
+import stat
 import sys
 import uuid
 
@@ -23,6 +25,8 @@ from henke.auto_kernel import (
     verify_approval_token,
     write_anchor_sidecar,
 )
+from henke.state_paths import state_dir
+from henke.winpath import is_reparse_path, resolve_filesystem_path
 
 
 def _validate_resume(
@@ -37,24 +41,49 @@ def _validate_resume(
     # A5 (banca v14): .henke/.henke/runs junction fazia o cand.resolve()
     # casar com runs_dir resolvido pelo MESMO alvo — a run fora do repo
     # era lida/mutada antes dos checks de confinamento do estágio 2.
-    _hd = repo_root / ".henke"
-    if _hd.is_symlink() or (_hd / "runs").is_symlink():
-        print("ERRO: '.henke'/'.henke/runs' é symlink/junction — resume "
-              "recusado (custódia fora do repo).", file=sys.stderr)
-        return None, None, 2
-    runs_dir = (repo_root / ".henke" / "runs").resolve()
-    cand = Path(str(resume_ref))
-    cand = cand if cand.is_absolute() else runs_dir / (
-        cand.name if cand.name.endswith(".json") else f"{cand.name}.json"
-    )
+    repo_r = resolve_filesystem_path(repo_root)
+    raw_local_hd = repo_r / ".henke"
     try:
-        cand = cand.resolve()
+        sd = state_dir(repo_r)
+    except ValueError as exc:
+        print(f"ERRO: {exc}", file=sys.stderr)
+        return None, None, 2
+    local_mode = os.path.normcase(str(sd)) == os.path.normcase(str(raw_local_hd))
+    if os.environ.get("HENKE_MODE", "").strip().upper() == "ANALISAR" and (
+        sd == repo_r or repo_r in sd.parents
+    ):
+        print("ERRO: modo ANALISAR não pode gravar/retomar run dentro do repo auditado.",
+              file=sys.stderr)
+        return None, None, 2
+    check_hd = raw_local_hd if local_mode else sd
+    if is_reparse_path(check_hd) or is_reparse_path(check_hd / "runs"):
+        print("ERRO: diretório de estado ou 'runs' é symlink/junction — resume "
+              "recusado (custódia insegura).", file=sys.stderr)
+        return None, None, 2
+    runs_dir = resolve_filesystem_path(check_hd / "runs")
+    cand_raw = Path(str(resume_ref))
+    cand_raw = cand_raw if cand_raw.is_absolute() else (check_hd / "runs") / (
+        cand_raw.name if cand_raw.name.endswith(".json") else f"{cand_raw.name}.json"
+    )
+    if is_reparse_path(cand_raw):
+        print("ERRO: arquivo de run é symlink/junction — resume recusado.", file=sys.stderr)
+        return None, None, 2
+    try:
+        cand = resolve_filesystem_path(cand_raw)
         cand.relative_to(runs_dir)
     except (ValueError, OSError):
-        print("ERRO: --resume aceita apenas runs dentro de .henke/runs/.", file=sys.stderr)
+        print("ERRO: --resume aceita apenas runs dentro do diretório 'runs/' ativo.", file=sys.stderr)
         return None, None, 2
     if not cand.is_file():
         print(f"ERRO: run inexistente: {cand}", file=sys.stderr)
+        return None, None, 2
+    try:
+        st_cand = cand.lstat()
+        if not stat.S_ISREG(st_cand.st_mode) or st_cand.st_nlink != 1:
+            print("ERRO: arquivo de run inválido ou com hardlink — resume recusado.", file=sys.stderr)
+            return None, None, 2
+    except OSError:
+        print("ERRO: run ilegível/inacessível.", file=sys.stderr)
         return None, None, 2
     try:
         resumed = json.loads(cand.read_text(encoding="utf-8"))
@@ -131,44 +160,61 @@ def _validate_resume(
 
 
 def _check_henke_confinement(repo_root: Path) -> int | None:
-    """Garante `.henke/`, `.henke/runs` e `.henke/evidence` confinados à worktree (sem symlink/junction)."""
-    henke_dir = repo_root / ".henke"
-    # ALTO-1 (banca v13): `.henke` symlink/junction (clone hostil) fazia
-    # runs/evidence serem escritos FORA do repo e POLICY/PROJECT lidos do
-    # alvo — confinado à worktree real.
+    """Garante `<state_dir>/`, `runs` e `evidence` seguros (sem symlink/junction e fora do repo em ANALISAR)."""
+    repo_r = resolve_filesystem_path(repo_root)
+    raw_local_hd = repo_r / ".henke"
     try:
-        if henke_dir.is_symlink() or (
-                henke_dir.exists()
-                and repo_root.resolve() not in henke_dir.resolve().parents):
+        henke_dir = state_dir(repo_r)
+    except ValueError as exc:
+        print(f"ERRO: {exc}", file=sys.stderr)
+        return 2
+    local_mode = os.path.normcase(str(henke_dir)) == os.path.normcase(str(raw_local_hd))
+    if os.environ.get("HENKE_MODE", "").strip().upper() == "ANALISAR" and (
+        henke_dir == repo_r or repo_r in henke_dir.parents
+    ):
+        print("ERRO: modo ANALISAR não pode criar/mutar estado dentro do repo auditado; "
+              "defina HENKE_STATE_DIR externo.", file=sys.stderr)
+        return 2
+    target_hd = raw_local_hd if local_mode else henke_dir
+    try:
+        if is_reparse_path(target_hd) or (
+            local_mode
+            and target_hd.exists()
+            and repo_r not in resolve_filesystem_path(target_hd).parents
+        ):
             print("ERRO: '.henke' é symlink/junction ou resolve fora do repo "
                   "— custódia não é executável; remova o link.", file=sys.stderr)
             return 2
     except OSError:
         print("ERRO: '.henke' não resolvível — recusado.", file=sys.stderr)
         return 2
-    if henke_dir.exists() and not henke_dir.is_dir():
-        # A15 (banca v14): .henke como ARQUIVO explodia em NotADirectoryError.
+    if target_hd.exists() and not target_hd.is_dir():
         print("ERRO: '.henke' existe mas não é diretório — recusado.",
               file=sys.stderr)
         return 2
-    (henke_dir / "runs").mkdir(parents=True, exist_ok=True)
+    runs_sub = target_hd / "runs"
+    if is_reparse_path(runs_sub):
+        print("ERRO: '.henke/runs' é symlink/junction — recusado.", file=sys.stderr)
+        return 2
+    runs_sub.mkdir(parents=True, exist_ok=True)
     try:
-        runs_r = (henke_dir / "runs").resolve()
-        if (henke_dir / "runs").is_symlink() or repo_root.resolve() not in runs_r.parents:
+        runs_r = resolve_filesystem_path(runs_sub)
+        if is_reparse_path(runs_sub) or (local_mode and repo_r not in runs_r.parents):
             print("ERRO: '.henke/runs' é symlink/junction ou resolve fora do "
                   "repo — recusado.", file=sys.stderr)
             return 2
     except OSError:
         print("ERRO: '.henke/runs' não resolvível — recusado.", file=sys.stderr)
         return 2
-    # A5 (banca v14): .henke/evidence nunca era conferido — junction redi-
-    # recionava <gate>.out/tests.out/artifacts pra fora do repo e o
-    # EVIDENCE-OUTSIDE-SCOPE nunca disparava (dois lados resolvem igual).
-    ev_dir = henke_dir / "evidence"
-    if ev_dir.exists() or ev_dir.is_symlink():
+    ev_dir = target_hd / "evidence"
+    if ev_dir.exists() or is_reparse_path(ev_dir):
         try:
-            ev_r = ev_dir.resolve()
-            if ev_dir.is_symlink() or repo_root.resolve() not in ev_r.parents:
+            if is_reparse_path(ev_dir):
+                print("ERRO: '.henke/evidence' é symlink/junction — recusado.",
+                      file=sys.stderr)
+                return 2
+            ev_r = resolve_filesystem_path(ev_dir)
+            if local_mode and repo_r not in ev_r.parents:
                 print("ERRO: '.henke/evidence' é symlink/junction ou resolve "
                       "fora do repo — recusado.", file=sys.stderr)
                 return 2
@@ -248,7 +294,7 @@ def _init_or_bind_run(
                 extra=_approval_extra(project, policy_efetiva)),
             "driver": driver,
             "run_id": run_id,
-            "repo": str(repo_root.resolve()),
+            "repo": str(resolve_filesystem_path(repo_root)),
             # DS-2: snapshot dos tracked-sujos na aprovação — editar arquivo
             # tracked entre approve e --resume diverge o binding e recusa.
             "dirty_start": _tracked_dirty_snapshot(repo_root),
@@ -268,12 +314,14 @@ def _init_or_bind_run(
                 _run_now.get("head_start"),
                 repo_root=repo_root,
                 fields=_run_now,
+                state_root=run_path.parent.parent,
             )
         else:
-            # A2 (banca v9): resume NUNCA regrava o sidecar a partir do JSON
-            # adulterável — regravar lavaria head_start/spec_sha256 movidos
-            # pelo atacante entre a criação e o approve. Divergência = falha.
-            _sc = load_anchor_sidecar(str(_run_now.get("run_id") or run_id), repo_root=repo_root)
+            _sc = load_anchor_sidecar(
+                str(_run_now.get("run_id") or run_id),
+                repo_root=repo_root,
+                state_root=run_path.parent.parent,
+            )
             _drift = ["sidecar ausente"] if not isinstance(_sc, dict) else [
                 f for f in ("spec_path", "spec_sha256", "head_start")
                 if _sc.get(f) != _run_now.get(f)
