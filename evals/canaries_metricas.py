@@ -10,11 +10,15 @@ Cobertura: assertless_scan, crap_score, ratchet, fence_check, tornado_scan
 + coletores (churn/metrics/edges) + disciplina de exit 2 em entrada malformada.
 """
 from pathlib import Path
+import contextlib
 import hashlib
+import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -22,14 +26,18 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8")
 
 repo_root = Path(__file__).resolve().parents[1]
+if str(repo_root) not in sys.path:
+    sys.path.insert(0, str(repo_root))
+from henke.winpath import resolve_filesystem_path  # noqa: E402
 MET = repo_root / "henke" / "metricas"
 SIGNALS = repo_root / "henke" / "repo_signals.py"
 
 
-def run(script: Path, *args, input_text=None, cwd=None):
+def run(script: Path, *args, input_text=None, cwd=None, env=None):
     res = subprocess.run(
         [sys.executable, str(script), *map(str, args)],
-        capture_output=True, text=True, input=input_text, cwd=cwd,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        input=input_text, cwd=cwd, env=env, timeout=120,
     )
     return res.returncode, (res.stdout or "") + (res.stderr or "")
 
@@ -57,8 +65,22 @@ def run_all_metric_canaries() -> tuple[int, int, list[str]]:
         else:
             reports.append(f"[FALHOU] {name} {detail}")
 
-    with tempfile.TemporaryDirectory() as td:
-        t = Path(td)
+    with contextlib.ExitStack() as _stack:
+        td = _stack.enter_context(tempfile.TemporaryDirectory())
+        env_td = _stack.enter_context(tempfile.TemporaryDirectory())
+        t = resolve_filesystem_path(Path(td))
+        _env_r = resolve_filesystem_path(Path(env_td))
+        for _sub in ("sec", "cfg", "cache", "appdata", "localappdata", "xdg"):
+            (_env_r / _sub).mkdir(parents=True, exist_ok=True)
+        _stack.enter_context(patch.dict(os.environ, {
+            "HENKE_SECRET_DIR": str(_env_r / "sec"),
+            "HENKE_CONFIG_DIR": str(_env_r / "cfg"),
+            "HENKE_CACHE_DIR": str(_env_r / "cache"),
+            "APPDATA": str(_env_r / "appdata"),
+            "LOCALAPPDATA": str(_env_r / "localappdata"),
+            "XDG_CONFIG_HOME": str(_env_r / "xdg"),
+        }, clear=False))
+        os.environ.pop("HENKE_STATE_DIR", None)
 
         # --- 1/2 assertless: dirty reprova, limpo aprova ---
         dirty = t / "test_dirty.py"
@@ -1475,6 +1497,51 @@ def run_all_metric_canaries() -> tuple[int, int, list[str]]:
         )
         expect("Canário M92: manifesto vincula as quatro regras desktop aos respectivos canários bilaterais",
                inventory_matches, inventory_detail)
+
+        # M93: RC-10 — bench_corpus --strict aprova suíte íntegra (exit 0) e
+        # reprova scanner quebrado com exit 2 tanto em defeitos quanto em controles (exit 1).
+        from evals import bench_corpus as _bc
+        m93_suite = t / "m93_broken_suite"
+        (m93_suite / "henke" / "metricas").mkdir(parents=True)
+        (m93_suite / "henke" / "metricas" / "assertless_scan.py").write_text(
+            "import sys\nsys.exit(2)\n", encoding="utf-8"
+        )
+        m93_target = t / "m93_target.py"
+        m93_target.write_text("def test_x():\n    assert 1 == 1\n", encoding="utf-8")
+        c93_gate, _ = _bc.Suite(m93_suite).run_gate(
+            "henke", "metricas", "assertless_scan.py", args=(m93_target,)
+        )
+        def_verdict_93 = _bc._defect_verdict(c93_gate)
+        ctl_verdict_93 = _bc._control_verdict(c93_gate)
+
+        def _run_bc_main(rows_fixture):
+            buf = io.StringIO()
+            with patch.object(sys, "argv", ["bench_corpus", "--suite-dir", str(m93_suite), "--strict"]), \
+                 patch.object(_bc, "run", return_value=rows_fixture), \
+                 contextlib.redirect_stdout(buf):
+                try:
+                    _bc.main()
+                    return 0, buf.getvalue()
+                except SystemExit as exc:
+                    return (exc.code if isinstance(exc.code, int) else 1), buf.getvalue()
+
+        rc93_ok, _ = _run_bc_main([
+            ("D1 ok", "DETECTED", "", False),
+            ("D9 ok", "APPROVED", "", True),
+        ])
+        rc93_def_err, out93_def = _run_bc_main([
+            ("D1 broken", def_verdict_93, "", False),
+            ("D9 ok", "APPROVED", "", True),
+        ])
+        rc93_ctl_err, out93_ctl = _run_bc_main([
+            ("D1 ok", "DETECTED", "", False),
+            ("D9 broken", ctl_verdict_93, "", True),
+        ])
+        expect("Canário M93: bench_corpus --strict aprova suíte íntegra e reprova exit 2 em defeitos e controles",
+               c93_gate == 2 and def_verdict_93 == "ERROR:2" and ctl_verdict_93 == "ERROR:2"
+               and rc93_ok == 0 and rc93_def_err == 1 and "1 ERROR" in out93_def
+               and rc93_ctl_err == 1 and "1 ERROR" in out93_ctl,
+               f"gate={c93_gate} ok={rc93_ok} def={rc93_def_err} ctl={rc93_ctl_err}")
 
     return passed, total, reports
 

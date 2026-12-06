@@ -11,10 +11,12 @@ Cada teste trava um falso-verde específico que os revisores encontraram:
 """
 import hashlib
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 repo_root = Path(__file__).resolve().parents[1]
 if str(repo_root) not in sys.path:
@@ -80,6 +82,16 @@ class ForgedRunTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.t = Path(self.tmp.name)
+        self._aux = tempfile.TemporaryDirectory()
+        self.addCleanup(self._aux.cleanup)
+        aux = Path(self._aux.name)
+        env_patch = mock.patch.dict(os.environ, {
+            "HENKE_SECRET_DIR": str(aux / "secret"),
+            "HENKE_CONFIG_DIR": str(aux / "config"),
+        })
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        os.environ.pop("HENKE_STATE_DIR", None)
         # O manifesto de evidência vive no config dir chaveado por run_id —
         # compartilhado ENTRE testes: entradas gravadas por fixtures anteriores
         # viram órfãs (EVIDENCE-ORPHANED) nas runs seguintes.
@@ -274,7 +286,7 @@ class ReportFollowsVerifierTests(unittest.TestCase):
                 tempfile.TemporaryDirectory() as prof:
             repo = Path(td)
             env = {k: v for k, v in os.environ.items()
-                   if k not in ("HENKE_STATE_DIR", "HENKE_SECRET_DIR")}
+                   if k not in ("HENKE_STATE_DIR", "HENKE_SECRET_DIR", "HENKE_CONFIG_DIR", "XDG_CONFIG_HOME")}
             env["APPDATA"] = prof
             runs = repo / ".henke" / "runs"
             runs.mkdir(parents=True)
@@ -285,6 +297,8 @@ class ReportFollowsVerifierTests(unittest.TestCase):
                     "exit_code": 0, "command": "fake", "evidence_file": "fake",
                     "evidence_sha256": "a" * 64}}}), encoding="utf-8")
             with patch.dict(os.environ, {"APPDATA": prof}):
+                for key in ("HENKE_STATE_DIR", "HENKE_SECRET_DIR", "HENKE_CONFIG_DIR", "XDG_CONFIG_HOME"):
+                    os.environ.pop(key, None)
                 ok_run = _run(repo, _core(repo))
             for rid, path, want_ok in (("case", runs / "case.json", False),
                                        ("r", ok_run, True)):

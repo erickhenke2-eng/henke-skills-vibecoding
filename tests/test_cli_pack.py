@@ -9,6 +9,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -43,6 +44,16 @@ class CliPackTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.repo = Path(self.temp.name)
+        self._aux = tempfile.TemporaryDirectory()
+        self.addCleanup(self._aux.cleanup)
+        aux = Path(self._aux.name)
+        env_patch = mock.patch.dict(os.environ, {
+            "HENKE_SECRET_DIR": str(aux / "secret"),
+            "HENKE_CONFIG_DIR": str(aux / "config"),
+        })
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        os.environ.pop("HENKE_STATE_DIR", None)
 
     # ------------------------------------------------------------------
     def test_run_init_record_gate_verify_roundtrip(self):

@@ -2,12 +2,14 @@
 
 Contrato: sentinel JSON por sessão, heartbeat de 1h, registro de workspaces
 efêmeras validadas, GC que só marca `reaped` expirados e delega a
-`ephemeral_gc` — owner_pid nunca é autoridade de morte.
+`ephemeral_gc` — owner_pid nunca é autoridade de morte. Isolamento hermético
+por TemporaryDirectory (PROTOCOLO.md §1/§2/§5, AGENTS.md §2).
 """
 from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 import sys
 import tempfile
@@ -35,13 +37,33 @@ def _utcnow():
 
 
 class _RepoSessionCase(unittest.TestCase):
-    """Exporta HENKE_WORKSPACE para as funções que recebem só session_id."""
+    """Exporta HENKE_WORKSPACE e isola estado/segredos por TemporaryDirectory."""
 
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)
-        self.repo = Path(self.temp_dir.name)
-        self._env = patch.dict(os.environ, {"HENKE_WORKSPACE": str(self.repo)})
+        base = Path(self.temp_dir.name).resolve()
+        self.repo = base / "repo"
+        self.repo.mkdir()
+        profile = base / "profile"
+        profile.mkdir()
+        self.eph_tmp = base / "tmp"
+        self.eph_tmp.mkdir()
+        env = dict(os.environ)
+        for key in ("HENKE_STATE_DIR", "HENKE_MODE"):
+            env.pop(key, None)
+        env.update({
+            "HENKE_WORKSPACE": str(self.repo),
+            "APPDATA": str(profile / "appdata"),
+            "LOCALAPPDATA": str(profile / "localappdata"),
+            "XDG_CONFIG_HOME": str(profile / "xdg"),
+            "HENKE_SECRET_DIR": str(profile / "secrets"),
+            "HENKE_CONFIG_DIR": str(profile / "config"),
+            "HENKE_CACHE_DIR": str(profile / "cache"),
+            "TEMP": str(self.eph_tmp),
+            "TMP": str(self.eph_tmp),
+        })
+        self._env = patch.dict(os.environ, env, clear=True)
         self._env.start()
         self.addCleanup(self._env.stop)
 
@@ -97,13 +119,12 @@ class TestRegisterEphemeral(_RepoSessionCase):
 
     def test_register_rejects_invalid_marker(self):
         s = start_session("devin-test", self.repo, "run-1")
-        bogus = Path(tempfile.gettempdir()) / f"henke-eph-bogus-{os.getpid()}"
+        bogus = self.eph_tmp / f"henke-eph-bogus-{os.getpid()}"
         bogus.mkdir(exist_ok=True)
         try:
             with self.assertRaises(ValueError):
                 register_ephemeral(s.session_id, bogus)
         finally:
-            import shutil
             shutil.rmtree(bogus, ignore_errors=True)
 
 
@@ -142,7 +163,6 @@ class TestSessionGC(_RepoSessionCase):
             reaped = session_gc(self.repo, now=_utcnow())
         self.assertEqual(reaped, 1)
         mock_gc.assert_called_once()
-        # nenhum signal enviado ao owner_pid — o próprio teste continua vivo
 
 
 if __name__ == "__main__":

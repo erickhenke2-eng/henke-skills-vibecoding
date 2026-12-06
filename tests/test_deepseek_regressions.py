@@ -45,6 +45,21 @@ def _git(repo: Path, *args: str) -> None:
         raise RuntimeError(f"git {' '.join(args)}: {res.stderr[:200]}")
 
 
+class _IsolatedDeepseekCase(unittest.TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self._aux = tempfile.TemporaryDirectory()
+        self.addCleanup(self._aux.cleanup)
+        aux = Path(self._aux.name)
+        env_patch = unittest.mock.patch.dict(os.environ, {
+            "HENKE_SECRET_DIR": str(aux / "secret"),
+            "HENKE_CONFIG_DIR": str(aux / "config"),
+        })
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        os.environ.pop("HENKE_STATE_DIR", None)
+
+
 def _init_repo(repo: Path) -> None:
     _git(repo, "init", "-q")
     _git(repo, "config", "user.email", "t@t.t")
@@ -52,7 +67,7 @@ def _init_repo(repo: Path) -> None:
     _git(repo, "config", "commit.gpgsign", "false")
 
 
-class TestEchoNeverMintsTestCredit(unittest.TestCase):
+class TestEchoNeverMintsTestCredit(_IsolatedDeepseekCase):
     """DS-1: `henke exec -- echo "10 passed"` não pode gravar testes_descobertos."""
 
     def test_echo_is_not_a_test_runner(self):
@@ -69,7 +84,7 @@ class TestEchoNeverMintsTestCredit(unittest.TestCase):
         self.assertTrue(is_test_cmd("rspec spec/"))
 
 
-class TestTreeSha256(unittest.TestCase):
+class TestTreeSha256(_IsolatedDeepseekCase):
     """DS-1(clean): arquivo único não pode colidir com hash de árvore vazia."""
 
     def test_single_file_differs_from_empty_dir(self):
@@ -90,7 +105,7 @@ class TestTreeSha256(unittest.TestCase):
             self.assertNotEqual(_tree_sha256(f), h1)
 
 
-class TestIgnoredStartHashes(unittest.TestCase):
+class TestIgnoredStartHashes(_IsolatedDeepseekCase):
     """DS-8: .env ignorado com conteúdo alterado deve divergir no snapshot."""
 
     def test_content_change_detected(self):
@@ -111,7 +126,7 @@ class TestIgnoredStartHashes(unittest.TestCase):
             self.assertNotEqual(snap1[".env"]["size"], snap2[".env"]["size"])
 
 
-class TestTrackedDirtySnapshot(unittest.TestCase):
+class TestTrackedDirtySnapshot(_IsolatedDeepseekCase):
     """DS-2: dirty_start diverge quando arquivo rastreado muda entre approve/resume."""
 
     def test_modified_and_deleted_detected(self):
@@ -144,7 +159,7 @@ class TestTrackedDirtySnapshot(unittest.TestCase):
             self.assertEqual(_tracked_dirty_snapshot(repo), {})
 
 
-class TestChildEnvPathFilter(unittest.TestCase):
+class TestChildEnvPathFilter(_IsolatedDeepseekCase):
     """DS-12b: PATH do filho não pode conter entradas dentro do repo auditado."""
 
     def test_repo_entries_removed(self):
@@ -161,7 +176,7 @@ class TestChildEnvPathFilter(unittest.TestCase):
             self.assertIn(outside, entries)
 
 
-class TestRenameMarksDeleted(unittest.TestCase):
+class TestRenameMarksDeleted(_IsolatedDeepseekCase):
     """DS-6(impact): origem de rename força modo conservador."""
 
     def test_rename_origin_forces_full(self):
@@ -182,7 +197,7 @@ class TestRenameMarksDeleted(unittest.TestCase):
             self.assertEqual(sel.mode, "full")
 
 
-class TestPurgeRefusesUnverified(unittest.TestCase):
+class TestPurgeRefusesUnverified(_IsolatedDeepseekCase):
     """DS-2(clean): purga nunca apaga a única cópia de item não verificado."""
 
     def test_unverified_item_blocks_purge(self):
@@ -213,7 +228,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class TestStagedSnapshotRealIndex(unittest.TestCase):
+class TestStagedSnapshotRealIndex(_IsolatedDeepseekCase):
     """Delta-F1/F2: `check --staged` precisa ver objetos escritos no tempdir
     pelo write-tree e o snapshot extraído tem que bater com ls-tree."""
 
@@ -257,7 +272,7 @@ class TestStagedSnapshotRealIndex(unittest.TestCase):
             self.assertIn("diverge", res.stderr)
 
 
-class TestSanitizedChildEnvPath(unittest.TestCase):
+class TestSanitizedChildEnvPath(_IsolatedDeepseekCase):
     """Delta-F4/F5: filtro de PATH do helper canônico remove dirs do repo."""
 
     def test_path_inside_repo_removed(self):
@@ -277,7 +292,7 @@ class TestSanitizedChildEnvPath(unittest.TestCase):
             self.assertIn(str(Path(sys.executable).parent), parts)
 
 
-class TestBaseFlagInjection(unittest.TestCase):
+class TestBaseFlagInjection(_IsolatedDeepseekCase):
     """Delta já cobria: --base que começa com '-' nunca chega ao argv do git."""
 
     def test_flag_like_base_rejected(self):
@@ -298,7 +313,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class TestInterpArgvMask(unittest.TestCase):
+class TestInterpArgvMask(_IsolatedDeepseekCase):
     """PT-01: argv/payload de interpretador nunca minta crédito de teste."""
 
     def test_eval_payloads_not_test_cmds(self):
@@ -333,7 +348,7 @@ class TestInterpArgvMask(unittest.TestCase):
         self.assertTrue(is_test_cmd("echo ok && npm test"))
 
 
-class TestSitecustomizeHijack(unittest.TestCase):
+class TestSitecustomizeHijack(_IsolatedDeepseekCase):
     """R2-PT-06: sitecustomize via PYTHONPATH que substitui run_incremental_scan
     no processo pai NÃO pode mais fabricar PASS — o CLI respawna isolado (-I)
     e o módulo real executa os scanners de verdade."""
@@ -411,7 +426,7 @@ class TestSitecustomizeHijack(unittest.TestCase):
                 f"{res.stdout[-400:]} {res.stderr[-300:]}")
 
 
-class TestRouterDestructiveParaphrase(unittest.TestCase):
+class TestRouterDestructiveParaphrase(_IsolatedDeepseekCase):
     """PT-10: paráfrases destrutivas exigem EXECUTAR + human_auth + matriz."""
 
     def test_destructive_variants_locked(self):
@@ -443,7 +458,7 @@ def _make_dir_link(link: Path, target: Path) -> None:
         link.symlink_to(target, target_is_directory=True)
 
 
-class TestJunctionDescendant(unittest.TestCase):
+class TestJunctionDescendant(_IsolatedDeepseekCase):
     """PT-02: junction/symlink DENTRO de candidato de quarentena."""
 
     def _seed(self, root: Path) -> tuple[Path, Path, Path]:
@@ -495,7 +510,7 @@ class TestJunctionDescendant(unittest.TestCase):
             self.assertIn("reparse_descendant", results)
 
 
-class TestInstallHookHooksPathEscape(unittest.TestCase):
+class TestInstallHookHooksPathEscape(_IsolatedDeepseekCase):
     """PT-04: core.hooksPath fora do repo é recusado (exit 2 na CLI)."""
 
     def test_install_hook_hooksPath_escape_recusado(self):
@@ -511,7 +526,7 @@ class TestInstallHookHooksPathEscape(unittest.TestCase):
                              "recusa não pode nem criar o dir fora do repo")
 
 
-class TestYamlHashInsideString(unittest.TestCase):
+class TestYamlHashInsideString(_IsolatedDeepseekCase):
     """PT-09: '#' dentro de string YAML não abre comentário."""
 
     def test_yaml_hash_dentro_de_string_nao_esconde_curl_pipe(self):
@@ -536,7 +551,7 @@ class TestYamlHashInsideString(unittest.TestCase):
             self.assertIn("CI-CURL-PIPE-SH", res.stdout)
 
 
-class TestHazardOkReason(unittest.TestCase):
+class TestHazardOkReason(_IsolatedDeepseekCase):
     """PT-13: motivo fraco não suprime; motivo forte vai ao inventário."""
 
     def _run(self, target: Path) -> subprocess.CompletedProcess:

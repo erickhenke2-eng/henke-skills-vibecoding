@@ -2,7 +2,8 @@
 
 Contrato: dry-run sem mutações, quarentena transacional com manifesto e hash,
 restore exigente (destino ausente + hash fiel), purga só após expiração com
-ID exato — nunca automática nem em massa.
+ID exato — nunca automática nem em massa. Isolamento hermético por
+TemporaryDirectory (PROTOCOLO.md §1/§2/§5, AGENTS.md §2).
 """
 from __future__ import annotations
 
@@ -34,13 +35,36 @@ def _utcnow():
     return datetime.now(timezone.utc)
 
 
-class TestPlanClean(unittest.TestCase):
-    """Dry-run: enumera alvos allowlist e nunca muta."""
-
+class _HermeticCleanCase(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)
-        self.repo = Path(self.temp_dir.name)
+        base = Path(self.temp_dir.name).resolve()
+        self.repo = base / "repo"
+        self.repo.mkdir()
+        profile = base / "profile"
+        profile.mkdir()
+        env = dict(os.environ)
+        for key in ("HENKE_STATE_DIR", "HENKE_MODE"):
+            env.pop(key, None)
+        env.update({
+            "APPDATA": str(profile / "appdata"),
+            "LOCALAPPDATA": str(profile / "localappdata"),
+            "XDG_CONFIG_HOME": str(profile / "xdg"),
+            "HENKE_SECRET_DIR": str(profile / "secrets"),
+            "HENKE_CONFIG_DIR": str(profile / "config"),
+            "HENKE_CACHE_DIR": str(profile / "cache"),
+            "TEMP": str(base / "tmp"),
+            "TMP": str(base / "tmp"),
+        })
+        (base / "tmp").mkdir()
+        self._env_patch = patch.dict(os.environ, env, clear=True)
+        self._env_patch.start()
+        self.addCleanup(self._env_patch.stop)
+
+
+class TestPlanClean(_HermeticCleanCase):
+    """Dry-run: enumera alvos allowlist e nunca muta."""
 
     def test_finds_cache_dirs_inside_repo(self):
         (self.repo / "pkg" / "__pycache__").mkdir(parents=True)
@@ -72,13 +96,8 @@ class TestPlanClean(unittest.TestCase):
         self.assertTrue(any(c.source.name == "cache" for c in candidates))
 
 
-class TestQuarantine(unittest.TestCase):
+class TestQuarantine(_HermeticCleanCase):
     """Movimentação transacional com manifesto e hash agregado."""
-
-    def setUp(self):
-        self.temp_dir = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp_dir.cleanup)
-        self.repo = Path(self.temp_dir.name)
 
     def _seed_cache(self) -> Path:
         cache = self.repo / "pkg" / "__pycache__"
@@ -103,7 +122,7 @@ class TestQuarantine(unittest.TestCase):
         self.assertTrue((moved / "a.pyc").is_file())
 
     def test_quarantine_rejects_outside_source(self):
-        outside = Path(self.temp_dir.name).parent / f"outside_{os.getpid()}"
+        outside = self.repo.parent / f"outside_{os.getpid()}"
         outside.mkdir(exist_ok=True)
         try:
             cand = CleanCandidate(source=outside, kind="repo-cache", size_bytes=0)
@@ -111,7 +130,6 @@ class TestQuarantine(unittest.TestCase):
             self.assertEqual(batch.items, ())
             self.assertTrue(outside.exists())
         finally:
-            import shutil
             shutil.rmtree(outside, ignore_errors=True)
 
     def test_retention_days_must_be_positive(self):
@@ -163,19 +181,13 @@ class TestQuarantine(unittest.TestCase):
         self.assertEqual((payload / "a.pyc").read_bytes(), b"deadbeef")
 
     def test_origin_race_preserves_staged_and_source(self):
-        """Corrida na origem: staged NUNCA é apagado — os dois lados ficam.
-
-        Se a 2ª perna falha e a origem reaparece com conteúdo novo (outro
-        processo correndo), apagar o staged destruiria a única cópia do
-        item movido. O correto é falhar preservando staged + src.
-        """
+        """Corrida na origem: staged NUNCA é apagado — os dois lados ficam."""
         cache = self._seed_cache()
         cand = CleanCandidate(source=cache, kind="repo-cache", size_bytes=16)
         real_replace = os.replace
 
         def flaky(src, dst):
             if "payload" in str(dst):
-                # Corrida: recria a origem com conteúdo novo antes de falhar.
                 cache.mkdir(parents=True, exist_ok=True)
                 (cache / "novo.pyc").write_bytes(b"racer")
                 raise OSError("segunda perna com origem recriada")
@@ -193,12 +205,7 @@ class TestQuarantine(unittest.TestCase):
         self.assertEqual((staged_item / "a.pyc").read_bytes(), b"deadbeef")
 
     def test_cross_volume_src_removal_is_fail_safe(self):
-        """Fallback cross-volume: origem trancada não derruba o item movido.
-
-        A remoção final de src é best-effort (ignore_errors=True): um arquivo
-        bloqueado não pode virar falha depois do payload já estar íntegro —
-        mutante `ignore_errors=False` propaga a OSError e perde o item.
-        """
+        """Fallback cross-volume: origem trancada não derruba o item movido."""
         cache = self._seed_cache()
         cand = CleanCandidate(source=cache, kind="repo-cache", size_bytes=16)
         real_replace = os.replace
@@ -227,12 +234,7 @@ class TestQuarantine(unittest.TestCase):
         self.assertEqual((payload / "a.pyc").read_bytes(), b"deadbeef")
 
     def test_post_move_hash_divergence_logged_as_hash_mismatch(self):
-        """Divergência pós-move registra result='hash_mismatch' no log.
-
-        O item movido EXISTE no payload — fica rastreado no manifesto com
-        verified=False e o hash real do conteúdo (não o esperado), para que
-        purge/restore nunca o tratem como órfão ou íntegro.
-        """
+        """Divergência pós-move registra result='hash_mismatch' no log."""
         cache = self._seed_cache()
         cand = CleanCandidate(source=cache, kind="repo-cache", size_bytes=16)
         with patch("henke.henke_clean._tree_sha256",
@@ -254,13 +256,11 @@ class TestQuarantine(unittest.TestCase):
                         f"log sem hash_mismatch: {item_logs}")
 
 
-class TestRestoreAndPurge(unittest.TestCase):
+class TestRestoreAndPurge(_HermeticCleanCase):
     """Restore exigente e purga somente após expiração."""
 
     def setUp(self):
-        self.temp_dir = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp_dir.cleanup)
-        self.repo = Path(self.temp_dir.name)
+        super().setUp()
         cache = self.repo / "mod" / "__pycache__"
         cache.mkdir(parents=True)
         (cache / "m.pyc").write_bytes(b"payload")
@@ -314,8 +314,7 @@ class TestRestoreAndPurge(unittest.TestCase):
                         "batch não pode ser removido com staging não vazio")
 
     def test_purge_refuses_unregistered_payload(self):
-        """Item em payload/ fora do manifesto bloqueia a purga (nunca apaga
-        conteúdo não rastreado em massa)."""
+        """Item em payload/ fora do manifesto bloqueia a purga."""
         batch_dir = (self.repo / ".henke" / "quarantine" / self.batch.batch_id)
         stray = batch_dir / "payload" / "9999-stray"
         stray.mkdir()
@@ -333,8 +332,6 @@ class TestRestoreAndPurge(unittest.TestCase):
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         manifest["items"][0]["verified"] = False
         manifest["items"][0]["sha256"] = "f" * 64
-        # Banca-A 3: manifesto é assinado — adultera só o item e re-assina
-        # com a chave da instalação para exercitar o caminho verified=False.
         from henke.henke_clean import _manifest_hmac
         manifest["hmac"] = _manifest_hmac(self.repo, manifest)
         manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
@@ -354,29 +351,23 @@ class TestRestoreAndPurge(unittest.TestCase):
             restore_batch(self.repo, self.batch.batch_id)
 
 
-class TestStagingAndLogging(unittest.TestCase):
+class TestStagingAndLogging(_HermeticCleanCase):
     def test_staging_leftovers_reported_not_purged(self):
-        with tempfile.TemporaryDirectory() as td:
-            repo = Path(td)
-            staging = repo / ".henke" / "quarantine" / "batchx" / "staging" / "leftover"
-            staging.mkdir(parents=True)
-            (staging / "f.txt").write_text("x")
-            leftovers = staging_leftovers(repo)
-            # CI Windows: TEMP do runner usa short-name 8.3 (RUNNER~1) —
-            # staging_leftovers resolve o path; comparar pelo resolvido.
-            self.assertIn(staging.resolve(), leftovers)
+        staging = self.repo / ".henke" / "quarantine" / "batchx" / "staging" / "leftover"
+        staging.mkdir(parents=True)
+        (staging / "f.txt").write_text("x", encoding="utf-8")
+        leftovers = staging_leftovers(self.repo)
+        self.assertIn(staging.resolve(), leftovers)
 
     def test_clean_log_written(self):
-        with tempfile.TemporaryDirectory() as td:
-            repo = Path(td)
-            cache = repo / "__pycache__"
-            cache.mkdir()
-            (cache / "a.pyc").write_bytes(b"x")
-            quarantine(repo, [CleanCandidate(cache, "repo-cache", 1)])
-            log = repo / ".henke" / "clean_log.jsonl"
-            self.assertTrue(log.is_file())
-            lines = [json.loads(l) for l in log.read_text(encoding="utf-8").splitlines() if l.strip()]
-            self.assertTrue(any(e["action"] == "quarantine_batch" for e in lines))
+        cache = self.repo / "__pycache__"
+        cache.mkdir()
+        (cache / "a.pyc").write_bytes(b"x")
+        quarantine(self.repo, [CleanCandidate(cache, "repo-cache", 1)])
+        log = self.repo / ".henke" / "clean_log.jsonl"
+        self.assertTrue(log.is_file())
+        lines = [json.loads(l) for l in log.read_text(encoding="utf-8").splitlines() if l.strip()]
+        self.assertTrue(any(e["action"] == "quarantine_batch" for e in lines))
 
 
 if __name__ == "__main__":

@@ -505,6 +505,18 @@ class TestResidual6MigrateUnderLock(unittest.TestCase):
     """migrate() inteiro sob o lock do append — N migrates concorrentes
     importam exatamente uma vez, sem TimeoutError nem eventos perdidos."""
 
+    def setUp(self):
+        self._aux = tempfile.TemporaryDirectory(prefix="v18_aux_")
+        self.addCleanup(self._aux.cleanup)
+        aux = Path(self._aux.name)
+        env_patch = patch.dict(os.environ, {
+            "HENKE_SECRET_DIR": str(aux / "secret"),
+            "HENKE_CONFIG_DIR": str(aux / "config"),
+        })
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        os.environ.pop("HENKE_STATE_DIR", None)
+
     def test_concurrent_migrate_exactly_once(self):
         with tempfile.TemporaryDirectory(prefix="v18_mig_") as td:
             repo = Path(td)

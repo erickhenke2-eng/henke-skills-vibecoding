@@ -24,6 +24,28 @@ from henke.spec_drift import compute_spec_hash
 _REAL_SUBPROCESS_RUN = subprocess.run
 
 
+class _HermeticEnvCase(unittest.TestCase):
+    def setUp(self):
+        self._env_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._env_tmp.cleanup)
+        prof = Path(self._env_tmp.name).resolve()
+        clean = dict(os.environ)
+        for key in ("HENKE_STATE_DIR", "HENKE_MODE"):
+            clean.pop(key, None)
+        clean.update({
+            "APPDATA": str(prof / "appdata"),
+            "LOCALAPPDATA": str(prof / "localappdata"),
+            "XDG_CONFIG_HOME": str(prof / "xdg"),
+            "HENKE_SECRET_DIR": str(prof / "secrets"),
+            "HENKE_CONFIG_DIR": str(prof / "config"),
+            "HENKE_CACHE_DIR": str(prof / "cache"),
+        })
+        from unittest.mock import patch
+        self._env_patch = patch.dict(os.environ, clean, clear=True)
+        self._env_patch.start()
+        self.addCleanup(self._env_patch.stop)
+
+
 def run_cmd(args, cwd=None, env=None):
     return subprocess.run(args, cwd=str(cwd or ROOT), capture_output=True,
                           text=True, encoding="utf-8", errors="replace", timeout=90, env=env)
@@ -38,8 +60,24 @@ def git(repo: Path, *args: str):
 
 class TempRepo:
     def __enter__(self):
+        from unittest.mock import patch
         self.tmp = tempfile.TemporaryDirectory()
-        self.path = Path(self.tmp.name)
+        self.profile_tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name).resolve()
+        prof = Path(self.profile_tmp.name).resolve()
+        clean_env = dict(os.environ)
+        for key in ("HENKE_STATE_DIR", "HENKE_MODE"):
+            clean_env.pop(key, None)
+        clean_env.update({
+            "APPDATA": str(prof / "appdata"),
+            "LOCALAPPDATA": str(prof / "localappdata"),
+            "XDG_CONFIG_HOME": str(prof / "xdg"),
+            "HENKE_SECRET_DIR": str(prof / "secrets"),
+            "HENKE_CONFIG_DIR": str(prof / "config"),
+            "HENKE_CACHE_DIR": str(prof / "cache"),
+        })
+        self._env_patch = patch.dict(os.environ, clean_env, clear=True)
+        self._env_patch.start()
         git(self.path, "init", "-q")
         git(self.path, "config", "user.email", "wave9@example.test")
         git(self.path, "config", "user.name", "Wave9")
@@ -58,8 +96,371 @@ class TempRepo:
         return self
 
     def __exit__(self, *exc):
+        self._env_patch.stop()
+        self.profile_tmp.cleanup()
         self.tmp.cleanup()
         return False
+
+
+class TestRatchetCoverageFragments(_HermeticEnvCase):
+    def test_mixed_process_fragments_quarantine_entire_source(self):
+        from coverage import CoverageData
+        from evals.coverage_ci import combine
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            canonical = root / "repo" / "henke" / "module.py"
+            fixture = root / "fixture" / "henke" / "module.py"
+            for path in (canonical, fixture):
+                path.parent.mkdir(parents=True)
+                path.write_text("def value():\n    return 42\n", encoding="utf-8")
+            config = root / "child.ini"
+            config.write_text(f"[run]\nparallel = true\ndata_file = {root / 'fragment'}\n"
+                              "include = */henke/module.py\n", encoding="utf-8")
+            program = ("import os,runpy,sys\nfrom evals.coverage_ci import start_process\n"
+                       "os.environ['HENKE_COVERAGE_CONFIG']=sys.argv[1]\nstart_process()\n"
+                       "f=runpy.run_path(sys.argv[2])['value']\n"
+                       "if sys.argv[3]=='bad': f.__code__=f.__code__.replace(co_consts=(None,99))\n"
+                       "print(f())\n")
+            environment = dict(os.environ, PYTHONPATH=str(ROOT))
+            environment.pop("HENKE_COVERAGE_CONFIG", None)
+            environment.pop("COVERAGE_PROCESS_START", None)
+            for mode, expected in (("good", "42"), ("bad", "99")):
+                result = run_cmd([sys.executable, "-c", program, str(config), str(fixture), mode],
+                                 cwd=root, env=environment)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), expected)
+            combine(root / "repo", root)
+            decisions = json.loads((root / "proveniencia.json").read_text(encoding="utf-8"))
+            self.assertEqual({item["status"] for item in decisions},
+                             {"matching_copy", "runtime_code_mismatch"})
+            mismatch = next(item for item in decisions if item["status"] == "runtime_code_mismatch")
+            self.assertEqual(mismatch["quarantined_targets"], [str(canonical)])
+            data = CoverageData(basename=str(root / "combined"))
+            data.read()
+            self.assertFalse(data.lines(str(canonical)))
+
+    def test_function_construction_and_same_code_assignment(self):
+        import runpy
+        import types
+        from evals.coverage_ci import _fragment_hash, _observe_execution, digest
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory).resolve() / "henke" / "module.py"
+            source.parent.mkdir()
+            source.write_text("def value():\n    return 42\n", encoding="utf-8")
+            namespace = runpy.run_path(str(source))
+            function = namespace["value"]
+            key = os.path.normcase(str(source.resolve()))
+            observed = {key: {digest(source)}}
+            _observe_execution(observed, "object.__setattr__", (function, "__code__", function.__code__))
+            _observe_execution(observed, "function.__new__", (function.__code__,))
+            self.assertEqual(_fragment_hash(source, observed), digest(source))
+            changed = function.__code__.replace(co_consts=(None, 99))
+            _observe_execution(observed, "function.__new__", (changed,))
+            self.assertEqual(types.FunctionType(changed, namespace)(), 99)
+            self.assertIn("runtime_code_mismatches", _fragment_hash(source, observed))
+
+    def test_generated_code_replacement_marks_original_source(self):
+        import runpy
+        import types
+        from evals.coverage_ci import _fragment_hash, _observe_code_assignment, digest
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory).resolve() / "henke" / "module.py"
+            source.parent.mkdir()
+            source.write_text("def value():\n    return 42\n", encoding="utf-8")
+            namespace = runpy.run_path(str(source))
+            function = namespace["value"]
+            generated = compile("def replacement():\n    return 99\n", "<generated>", "exec")
+            replacement = next(value for value in generated.co_consts if isinstance(value, types.CodeType))
+            observed = {os.path.normcase(str(source.resolve())): {digest(source)}}
+            _observe_code_assignment(observed, (function, "__code__", replacement))
+            result = _fragment_hash(source, observed)
+            self.assertEqual(result["runtime_code_mismatches"][0]["source_sha256"], digest(source))
+
+    def test_runtime_code_replacement_cannot_donate_source_coverage(self):
+        from coverage import CoverageData
+        from evals.coverage_ci import combine
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            canonical = root / "repo" / "henke" / "module.py"
+            fixture = root / "fixture" / "henke" / "module.py"
+            for path in (canonical, fixture):
+                path.parent.mkdir(parents=True)
+                path.write_text("def value():\n    return 42\n", encoding="utf-8")
+            (fixture.parent / "__init__.py").write_text("", encoding="utf-8")
+            config = root / "child.ini"
+            config.write_text(f"[run]\nparallel = true\ndata_file = {root / 'fragment'}\n"
+                              "include = */henke/module.py\n", encoding="utf-8")
+            program = ("import os,sys; from evals.coverage_ci import start_process; "
+                       "os.environ['HENKE_COVERAGE_CONFIG']=sys.argv[1]; start_process(); "
+                       "sys.path.insert(0,sys.argv[2]); import henke.module as m; "
+                       "m.value.__code__=m.value.__code__.replace(co_consts=(None,99)); print(m.value())")
+            environment = dict(os.environ, PYTHONPATH=str(ROOT))
+            environment.pop("HENKE_COVERAGE_CONFIG", None)
+            environment.pop("COVERAGE_PROCESS_START", None)
+            result = run_cmd([sys.executable, "-c", program, str(config), str(fixture.parent.parent)],
+                             cwd=root, env=environment)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "99")
+            combine(canonical.parent.parent, root)
+            decisions = json.loads((root / "proveniencia.json").read_text(encoding="utf-8"))
+            self.assertIn("runtime_code_mismatch", [item["status"] for item in decisions])
+            data = CoverageData(basename=str(root / "combined"))
+            data.read()
+            self.assertNotIn(2, data.lines(str(canonical)) or [])
+
+    def test_henke_and_evals_keep_distinct_hash_attribution(self):
+        from coverage import CoverageData
+        from evals.coverage_ci import combine
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            paths = []
+            for package, value in (("henke", 42), ("evals", 7)):
+                source = root / "repo" / package / "module.py"
+                copy = root / "fixture" / package / "module.py"
+                source.parent.mkdir(parents=True)
+                copy.parent.mkdir(parents=True)
+                source.write_text(f"VALUE = {value}\n", encoding="utf-8")
+                copy.write_bytes(source.read_bytes())
+                paths.append(copy)
+            config = root / "child.ini"
+            config.write_text(f"[run]\nparallel = true\ndata_file = {root / 'fragment'}\n"
+                              "include = */henke/module.py, */evals/module.py\n", encoding="utf-8")
+            program = ("import os,runpy,sys,json; from evals.coverage_ci import start_process; "
+                       "os.environ['HENKE_COVERAGE_CONFIG']=sys.argv[1]; start_process(); "
+                       "print(json.dumps([runpy.run_path(p)['VALUE'] for p in sys.argv[2:]])); "
+                       "[os.unlink(p) for p in sys.argv[2:]]")
+            environment = dict(os.environ, PYTHONPATH=str(ROOT))
+            environment.pop("HENKE_COVERAGE_CONFIG", None)
+            environment.pop("COVERAGE_PROCESS_START", None)
+            result = run_cmd([sys.executable, "-c", program, str(config), *map(str, paths)],
+                             cwd=root, env=environment)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), [42, 7])
+            combine(root / "repo", root)
+            data = CoverageData(basename=str(root / "combined"))
+            data.read()
+            for package in ("henke", "evals"):
+                self.assertEqual(data.lines(str(root / "repo" / package / "module.py")), [1])
+            decisions = json.loads((root / "proveniencia.json").read_text(encoding="utf-8"))
+            self.assertEqual([entry["status"] for entry in decisions], ["matching_copy", "matching_copy"])
+
+    def test_stale_bytecode_cannot_donate_coverage_to_matching_source(self):
+        import py_compile
+        from coverage import CoverageData
+        from evals.coverage_ci import combine, digest
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            canonical = root / "repo" / "henke" / "module.py"
+            fixture = root / "fixture" / "henke" / "module.py"
+            for path in (canonical, fixture):
+                path.parent.mkdir(parents=True)
+            canonical.write_text("VALUE = 42\n", encoding="utf-8")
+            fixture.write_text("VALUE = 99\n", encoding="utf-8")
+            (fixture.parent / "__init__.py").write_text("", encoding="utf-8")
+            before = fixture.stat()
+            py_compile.compile(str(fixture), doraise=True,
+                               invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
+            fixture.write_bytes(canonical.read_bytes())
+            os.utime(fixture, ns=(before.st_atime_ns, before.st_mtime_ns))
+            config = root / "child.ini"
+            config.write_text(f"[run]\nparallel = true\ndata_file = {root / 'fragment'}\n"
+                              "include = */henke/module.py\n", encoding="utf-8")
+            program = ("import os,sys; from evals.coverage_ci import start_process; "
+                       "os.environ['HENKE_COVERAGE_CONFIG']=sys.argv[1]; start_process(); "
+                       "sys.path.insert(0,sys.argv[2]); import henke.module; print(henke.module.VALUE)")
+            environment = dict(os.environ, PYTHONPATH=str(ROOT))
+            environment.pop("HENKE_COVERAGE_CONFIG", None)
+            environment.pop("COVERAGE_PROCESS_START", None)
+            result = run_cmd([sys.executable, "-c", program, str(config), str(fixture.parent.parent)],
+                             cwd=root, env=environment)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "99")
+            self.assertEqual(fixture.read_bytes(), canonical.read_bytes())
+            combine(canonical.parent.parent, root)
+            decisions = json.loads((root / "proveniencia.json").read_text(encoding="utf-8"))
+            mismatch = next(item for item in decisions if item["status"] == "runtime_code_mismatch")
+            self.assertIsNone(mismatch["target"])
+            self.assertIsNone(mismatch["sha256"])
+            self.assertEqual(mismatch["runtime_code_mismatches"][0]["source_sha256"], digest(canonical))
+            data = CoverageData(basename=str(root / "combined"))
+            data.read()
+            self.assertNotIn(1, data.lines(str(canonical)) or [])
+
+    def test_malformed_runtime_receipt_is_rejected(self):
+        from evals.coverage_ci import _measurement_target
+
+        for value in ({}, {"runtime_code_mismatches": []},
+                      {"runtime_code_mismatches": [{"source_sha256": "fake", "code_sha256": "fake"}]}):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                _measurement_target(Path("fixture.py"), ROOT / "henke", value, [1])
+
+    def test_sidecar_fragment_is_read_without_modifying_input(self):
+        from coverage import CoverageData
+        from evals.coverage_ci import combine, digest
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            source = root / "henke" / "module.py"
+            source.parent.mkdir()
+            source.write_text("value = 42\n", encoding="utf-8")
+            fragment = root / "fragment.valid"
+            data = CoverageData(basename=str(fragment))
+            data.add_lines({str(source): [1]})
+            data.write()
+            sidecar = Path(str(fragment) + ".sources.json")
+            sidecar.write_text(json.dumps({str(source): digest(source)}), encoding="utf-8")
+            before = fragment.read_bytes(), sidecar.read_bytes()
+            combine(root, root)
+            self.assertEqual((fragment.read_bytes(), sidecar.read_bytes()), before)
+            result = CoverageData(basename=str(root / "combined"))
+            result.read()
+            self.assertEqual(result.lines(str(source)), [1])
+            fragment.write_bytes(b"")
+            with self.assertRaisesRegex(ValueError, "fragmento ilegível"):
+                combine(root, root)
+            self.assertEqual(fragment.read_bytes(), b"")
+
+    def test_empty_orphan_records_name_without_mutating_input(self):
+        from coverage import CoverageData
+        from evals.coverage_ci import combine
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            fragment = root / "fragment.empty"
+            CoverageData(basename=str(fragment)).add_lines({})
+            before = fragment.read_bytes()
+            combine(root, root)
+            self.assertEqual(fragment.read_bytes(), before)
+            self.assertEqual(json.loads((root / "proveniencia.json").read_text(encoding="utf-8")), [{
+                "fragment": fragment.name, "status": "empty_without_provenance",
+                "path": None, "sha256": None, "target": None,
+            }])
+
+    def test_zero_byte_orphan_is_rejected_without_initializing_it(self):
+        from coverage import CoverageData
+        from evals.coverage_ci import _merge_fragment
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            fragment = root / "fragment.zero"
+            fragment.write_bytes(b"")
+            with self.assertRaisesRegex(ValueError, "fragmento ilegível"):
+                list(_merge_fragment(fragment, root, CoverageData()))
+            self.assertEqual(fragment.read_bytes(), b"")
+
+    def test_missing_provenance_allows_only_stable_empty_fragment(self):
+        from coverage import CoverageData
+        from evals.coverage_ci import _merge_fragment
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            combined = CoverageData(basename=str(root / "combined"))
+            empty = root / "fragment.empty"
+            CoverageData(basename=str(empty)).add_lines({})
+            self.assertEqual(list(_merge_fragment(empty, root, combined)), [])
+            populated = root / "fragment.populated"
+            data = CoverageData(basename=str(populated))
+            data.add_lines({str(root / "sample.py"): [1]})
+            data.write()
+            with self.assertRaises(FileNotFoundError):
+                list(_merge_fragment(populated, root, combined))
+            invalid = root / "fragment.invalid"
+            invalid.write_bytes(b"not a coverage database")
+            code = ("from pathlib import Path; from coverage import CoverageData; "
+                    "from evals.coverage_ci import _merge_fragment; import sys; "
+                    "p=Path(sys.argv[1]); list(_merge_fragment(p, p.parent, CoverageData()))")
+            result = run_cmd([sys.executable, "-c", code, str(invalid)],
+                             env=dict(os.environ, PYTHONPATH=str(ROOT)))
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_changed_empty_fragment_is_rejected(self):
+        from unittest.mock import patch
+        from coverage import CoverageData
+        from evals.coverage_ci import _merge_fragment
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            empty = root / "fragment.empty"
+            CoverageData(basename=str(empty)).add_lines({})
+            original_read = CoverageData.read
+
+            def change_after_read(data):
+                original_read(data)
+                empty.write_bytes(empty.read_bytes() + b"changed")
+
+            with patch.object(CoverageData, "read", change_after_read):
+                with self.assertRaisesRegex(ValueError, "fragmento.*alterado"):
+                    list(_merge_fragment(empty, root, CoverageData(basename=str(root / "combined"))))
+
+
+class TestRatchetAliasState(_HermeticEnvCase):
+    @staticmethod
+    def short_path(path: Path) -> Path:
+        if os.name != "nt":
+            return path
+        import ctypes
+        output = ctypes.create_unicode_buffer(32768)
+        function = ctypes.windll.kernel32.GetShortPathNameW
+        function.argtypes = (ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint)
+        function.restype = ctypes.c_uint
+        if function(str(path), output, len(output)) and output.value:
+            if os.path.normcase(output.value) != os.path.normcase(str(path)):
+                return Path(output.value)
+        # Fallback for NTFS volumes with NtfsDisable8dot3NameCreation=1: extended-length alias.
+        raw = str(path)
+        return Path(raw if raw.startswith("\\\\?\\") else "\\\\?\\" + raw)
+
+    def test_state_alias_rejects_event_hardlink(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        from unittest.mock import patch
+        from henke.cli_exec import _cmd_exec, _inspect_implicit_state
+
+        with tempfile.TemporaryDirectory(prefix="henke alias state ") as directory, \
+             tempfile.TemporaryDirectory(prefix="henke external ") as external:
+            root = Path(directory).resolve()
+            ext = Path(external).resolve()
+            state = root / ".henke"
+            state.mkdir()
+            victim = ext / "victim"
+            victim.write_bytes(b"fixture")
+            os.link(victim, state / "events.jsonl")
+            for alias in (self.short_path(root) / ".henke", self.short_path(state)):
+                with self.subTest(alias=str(alias)), patch.dict(os.environ, {"HENKE_STATE_DIR": str(alias)}):
+                    with self.assertRaisesRegex(ValueError, "hardlink"):
+                        _inspect_implicit_state(root, ext / "LEDGER.json", ext / "exec_log.jsonl")
+                    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errors:
+                        self.assertEqual(_cmd_exec(root, state / "LEDGER.json", state / "exec_log.jsonl",
+                                                   [sys.executable, "-c", "print('fixture')"]), 2)
+                    self.assertIn("hardlink", errors.getvalue())
+                self.assertEqual(victim.read_bytes(), b"fixture")
+
+    def test_state_alias_rejects_directory_link(self):
+        from unittest.mock import patch
+        from henke.cli_exec import _inspect_implicit_state
+
+        with tempfile.TemporaryDirectory(prefix="henke alias state ") as directory, \
+             tempfile.TemporaryDirectory(prefix="henke external ") as external:
+            root = Path(directory).resolve()
+            state = root / ".henke"
+            outside = Path(external).resolve()
+            if os.name == "nt":
+                result = _REAL_SUBPROCESS_RUN(  # hazard-ok: SHELL-INJECTION — mklink /J fixo em tempdir
+                    ["cmd.exe", "/d", "/c", "mklink", "/J", str(state), str(outside)],
+                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            else:
+                state.symlink_to(outside, target_is_directory=True)
+            for alias in (state, self.short_path(root) / ".henke", self.short_path(state)):
+                with self.subTest(alias=str(alias)), patch.dict(os.environ, {"HENKE_STATE_DIR": str(alias)}):
+                    with self.assertRaisesRegex(ValueError, r"symlink/(?:reparse|junction)"):
+                        _inspect_implicit_state(root, alias / "LEDGER.json", alias / "exec_log.jsonl")
+            self.assertEqual(list(outside.iterdir()), [])
 
 
 class TestWave9Router(unittest.TestCase):
@@ -165,7 +566,8 @@ class TestWave9ProtoSandbox(unittest.TestCase):
         from henke.event_store import append_event, events_path, verify
 
         with TempRepo() as tr, tempfile.TemporaryDirectory() as external:
-            env = {"HENKE_STATE_DIR": str(Path(external) / "state"), "APPDATA": external}
+            ext = Path(external).resolve()
+            env = {"HENKE_STATE_DIR": str(ext / "state"), "APPDATA": str(ext), "HENKE_SECRET_DIR": str(ext / "sec")}
             with patch.dict(os.environ, env):
                 first = append_event(tr.path, "exec", {"n": 1})
                 journal = events_path(tr.path)
@@ -235,10 +637,11 @@ class TestWave9ProtoSandbox(unittest.TestCase):
         from henke.cli_exec import _cmd_exec
 
         with TempRepo() as tr, tempfile.TemporaryDirectory() as external:
-            state = Path(external) / "state"
+            ext = Path(external).resolve()
+            state = ext / "state"
             ledger, log = state / "LEDGER.json", state / "exec_log.jsonl"
             args = [sys.executable, "-c", "print('proof')"]
-            env = {"HENKE_STATE_DIR": str(state), "HENKE_SECRET_DIR": external}
+            env = {"HENKE_STATE_DIR": str(state), "HENKE_SECRET_DIR": str(ext)}
             with patch.dict(os.environ, env), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 self.assertEqual(_cmd_exec(tr.path, ledger, log, args), 0)
                 original = log.read_bytes()
@@ -266,6 +669,7 @@ class TestWave9ProtoSandbox(unittest.TestCase):
         from henke.cli_exec import _cmd_exec
 
         with TempRepo() as tr, tempfile.TemporaryDirectory() as external:
+            ext = str(Path(external).resolve())
             state = tr.path / ".henke"
             state.mkdir()
             ledger, log = state / "LEDGER.json", state / "exec_log.jsonl"
@@ -275,7 +679,7 @@ class TestWave9ProtoSandbox(unittest.TestCase):
                 encoding="utf-8",
             )
             args = [sys.executable, "-m", "unittest", "discover"]
-            env = {"HENKE_STATE_DIR": "", "HENKE_SECRET_DIR": external, "APPDATA": external}
+            env = {"HENKE_STATE_DIR": "", "HENKE_SECRET_DIR": ext, "APPDATA": ext}
             with patch.dict(os.environ, env), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errors:
                 def fail_tip(_repo, _tip):
                     self.assertEqual(json.loads(ledger.read_bytes())[-1]["testes_passados"], 1)
@@ -580,10 +984,11 @@ class TestWave9ProtoSandbox(unittest.TestCase):
 
     def test_exec_creates_missing_default_state(self):
         with TempRepo() as tr, tempfile.TemporaryDirectory() as external:
+            ext = str(Path(external).resolve())
             (tr.path / "test_proof.py").write_text(
                 "import unittest\nclass Proof(unittest.TestCase):\n"
                 " def test_one(self): self.assertEqual(1, 1)\n", encoding="utf-8")
-            env = dict(os.environ, HENKE_SECRET_DIR=external)
+            env = dict(os.environ, HENKE_SECRET_DIR=ext)
             env.pop("HENKE_STATE_DIR", None)
             cli = [sys.executable, str(ROOT / "henke" / "henke_cli.py"),
                    "exec", "--repo", str(tr.path), "--mode", "EXECUTAR",
@@ -597,7 +1002,7 @@ class TestWave9ProtoSandbox(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "junction é específico do Windows")
     def test_exec_accepts_explicit_external_state_with_repo_junction(self):
         with TempRepo() as tr, tempfile.TemporaryDirectory() as external:
-            root = Path(external)
+            root = Path(external).resolve()
             decoy, chosen = root / "decoy", root / "chosen"
             decoy.mkdir()
             junction = _REAL_SUBPROCESS_RUN(  # hazard-ok: SHELL-INJECTION — mklink /J usa argv fixo e destinos temporários
@@ -1048,15 +1453,23 @@ class TestWave9BaselineMetaconfig(unittest.TestCase):
                     self.assertEqual(git(tr.path, "ls-files", "--", ".henke/session_ack.json"), ".henke/session_ack.json")
 
     def test_init_supports_non_git_and_unborn_repositories(self):
+        from unittest.mock import patch
         for use_git in (False, True):
-            with self.subTest(use_git=use_git), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                if use_git:
-                    git(root, "init", "-q")
-                init = run_cmd([sys.executable, str(ROOT / "henke/henke_cli.py"), "init", "--repo", str(root)])
-                self.assertEqual(init.returncode, 0, init.stdout + init.stderr)
-                self.assertTrue((root / ".henke/POLICY.json").is_file())
-                self.assertFalse((root / ".henke/gate-baseline.json").exists())
+            with self.subTest(use_git=use_git), tempfile.TemporaryDirectory() as directory, \
+                 tempfile.TemporaryDirectory() as prof_dir:
+                root = Path(directory).resolve()
+                prof = Path(prof_dir).resolve()
+                clean = dict(os.environ)
+                clean.pop("HENKE_STATE_DIR", None)
+                clean.update({"HENKE_SECRET_DIR": str(prof / "sec"), "HENKE_CONFIG_DIR": str(prof / "cfg"),
+                              "APPDATA": str(prof / "app"), "XDG_CONFIG_HOME": str(prof / "xdg")})
+                with patch.dict(os.environ, clean, clear=True):
+                    if use_git:
+                        git(root, "init", "-q")
+                    init = run_cmd([sys.executable, str(ROOT / "henke/henke_cli.py"), "init", "--repo", str(root)])
+                    self.assertEqual(init.returncode, 0, init.stdout + init.stderr)
+                    self.assertTrue((root / ".henke/POLICY.json").is_file())
+                    self.assertFalse((root / ".henke/gate-baseline.json").exists())
 
     def test_init_sync_failure_leaves_no_custody_baseline(self):
         with TempRepo() as tr, tempfile.TemporaryDirectory() as external_state:
@@ -1134,7 +1547,7 @@ class TestWave9BaselineMetaconfig(unittest.TestCase):
             self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
 
 
-class TestWave9RecordRun(unittest.TestCase):
+class TestWave9RecordRun(_HermeticEnvCase):
     def test_recorded_evidence_contains_the_exact_gate_output(self):
         from unittest.mock import patch
         from henke.cli_check import _record_check_evidence
@@ -1252,12 +1665,12 @@ class TestWave9RecordRun(unittest.TestCase):
                 self.assertIn("--- stderr ---", text)
 
 
-class TestWave9MutationNamespace(unittest.TestCase):
+class TestWave9MutationNamespace(_HermeticEnvCase):
     def test_namespace_import_mutates_only_the_target_module(self):
         from henke.metricas.mutant_hunt import run_mutant_hunt
 
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             namespace = root / "wave9_namespace"
             namespace.mkdir()
             target = namespace / "catalog.py"

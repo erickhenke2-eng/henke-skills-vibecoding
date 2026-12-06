@@ -15,6 +15,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -103,8 +104,26 @@ def _envelope_files(repo: Path) -> list[Path]:
     return list(runs_dir.glob("*.envelope.json"))
 
 
-class AutoDryRunTests(unittest.TestCase):
+class _IsolatedRepoTestCase(unittest.TestCase):
+    """Isola HENKE_* externos para exercitar custódia local `<repo>/.henke`."""
+
     def setUp(self):
+        super().setUp()
+        self._henke_aux = tempfile.TemporaryDirectory()
+        self.addCleanup(self._henke_aux.cleanup)
+        aux = Path(self._henke_aux.name)
+        env_patch = mock.patch.dict(os.environ, {
+            "HENKE_SECRET_DIR": str(aux / "secret"),
+            "HENKE_CONFIG_DIR": str(aux / "config"),
+        })
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        os.environ.pop("HENKE_STATE_DIR", None)
+
+
+class AutoDryRunTests(_IsolatedRepoTestCase):
+    def setUp(self):
+        super().setUp()
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.repo = Path(self.temp.name)
@@ -138,8 +157,9 @@ class AutoDryRunTests(unittest.TestCase):
         self.assertTrue(plan["requires_human_auth"])
 
 
-class AutoDispatchTests(unittest.TestCase):
+class AutoDispatchTests(_IsolatedRepoTestCase):
     def setUp(self):
+        super().setUp()
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.repo = Path(self.temp.name)
@@ -275,10 +295,11 @@ class AutoDispatchTests(unittest.TestCase):
         self.assertTrue(any("GATE-FAILED" in r for r in run.get("reasons", [])))
 
 
-class AutoAuthorizationTests(unittest.TestCase):
+class AutoAuthorizationTests(_IsolatedRepoTestCase):
     """M8: PUBLISH/destrutivo SEMPRE exige `henke approve` — nem --yes nem yolo."""
 
     def setUp(self):
+        super().setUp()
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.repo = Path(self.temp.name)
@@ -378,7 +399,7 @@ class AutoAuthorizationTests(unittest.TestCase):
             self.assertIn("henke approve", bufp.getvalue())
 
 
-class AutoMainTests(unittest.TestCase):
+class AutoMainTests(_IsolatedRepoTestCase):
     def test_main_help_and_empty_prompt(self):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(henke_auto.main(["--help"]), 0)
@@ -394,10 +415,11 @@ class AutoMainTests(unittest.TestCase):
             self.assertIn("gates_required", buf.getvalue())
 
 
-class AutoModeTests(unittest.TestCase):
+class AutoModeTests(_IsolatedRepoTestCase):
     """Kimi-audit: ANALISAR não despacha driver; preflight bloqueia antes do driver."""
 
     def setUp(self):
+        super().setUp()
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.repo = Path(self.temp.name)
@@ -433,10 +455,11 @@ class AutoModeTests(unittest.TestCase):
         self.assertNotIn("dispatch", [s for s in stages if s != "envelope"], "driver não pode ter rodado")
 
 
-class AutoResumeTests(unittest.TestCase):
+class AutoResumeTests(_IsolatedRepoTestCase):
     """Kimi-audit: --resume exige vínculo intacto (HEAD + escopo) da aprovação."""
 
     def setUp(self):
+        super().setUp()
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.repo = Path(self.temp.name)
@@ -494,7 +517,7 @@ class AutoResumeTests(unittest.TestCase):
         self.assertIn("RETOMADA RECUSADA", buf_err.getvalue())
 
 
-class DriverAgentAdapterTests(unittest.TestCase):
+class DriverAgentAdapterTests(_IsolatedRepoTestCase):
     """Kimi-audit: falhas do adapter propagam exit != 0 (JSON de erro no stdout)."""
 
     def _run_adapter(self, argv, stdin_text):

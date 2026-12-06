@@ -46,8 +46,10 @@ class TempRepo:
             "GITHUB_ACTIONS": "false",
             "HENKE_AGENT": "",
             "HENKE_SECRET_DIR": str(Path(self.tmp.name) / "secrets"),
+            "HENKE_CONFIG_DIR": str(Path(self.tmp.name) / "config"),
         })
         self.env.start()
+        os.environ.pop("HENKE_STATE_DIR", None)
         subprocess.run(["git", "init", "-q"], cwd=self.path, check=True, capture_output=True)
         return self
 

@@ -12,6 +12,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -53,6 +54,16 @@ class GatesRunnerTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        self._aux = tempfile.TemporaryDirectory()
+        self.addCleanup(self._aux.cleanup)
+        aux = Path(self._aux.name)
+        env_patch = mock.patch.dict(os.environ, {
+            'HENKE_SECRET_DIR': str(aux / 'secret'),
+            'HENKE_CONFIG_DIR': str(aux / 'config'),
+        })
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        os.environ.pop('HENKE_STATE_DIR', None)
         # resolve(): run_gates/run_state normalizam internamente (8.3 no Windows)
         self.repo = Path(self.temp.name).resolve()
         self.ok_script = self.repo / "fake_ok.py"
@@ -299,6 +310,16 @@ class GatesRunnerKimiAuditTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        self._aux = tempfile.TemporaryDirectory()
+        self.addCleanup(self._aux.cleanup)
+        aux = Path(self._aux.name)
+        env_patch = mock.patch.dict(os.environ, {
+            'HENKE_SECRET_DIR': str(aux / 'secret'),
+            'HENKE_CONFIG_DIR': str(aux / 'config'),
+        })
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        os.environ.pop('HENKE_STATE_DIR', None)
         self.repo = Path(self.temp.name).resolve()
         self.ok_script = self.repo / "fake_ok.py"
         self.ok_script.write_text(GATE_OK_SRC, encoding="utf-8")

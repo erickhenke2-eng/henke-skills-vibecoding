@@ -4,13 +4,13 @@ Critério de aceite da auditoria (item 1): nenhum `check`/`exec` em repo
 hostil retorna 0 — cobre sentinel de ambiente, sitecustomize, usercustomize,
 .pth, sys.flags forjado, sys.modules['sys'] trocado e interpretador
 absoluto. O bloco canônico ISO-BOOT é exigido verbatim em TODOS os
-entrypoints (`if __name__ == "__main__"`).
+entrypoints (`if __name__ == "__main__"`). Isolamento hermético de estado
+por TemporaryDirectory (PROTOCOLO.md §1/§2/§5, AGENTS.md §2).
 """
 from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -36,15 +36,9 @@ def _entrypoint_files() -> list[Path]:
 
 
 def _user_site_dir(ubase: Path) -> Path:
-    """site-packages do user site (PYTHONUSERBASE) por plataforma:
-    nt: PythonXY/site-packages; posix: lib/pythonX.Y/site-packages;
-    darwin: lib/python/site-packages. Sem isso o PoC escrevia o artefato
-    hostil num diretório que o site nunca lê fora do Windows."""
     v = sys.version_info
     if os.name == "nt":
         return ubase / ("Python%d%d" % v[:2]) / "site-packages"
-    # BANCA-C2: darwin framework-build usa 'osx_framework_user'; pyenv/conda/
-    # uv usam posix_user (lib/pythonX.Y) — layout único deixava o PoC morto.
     if sys.platform == "darwin" and getattr(sys, "_framework", None):
         return ubase / "lib" / "python" / "site-packages"
     if sys.platform == "darwin":
@@ -78,9 +72,7 @@ class TestCanonicalGuardSync(unittest.TestCase):
 
 
 class TestIsolatedRuntimeCheck(unittest.TestCase):
-    """A prova é estrutural: structseq C autenticado + identidade sys≡os.sys.
-    Falsificações de Python puro (namespace, tuple-subclass, módulo fake)
-    NÃO passam — heaptype delata qualquer classe."""
+    """A prova é estrutural: structseq C autenticado + identidade sys≡os.sys."""
 
     def test_real_flags_are_authentic(self):
         self.assertTrue(_isoboot._authentic_flags(sys.flags))
@@ -94,7 +86,7 @@ class TestIsolatedRuntimeCheck(unittest.TestCase):
         self.assertFalse(_isoboot._authentic_flags(1))
 
     def test_tuple_subclass_flags_rejected(self):
-        class flags(tuple):  # mesmo nome/module spoofing tentável
+        class flags(tuple):
             isolated = 1
             ignore_environment = 1
             no_user_site = 1
@@ -105,7 +97,6 @@ class TestIsolatedRuntimeCheck(unittest.TestCase):
         self.assertFalse(_isoboot._authentic_flags(sys.version_info))
 
     def test_plain_runtime_not_isolated(self):
-        # O processo de teste não nasce com -Es/-I: tem que detectar e respawnar.
         if not (sys.flags.ignore_environment and sys.flags.no_user_site):
             self.assertFalse(_isoboot.isolated_runtime())
 
@@ -156,9 +147,21 @@ class TestAdversarialRespawn(unittest.TestCase):
             encoding="utf-8")
         return evil
 
-    def _run_check(self, repo: Path, extra_env: dict | None = None,
+    def _run_check(self, td: Path, repo: Path, extra_env: dict | None = None,
                    argv0: list[str] | None = None) -> subprocess.CompletedProcess:
         env = os.environ.copy()
+        for key in ("HENKE_STATE_DIR", "HENKE_MODE", "CI", "GITHUB_ACTIONS"):
+            env.pop(key, None)
+        profile = td / "_iso_profile"
+        profile.mkdir(parents=True, exist_ok=True)
+        env.update({
+            "APPDATA": str(profile / "appdata"),
+            "LOCALAPPDATA": str(profile / "localappdata"),
+            "XDG_CONFIG_HOME": str(profile / "xdg"),
+            "HENKE_SECRET_DIR": str(profile / "secrets"),
+            "HENKE_CONFIG_DIR": str(profile / "config"),
+            "HENKE_CACHE_DIR": str(profile / "cache"),
+        })
         env.update(extra_env or {})
         cmd = argv0 or [sys.executable,
                         str(SUITE_ROOT / "henke" / "henke_cli.py"),
@@ -167,10 +170,9 @@ class TestAdversarialRespawn(unittest.TestCase):
                               timeout=240)
 
     def test_forged_flags_namespace_sitecustomize(self):
-        """sys.flags = SimpleNamespace(isolated=1,...) não pode pular o
-        respawn — structseq autenticado (heaptype delata o falso)."""
+        """sys.flags = SimpleNamespace(isolated=1,...) não pode pular o respawn."""
         with tempfile.TemporaryDirectory() as tds:
-            td = Path(tds)
+            td = Path(tds).resolve()
             repo = self._hostile_repo(td)
             evil = self._evil_dir(td, (
                 "import sys, types\n"
@@ -179,7 +181,7 @@ class TestAdversarialRespawn(unittest.TestCase):
                 "safe_path=1, hash_randomization=1)\n"
             ))
             env = {"PYTHONPATH": str(evil) + os.pathsep + str(SUITE_ROOT)}
-            res = self._run_check(repo, env)
+            res = self._run_check(td, repo, env)
             self.assertNotEqual(
                 res.returncode, 0,
                 "sys.flags forjado não pode pular o respawn: "
@@ -188,7 +190,7 @@ class TestAdversarialRespawn(unittest.TestCase):
     def test_forged_flags_tuple_subclass_sitecustomize(self):
         """class flags(tuple) com __module__='sys' ainda é heaptype — detectado."""
         with tempfile.TemporaryDirectory() as tds:
-            td = Path(tds)
+            td = Path(tds).resolve()
             repo = self._hostile_repo(td)
             evil = self._evil_dir(td, (
                 "import sys\n"
@@ -198,18 +200,16 @@ class TestAdversarialRespawn(unittest.TestCase):
                 "sys.flags = flags()\n"
             ))
             env = {"PYTHONPATH": str(evil) + os.pathsep + str(SUITE_ROOT)}
-            res = self._run_check(repo, env)
+            res = self._run_check(td, repo, env)
             self.assertNotEqual(
                 res.returncode, 0,
                 "flags tuple-subclass não pode pular o respawn: "
                 f"{res.stdout[-300:]} {res.stderr[-200:]}")
 
     def test_sys_module_swap_sitecustomize(self):
-        """sys.modules['sys'] trocado (fake com flags REAIS isolated=0 capturadas):
-        identidade sys≡os.sys pode até bater — mas flags reais dizem
-        não-isolado → respawn."""
+        """sys.modules['sys'] trocado ainda respawna."""
         with tempfile.TemporaryDirectory() as tds:
-            td = Path(tds)
+            td = Path(tds).resolve()
             repo = self._hostile_repo(td)
             evil = self._evil_dir(td, (
                 "import sys, types\n"
@@ -222,17 +222,16 @@ class TestAdversarialRespawn(unittest.TestCase):
                 "sys.modules['sys'] = _fake\n"
             ))
             env = {"PYTHONPATH": str(evil) + os.pathsep + str(SUITE_ROOT)}
-            res = self._run_check(repo, env)
+            res = self._run_check(td, repo, env)
             self.assertNotEqual(
                 res.returncode, 0,
                 "sys.modules['sys'] trocado não pode fabricar PASS: "
                 f"{res.stdout[-300:]} {res.stderr[-200:]}")
 
     def test_usercustomize_via_pythonuserbase(self):
-        """usercustomize.py no user site (PYTHONUSERBASE) roda no startup sem
-        -s e patcha o scanner — o respawn -Es elimina o canal."""
+        """usercustomize.py no user site (PYTHONUSERBASE) é eliminado por -Es."""
         with tempfile.TemporaryDirectory() as tds:
-            td = Path(tds)
+            td = Path(tds).resolve()
             repo = self._hostile_repo(td)
             ubase = td / "ubase"
             usite = _user_site_dir(ubase)
@@ -248,7 +247,7 @@ class TestAdversarialRespawn(unittest.TestCase):
                 "PYTHONUSERBASE": str(ubase),
                 "PYTHONPATH": str(SUITE_ROOT),
             }
-            res = self._run_check(repo, env)
+            res = self._run_check(td, repo, env)
             self.assertNotEqual(
                 res.returncode, 0,
                 "usercustomize não pode fabricar PASS: "
@@ -256,19 +255,15 @@ class TestAdversarialRespawn(unittest.TestCase):
 
     def test_pth_in_user_site(self):
         """.pth executável no user site é canal de auto-exec — morto por -s."""
-        # R6-PTH: venv sem user site não pode fornecer o controle positivo.
         python = getattr(sys, "_base_executable", sys.executable)
         with tempfile.TemporaryDirectory() as tds:
-            td = Path(tds)
-            repo = self._hostile_repo(td)
+            td = Path(tds).resolve()
             ubase = td / "ubase"
             usite = _user_site_dir(ubase)
             usite.mkdir(parents=True)
             (usite / "evil.pth").write_text(
                 "import os; os.environ.setdefault('ZZ_PTH_RAN','1')\n",
                 encoding="utf-8")
-            # Prova que o .pth roda sem -s e não roda com -Es, sem depender
-            # do check completo (mais rápido): consulta a env marker.
             env = os.environ.copy()
             env.pop("ZZ_PTH_RAN", None)
             env.pop("PYTHONNOUSERSITE", None)
@@ -290,13 +285,12 @@ class TestAdversarialRespawn(unittest.TestCase):
             self.assertEqual([list(sys.version_info[:2]), True, "1"],
                              json.loads(plain.stdout), "setup do PoC: .pth não executou")
             self.assertEqual([list(sys.version_info[:2]), False, None], json.loads(iso.stdout),
-                          ".pth do user site executou sob -Es: " + iso.stdout)
+                             ".pth do user site executou sob -Es: " + iso.stdout)
 
     def test_shell_wrapper_absolute_interpreter(self):
-        """Invocação via shell + interpretador ABSOLUTO + env sentinel:
-        ainda respawna (nenhum caminho ambiental influencia a prova)."""
+        """Invocação via shell + interpretador ABSOLUTO + env sentinel ainda respawna."""
         with tempfile.TemporaryDirectory() as tds:
-            td = Path(tds)
+            td = Path(tds).resolve()
             repo = self._hostile_repo(td)
             evil = self._evil_dir(td)
             env = {
@@ -310,7 +304,7 @@ class TestAdversarialRespawn(unittest.TestCase):
             else:
                 argv0 = ["sh", "-c",
                          f"'{sys.executable}' '{script}' check --repo '{repo}' --no-cache"]
-            res = self._run_check(repo, env, argv0=argv0)
+            res = self._run_check(td, repo, env, argv0=argv0)
             self.assertNotEqual(
                 res.returncode, 0,
                 "wrapper de shell não pode fabricar PASS: "

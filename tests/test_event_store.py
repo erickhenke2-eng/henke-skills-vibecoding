@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""P1-03: event store v2 — append encadeado, verificação, migração, views."""
+"""P1-03: event store v2 — append encadeado, verificação, migração, views.
+
+Isolamento hermético por TemporaryDirectory (PROTOCOLO.md §1/§2/§5, AGENTS.md §2).
+"""
 from __future__ import annotations
 
 import concurrent.futures
@@ -12,19 +15,38 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "henke"))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 import henke.event_store as es  # noqa: E402
 
 
-class TestAppendAndChain(unittest.TestCase):
+class _IsolatedEventCase(unittest.TestCase):
     def setUp(self):
         self.td = tempfile.TemporaryDirectory(prefix="evstore_")
-        self.repo = Path(self.td.name)
+        self.addCleanup(self.td.cleanup)
+        base = Path(self.td.name).resolve()
+        self.repo = base / "repo"
+        self.repo.mkdir()
+        self.profile = base / "profile"
+        self.profile.mkdir()
+        saved_env = dict(os.environ)
+        for key in ("HENKE_STATE_DIR", "HENKE_MODE"):
+            saved_env.pop(key, None)
+        saved_env.update({
+            "APPDATA": str(self.profile / "appdata"),
+            "LOCALAPPDATA": str(self.profile / "localappdata"),
+            "XDG_CONFIG_HOME": str(self.profile / "xdg"),
+            "HENKE_SECRET_DIR": str(self.profile / "secrets"),
+            "HENKE_CONFIG_DIR": str(self.profile / "config"),
+            "HENKE_CACHE_DIR": str(self.profile / "cache"),
+        })
+        self.env_patch = mock.patch.dict(os.environ, saved_env, clear=True)
+        self.env_patch.start()
+        self.addCleanup(self.env_patch.stop)
 
-    def tearDown(self):
-        self.td.cleanup()
 
+class TestAppendAndChain(_IsolatedEventCase):
     def test_append_chains_and_verifies(self):
         e1 = es.append_event(self.repo, "exec", {"cmd": "pytest", "exit": 0})
         e2 = es.append_event(self.repo, "gate_result", {"key": "k", "gate": "h"})
@@ -59,25 +81,9 @@ class TestAppendAndChain(unittest.TestCase):
                         f"truncamento passou: {errs}")
 
 
-class TestExternalStateAnchors(unittest.TestCase):
-    def setUp(self):
-        self.td = tempfile.TemporaryDirectory(prefix="evstate_")
-        root = Path(self.td.name)
-        self.repo = root / "repo"
-        self.repo.mkdir()
-        self.profile = root / "profile"
-        self.env_patch = mock.patch.dict(os.environ, {
-            "APPDATA": str(self.profile / "appdata"),
-            "XDG_CONFIG_HOME": str(self.profile / "xdg"),
-        })
-        self.env_patch.start()
-
-    def tearDown(self):
-        self.env_patch.stop()
-        self.td.cleanup()
-
+class TestExternalStateAnchors(_IsolatedEventCase):
     def state(self, name):
-        return Path(self.td.name) / name
+        return Path(self.td.name).resolve() / name
 
     def test_external_states_have_independent_anchors_and_do_not_touch_default(self):
         state_a = self.state("state-a")
@@ -154,14 +160,10 @@ class TestExternalStateAnchors(unittest.TestCase):
             self.assertEqual(seqs, list(range(1, 9)))
 
 
-class TestMigrate(unittest.TestCase):
+class TestMigrate(_IsolatedEventCase):
     def setUp(self):
-        self.td = tempfile.TemporaryDirectory(prefix="evmig_")
-        self.repo = Path(self.td.name)
+        super().setUp()
         (self.repo / ".henke" / "cache" / "scans").mkdir(parents=True)
-
-    def tearDown(self):
-        self.td.cleanup()
 
     def test_migrate_imports_legacy_stores(self):
         (self.repo / ".henke" / "exec_log.jsonl").write_text(

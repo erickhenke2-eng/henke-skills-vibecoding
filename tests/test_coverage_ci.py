@@ -1,11 +1,22 @@
+import ctypes
+import hashlib
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from coverage import Coverage, CoverageData
-from evals.coverage_ci import _fragment_hash, attributable_source, combine, main, make_config
+from evals.coverage_ci import (
+    _fragment_hash,
+    _measurement_target,
+    _observe_execution,
+    attributable_source,
+    combine,
+    main,
+    make_config,
+)
 
 
 class CoverageAttributionTests(unittest.TestCase):
@@ -43,7 +54,7 @@ class CoverageAttributionTests(unittest.TestCase):
             combine(canonical.parent, root)
             combined = CoverageData(basename=str(root / "combined"))
             combined.read()
-            self.assertEqual(combined.lines(str(source)), [1])
+            self.assertEqual(combined.lines(str(source.resolve())), [1])
             with self.assertRaisesRegex(ValueError, "sem proveniência"):
                 attributable_source(copy, canonical, None)
             config = root / "coverage.ini"
@@ -63,7 +74,7 @@ class CoverageAttributionTests(unittest.TestCase):
 
     def test_driver_combines_real_suite_and_reports_floors(self):
         with tempfile.TemporaryDirectory(prefix="coverage driver ") as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             project = root / "project"
             names = ("agent_bootstrap", "skills_manifest", "metricas/ui_craft_scan")
             for name in ("__init__", "metricas/__init__", *names):
@@ -82,11 +93,22 @@ class CoverageAttributionTests(unittest.TestCase):
                 encoding="utf-8",
             )
             driver_root = Path(__file__).resolve().parents[1]
+            profile = root / "profile"
+            profile.mkdir()
             env = dict(os.environ)
             env["PYTHONPATH"] = os.pathsep.join(filter(None, (env.get("PYTHONPATH"), str(driver_root))))
-            env.pop("HENKE_COVERAGE_CONFIG", None)
-            env.pop("COVERAGE_PROCESS_START", None)
-            env["PYTHONIOENCODING"] = "utf-8"
+            for key in ("HENKE_STATE_DIR", "HENKE_MODE", "HENKE_COVERAGE_CONFIG",
+                        "COVERAGE_PROCESS_START", "COVERAGE_PROCESS_CONFIG"):
+                env.pop(key, None)
+            env.update({
+                "PYTHONIOENCODING": "utf-8",
+                "APPDATA": str(profile / "appdata"),
+                "LOCALAPPDATA": str(profile / "localappdata"),
+                "XDG_CONFIG_HOME": str(profile / "xdg"),
+                "HENKE_SECRET_DIR": str(profile / "secrets"),
+                "HENKE_CONFIG_DIR": str(profile / "config"),
+                "HENKE_CACHE_DIR": str(profile / "cache"),
+            })
             if sys.prefix == sys.base_prefix:
                 import venv
                 import coverage
@@ -95,7 +117,6 @@ class CoverageAttributionTests(unittest.TestCase):
                 env["PYTHONPATH"] += os.pathsep + str(Path(coverage.__file__).resolve().parents[1])
             else:
                 executable = sys.executable
-            # The mutation loader imports the module and supplies its origin in the spec.
             entry = ("from evals import coverage_ci; "
                      "coverage_ci.__file__ = getattr(coverage_ci, '__file__', coverage_ci.__spec__.origin); "
                      "raise SystemExit(coverage_ci.main())")
@@ -110,8 +131,6 @@ class CoverageAttributionTests(unittest.TestCase):
             self.assertTrue((out / "coverage.json").is_file())
             self.assertIn("100.00% (mínimo 85%)", completed.stdout)
             self.assertNotIn("CoverageWarning:", (out / "unittest-stderr.log").read_text(encoding="utf-8"))
-            # A test failure and a successful suite below a module floor are
-            # separate reasons for a nonzero driver exit.
             for name, fixture, expect_report in (
                 ("failed", "self.fail('fixture failure')", False),
                 ("below-floor", "self.assertEqual(1, 1)", True),
@@ -138,7 +157,6 @@ class CoverageAttributionTests(unittest.TestCase):
             canonical = Path(directory)
             source = canonical / "module.py"
             source.write_text("value = 1\n", encoding="utf-8")
-            import hashlib
             digest = hashlib.sha256(source.read_bytes()).hexdigest()
             key = os.path.normcase(str(source.resolve()))
             self.assertEqual(_fragment_hash(source, {key: {digest}}), digest)
@@ -153,14 +171,12 @@ class CoverageAttributionTests(unittest.TestCase):
                 attributable_source(root / "elsewhere" / "fixture.py", root / "henke", "hash")
 
     def test_shared_henke_ancestor_is_not_a_source_copy_root(self):
-        # r5: an enclosing TEMP directory is not the copied package boundary.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "henke"
             canonical = root / "repo" / "henke"
             canonical.mkdir(parents=True)
             source = canonical / "module.py"
             source.write_text("VALUE = 42\n", encoding="utf-8")
-            import hashlib
             source_hash = hashlib.sha256(source.read_bytes()).hexdigest()
             for external in (root / "elsewhere" / "fixture.py", root / "module.py"):
                 with self.subTest(external=external):
@@ -177,8 +193,62 @@ class CoverageAttributionTests(unittest.TestCase):
             canonical = Path(directory)
             target = canonical / "core.py"
             target.write_text("value = 1", encoding="utf-8")
-            import hashlib
             self.assertEqual(attributable_source(target, canonical, hashlib.sha256(target.read_bytes()).hexdigest()),
                              (target, "canonical"))
             with self.assertRaisesRegex(ValueError, "canônica ausente"):
                 attributable_source(target, canonical, "invalid")
+
+    def test_short_alias_canonical_and_dual_key_post_removal_provenance(self):
+        """Par bilateral RC-04 (PROTOCOLO.md §6/§10): canonical sob alias e
+        proveniência pós-remoção de junction/alias preservam o hash exato."""
+        with tempfile.TemporaryDirectory(prefix="coverage alias long ") as directory:
+            real_root = Path(directory).resolve()
+            canonical_real = real_root / "repo" / "henke"
+            canonical_real.mkdir(parents=True)
+            source = canonical_real / "core.py"
+            source.write_text("VALUE = 7\n", encoding="utf-8")
+            src_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+
+            alias_parent = real_root / "alias_hop"
+            alias_parent.mkdir()
+            alias_canonical = alias_parent / ".." / "repo" / "henke"
+            self.assertEqual(attributable_source(source, alias_canonical, src_hash)[1], "canonical")
+            self.assertEqual(_measurement_target(source, alias_canonical, None, [])[1], "canonical_unexecuted")
+
+            if os.name == "nt":
+                buf = ctypes.create_unicode_buffer(32768)
+                if ctypes.windll.kernel32.GetShortPathNameW(str(real_root), buf, len(buf)) and buf.value:
+                    short_canonical = Path(buf.value) / "repo" / "henke"
+                    self.assertEqual(attributable_source(source, short_canonical, src_hash),
+                                     (short_canonical / "core.py", "canonical"))
+
+            real_copy_dir = real_root / "real_copy" / "henke"
+            real_copy_dir.mkdir(parents=True)
+            real_copy = real_copy_dir / "core.py"
+            real_copy.write_bytes(source.read_bytes())
+
+            link_parent = real_root / "linked_copy"
+            if os.name == "nt":
+                subprocess.run(  # hazard-ok: SHELL-INJECTION — mklink /J fixo em tempdir
+                    ["cmd.exe", "/d", "/c", "mklink", "/J", str(link_parent), str(real_root / "real_copy")],
+                    check=True, capture_output=True, text=True,
+                )
+            else:
+                link_parent.symlink_to(real_root / "real_copy", target_is_directory=True)
+            linked_file = link_parent / "henke" / "core.py"
+            code = compile(linked_file.read_bytes(), str(linked_file), "exec")
+            observed: dict = {}
+            _observe_execution(observed, "exec", (code,))
+            if os.name == "nt":
+                os.rmdir(link_parent)
+            else:
+                link_parent.unlink()
+            shutil.rmtree(real_root / "real_copy")
+            # Even after both junction and real copy are gone, abspath key preserves provenance.
+            self.assertEqual(_fragment_hash(linked_file, observed), src_hash)
+            with self.assertRaisesRegex(ValueError, "sem proveniência"):
+                attributable_source(linked_file, canonical_real, None)
+
+
+if __name__ == "__main__":
+    unittest.main()
