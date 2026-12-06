@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "henke-skills"
-version = "5.0.0"
+version = "5.1.0rc1"
 description = "Suíte Henke v5.0 — 61 Macro-Skills, Portões Mecânicos Determinísticos e CLI Global henke"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -25,7 +25,9 @@ include = ["henke", "henke.*"]
 # Tudo aterrissa em <sys.prefix>/henke_data/ — resolvido via henke/_paths.py
 # (sysconfig data dir) como fallback do checkout.
 [tool.setuptools.data-files]
-henke_data = ["PROTOCOLO.md", "LICENSE", "AGENTS.md"]
+henke_data = ["PROTOCOLO.md", "LICENSE", "AGENTS.md", "VERSIONING.md", "CHANGELOG.md", "ROADMAP.md", "RELEASE_POLICY.md"]
+"henke_data/docs" = ["docs/USO_OFICIAL_E_OPERACAO.md"]
+"henke_data/docs/audit" = ["docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md"]
 "henke_data/docs/designs" = ["docs/designs/TEMPLATE.md"]
 "henke_data/bin" = ["bin/henke", "bin/henke.cmd"]
 "henke_data/henke-app-hardening" = ["henke-app-hardening/SKILL.md"]
