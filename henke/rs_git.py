@@ -18,11 +18,55 @@ _GIT_ENV = {k: v for k, v in os.environ.items()
                              "DOTNET_STARTUP_HOOKS"))}
 
 
+from henke.winpath import is_reparse_path
+
+
 def _git_env_for(repo_root: Path) -> dict:
     """Delega para sanitized_child_env(repo_root) — filtra GIT_*, PYTHON*,
     npm_config_* case-insensitive e remove entradas relativas/internas de PATH."""
     from henke.state_paths import sanitized_child_env
     return sanitized_child_env(repo_root)
+
+
+def git_clean(
+    repo_root: Path | str,
+    *args: str,
+    check: bool = True,
+    timeout: int | float = 30,
+    text: bool = True,
+) -> subprocess.CompletedProcess:
+    """Invocação Git higienizada sem depender de `henke_gate` ou `agent_bootstrap`.
+
+    Folha acíclica para portões e custódia: desarma `core.fsmonitor` e
+    `diff.external`, força `core.quotePath=false` e executa sob
+    `sanitized_child_env(repo_root)`.
+    """
+    cwd = Path(repo_root)
+    cmd = [
+        "git", "-C", str(cwd),
+        "-c", "core.quotePath=false",
+        "-c", "core.fsmonitor=false",
+        "-c", "diff.external=",
+        *args,
+    ]
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=text,
+            encoding="utf-8" if text else None,
+            errors="replace" if text else None,
+            timeout=timeout,
+            env=_git_env_for(cwd),
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"git {' '.join(args)} timeout: {exc}") from exc
+    except OSError as exc:
+        raise RuntimeError(f"git {' '.join(args)} indisponível: {exc}") from exc
+    if check and result.returncode != 0:
+        err = result.stderr.strip() if isinstance(result.stderr, str) else ""
+        raise RuntimeError(f"git {' '.join(args)} falhou: {err}")
+    return result
 
 
 def _git_head(repo_root: Path) -> str | None:
@@ -99,7 +143,7 @@ def _git_ignored_hashes(repo_root: Path) -> dict[str, dict] | None:
     for rel in names:
         p = Path(repo_root) / rel
         try:
-            if p.is_file() and not p.is_symlink():
+            if p.is_file() and not is_reparse_path(p):
                 out[rel] = {"sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
                             "size": p.stat().st_size}
             elif p.is_dir():

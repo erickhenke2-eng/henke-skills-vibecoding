@@ -403,6 +403,11 @@ def check_contract_closure(
         return False, [f"EMPTY-SCOPE: seção '## 4. Escopo Declarado' vazia ou ausente em '{spec_path.name}'"]
 
     errors: list[str] = []
+    if require_touched:
+        try:
+            _sd.read_gate_baseline(repo_root)
+        except ValueError as exc:
+            return False, [str(exc)]
     touched = _sd.get_touched_files(repo_root, against=against, active_spec=spec_path) if require_touched else set()
 
     # 1. Verifica que nenhum arquivo concreto declarado foi esquecido (declared ⊆ existing/touched)
@@ -536,9 +541,13 @@ def main() -> None:
         print(f"ERRO: spec ('{spec_path}') ou repo ('{repo_root}') inexistente.", file=sys.stderr)
         sys.exit(2)
 
-    ok, errors = check_contract_closure(
-        spec_path, repo_root, against=args.against, require_touched=args.require_touched
-    )
+    try:
+        ok, errors = check_contract_closure(
+            spec_path, repo_root, against=args.against, require_touched=args.require_touched
+        )
+    except RuntimeError as exc:
+        print(f"ERRO: fechamento de contrato indisponível: {exc}", file=sys.stderr)
+        sys.exit(2)
     if errors and any(e.startswith(("SPEC-NOT-FOUND", "EMPTY-SCOPE", "EMPTY-BRIDGES", "MALFORMED-BRIDGE")) for e in errors):
         for e in errors:
             print(f"ERRO: {e}", file=sys.stderr)

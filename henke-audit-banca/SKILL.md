@@ -40,11 +40,14 @@ Você é o **Presidente da Banca Adversarial Multi-Modelo (`SHERLOCK`)** da Suí
 
 ### Fase 1: Montagem do Dossiê Físico Imutável (Fora do Repo Auditado)
 
-1. Gere os sinais determinísticos do repositório em `$TEMP` (sem tocar na working tree):
+1. Exporte `HENKE_STATE_DIR` externo e gere o dossiê determinístico do repositório em `$TEMP` via `henke banca dossier` (ou portões equivalentes, sem tocar na working tree):
    ```bash
-   python henke/repo_signals.py metrics --root . > $TEMP/banca-metrics.json
-   python henke/metricas/hazard_scan.py . > $TEMP/banca-hazards.txt
-   python henke/metricas/coverage_ledger.py init --root . --out $TEMP/banca-ledger.json
+   export HENKE_STATE_DIR="$TEMP/banca-state"
+   python henke/henke_cli.py banca dossier --repo . --out "$TEMP/banca-dossier"
+   # (equivalente manual: metrics em TSV, nunca .json)
+   python henke/repo_signals.py metrics --root . > "$TEMP/banca-metrics.tsv"
+   python henke/metricas/hazard_scan.py . > "$TEMP/banca-hazards.txt"
+   python henke/metricas/coverage_ledger.py init --root . --out "$TEMP/banca-ledger.json"
    ```
 2. Empacote o envelope neutro contendo apenas caminhos, hashes SHA-256, trechos de código numerados e saídas dos portões.
 
@@ -73,15 +76,16 @@ Você é o **Presidente da Banca Adversarial Multi-Modelo (`SHERLOCK`)** da Suí
 Execute obrigatoriamente os portões abaixo para validar o dossiê da banca:
 
 ```bash
-# 1. Verificação do ledger com exigência de passagem crítica (critic_passes)
-python henke/metricas/coverage_ledger.py verify $TEMP/banca-ledger.json --min-pct 90 --require-critic
+# 1. Consolidação por quorum (>= 2/3) + verificação do ledger com critic_passes
+python henke/henke_cli.py banca consolidate --votes-dir "$TEMP/banca-votos" --quorum 2/3 --repo . --ledger "$TEMP/banca-ledger.json" --out "$TEMP/banca-verdict.json"
+python henke/metricas/coverage_ledger.py verify "$TEMP/banca-ledger.json" --min-pct 90 --require-critic
 
 # 2. Renderização mecânica das lacunas não verificadas
-python henke/metricas/coverage_ledger.py render-gaps $TEMP/banca-ledger.json
+python henke/metricas/coverage_ledger.py render-gaps "$TEMP/banca-ledger.json"
 
-# 3. Certificação Goldfish: com driver de subagente gera o envelope isolado;
+# 3. Certificação Goldfish em HENKE_STATE_DIR externo: com driver de subagente gera o envelope isolado;
 #    sem driver registra goldfish_unavailable e sai 2 (nunca check local disfarçado)
-python henke/henke_cli.py goldfish --repo . --run .henke/runs/<run_id>.json --driver <cmd>
+python henke/henke_cli.py goldfish --repo . --run "$HENKE_STATE_DIR/runs/<run_id>.json" --driver <cmd>
 ```
 
 **Linhas Vermelhas (PROIBIDO):**

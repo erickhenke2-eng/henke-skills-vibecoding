@@ -201,7 +201,7 @@ def _cmd_consolidate(ledger_path: Path, critic_passes: list[str],
             [sys.executable, "-Es",
              str(_METRICAS / "coverage_ledger.py"), "verify",
              str(ledger_path), "--min-pct", str(min_pct), "--require-critic"],
-            text=True)
+            text=True, env=_gate_env(ledger_path.parent))
         return res.returncode
     return 0
 

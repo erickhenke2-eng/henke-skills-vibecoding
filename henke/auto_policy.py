@@ -37,8 +37,17 @@ def _normalize_route(data: dict) -> dict:
         "skills": [],
         "gates_required": list(data.get("gates_required") or []),
         "scope_paths": list(data.get("scope_paths") or []),
+        "negative_rules_triggered": list(data.get("negative_rules_triggered") or []),
+        "unrouted_catalog_skills": list(data.get("unrouted_catalog_skills") or []),
     }
-    for item in data.get("skills") or []:
+    items = data.get("skills") or []
+    if "skill_selection" in data:
+        details = data["skill_selection"]
+        if (not isinstance(details, list) or not all(isinstance(s, dict) for s in details)
+                or [s.get("name") for s in details] != items):
+            raise ValueError("SKILL-SELECTION: metadados divergentes")
+        items = details
+    for item in items:
         if isinstance(item, str):
             name = item
             entry = {"name": name}
@@ -46,9 +55,9 @@ def _normalize_route(data: dict) -> dict:
             entry = dict(item)
             name = str(entry.get("name", "")).strip()
         else:
-            continue
+            raise ValueError("SKILL-SELECTION: entrada inválida")
         if not name:
-            continue
+            raise ValueError("SKILL-SELECTION: nome ausente")
         entry["name"] = name
         if not entry.get("path"):
             entry["path"] = str((SUITE_ROOT / name / "SKILL.md")).replace("\\", "/")

@@ -37,17 +37,28 @@ if str(_PKG_ROOT) not in sys.path:
     sys.path.insert(0, str(_PKG_ROOT))
 
 # A6 (banca v12): audit_ledger carrega run_state por path explícito para barrar
-# PYTHONPATH hostil; ancora também cada submódulo rs_* ao diretório físico da suíte.
+# PYTHONPATH hostil; ancora também cada submódulo rs_* ao diretório físico da suíte
+# e vincula o atributo no pacote regular `henke` (Python 3.10+ mock.patch / getattr).
+import henke as _henke_pkg  # noqa: E402
+from henke.winpath import resolve_filesystem_path as _resolve_fs_path  # noqa: E402
+
 for _sib in ("rs_io", "rs_custody", "rs_git", "rs_verify", "rs_mutations"):
     _full = f"henke.{_sib}"
-    _target = _HERE / f"{_sib}.py"
+    _target = _resolve_fs_path(_HERE / f"{_sib}.py")
     _cur = sys.modules.get(_full)
-    if _cur is None or Path(getattr(_cur, "__file__", "")).resolve() != _target:
+    _cur_file = getattr(_cur, "__file__", None)
+    if (
+        not _cur_file
+        or os.path.normcase(str(_resolve_fs_path(_cur_file))) != os.path.normcase(str(_target))
+    ):
         _sp = _ilu_rs.spec_from_file_location(_full, str(_target))
         if _sp is not None and _sp.loader is not None:
             _mod = _ilu_rs.module_from_spec(_sp)
             sys.modules[_full] = _mod
+            setattr(_henke_pkg, _sib, _mod)
             _sp.loader.exec_module(_mod)
+    else:
+        setattr(_henke_pkg, _sib, _cur)
 
 from henke.rs_custody import (  # noqa: E402
     _ANCHORED_FIELDS,
@@ -239,7 +250,11 @@ def main(argv: list[str] | None = None) -> int:
                         file=sys.stderr,
                     )
                     return 2
-                resp = input("Aprovar esta run? [yes/NO] ").strip().lower()
+                try:
+                    resp = input("Aprovar esta run? [yes/NO] ").strip().lower()
+                except EOFError:
+                    print("Aprovação abortada pelo operador.")
+                    return 2
                 if resp not in ("yes", "y"):
                     print("Aprovação abortada pelo operador.")
                     return 2
@@ -264,7 +279,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"ERRO: JSON inválido em {run_target}: {exc}", file=sys.stderr)
                 return 2
             ok, reasons = verify_run_file(run_target)
-            derived, _ = derive_run_outcome(raw_json) if isinstance(raw_json, dict) else ("failed", [])
+            derived, _ = (
+                derive_run_outcome(raw_json, repo_root=_repo_root_for_run(run_target))
+                if isinstance(raw_json, dict)
+                else ("failed", [])
+            )
             if args.json:
                 print(json.dumps({
                     "run_file": str(run_target),

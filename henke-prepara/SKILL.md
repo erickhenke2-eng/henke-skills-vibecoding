@@ -102,8 +102,10 @@ Verifique se o harness do usuário possui as skills de compressão de tokens dis
 ### Fase 5: Check-in de Custódia Inicial & Resposta Humana
 
 1. Rode `git status` e compare com o baseline inicial; preserve as mudanças pré-existentes.
-2. Verifique o `.gitignore` para excluir CONFIG.local.json; stage ou commit somente quando solicitado.
-3. Responda em português simples e direto:
+2. Execute `henke sync-agents --repo .` e oriente o primeiro agente a registrar `henke ack --agent <nome> --mode <modo>` antes da primeira edição.
+   O pre-commit exige recibo em modo `EXECUTAR` e os documentos normativos no índice com o conteúdo reconhecido no recibo. Defina `HENKE_AGENT` no ambiente do executor para conferir o mesmo identificador declarado no `ack`.
+3. Verifique o `.gitignore` para excluir CONFIG.local.json e `.henke/session_ack.json`; stage ou commit somente quando solicitado.
+4. Responda em português simples e direto:
    > *"Repositório preparado com sucesso! 🚀\n- Stack detectada: [Stack]\n- Memória criada em `.henke/` (`MAPA.md`, `DECISOES.md`, `DIARIO.md`, `CONFIG.json`)\n- Diretório de designs criado em `docs/designs/`\nO projeto está blindado e pronto para receber qualquer comando via `/henke-skills`!"*
 
 ---
@@ -129,4 +131,5 @@ Esta skill opera sob a autoridade estrita do [PROTOCOLO.md](../PROTOCOLO.md) da 
 - [ ] **Estrutura Criada**: Pastas `.henke/` e `docs/designs/` existentes e íntegras.
 - [ ] **GPS Inicializado**: `.henke/MAPA.md` preenchido com as pastas reais do projeto.
 - [ ] **Configuração Registrada**: `.henke/CONFIG.json` criado com preferências de economia de tokens.
+- [ ] **Bootstrap de Agentes**: `henke sync-agents --repo . --check` retorna `exit 0` e os 7 entrypoints preservam conteúdo fora dos marcadores.
 - [ ] **Custódia Git**: `git status` auditado sem arquivos corrompidos.

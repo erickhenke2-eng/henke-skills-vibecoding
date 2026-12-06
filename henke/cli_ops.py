@@ -8,36 +8,10 @@ from pathlib import Path
 import shutil
 import sys
 from henke.cli_exec import _cmd_exec
+from henke.winpath import resolve_filesystem_path
 
 
-def _cmd_audit_copy(repo_root: Path, out_dir: Path) -> int:
-    """Materializa a cópia isolada congelada de PROTOCOLO §2/§6: copia a
-    árvore (incluindo .git — o root commit ancora a identidade F-06) e grava
-    `<out>.manifest.json` com contagem de arquivos e `tree_sha256` — o hash
-    registrado no ato da cópia que prova congelamento antes/depois."""
-    out_dir = out_dir.resolve()
-    if out_dir.exists():
-        print(f"ERRO: destino já existe: {out_dir} (cópia isolada exige diretório novo).",
-              file=sys.stderr)
-        return 2
-    try:
-        out_dir.relative_to(repo_root)
-        print("ERRO: a cópia isolada não pode ficar dentro do repo auditado.",
-              file=sys.stderr)
-        return 2
-    except ValueError:
-        pass
-
-    def _ignore(_dir: str, names: list[str]) -> set[str]:
-        return {n for n in names if n in ("__pycache__", ".pytest_cache",
-                                          ".workbuddy-ai", "node_modules")}
-
-    try:
-        shutil.copytree(repo_root, out_dir, ignore=_ignore, symlinks=True)
-    except (OSError, shutil.Error) as exc:
-        print(f"ERRO: falha ao materializar cópia isolada: {exc}", file=sys.stderr)
-        return 2
-
+def _audit_tree_hash(out_dir: Path) -> tuple[int, str]:
     h = hashlib.sha256()
     count = 0
     for p in sorted(out_dir.rglob("*")):
@@ -49,7 +23,24 @@ def _cmd_audit_copy(repo_root: Path, out_dir: Path) -> int:
             for _chunk in iter(lambda: _f.read(1 << 20), b""):
                 h.update(_chunk)
         count += 1
-    tree_sha = h.hexdigest()
+    return count, h.hexdigest()
+
+
+def _audit_copy_destination_allowed(repo_root: Path, out_dir: Path) -> bool:
+    if out_dir.exists():
+        print(f"ERRO: destino já existe: {out_dir} (cópia isolada exige diretório novo).",
+              file=sys.stderr)
+        return False
+    try:
+        out_dir.relative_to(repo_root)
+        print("ERRO: a cópia isolada não pode ficar dentro do repo auditado.",
+              file=sys.stderr)
+        return False
+    except ValueError:
+        return True
+
+
+def _write_audit_manifest(repo_root, out_dir, count, tree_sha) -> bool:
     manifest = {
         "source": str(repo_root),
         "copy": str(out_dir),
@@ -63,9 +54,35 @@ def _cmd_audit_copy(repo_root: Path, out_dir: Path) -> int:
         manifest_p.write_text(json.dumps(manifest, ensure_ascii=False, indent=2),
                               encoding="utf-8")
     except OSError as exc:
-        print(f"AVISO: cópia criada mas manifesto falhou: {exc}", file=sys.stderr)
+        print(f"ERRO: cópia criada mas manifesto falhou: {exc}", file=sys.stderr)
+        return False
     print(json.dumps(manifest, ensure_ascii=False, indent=2))
-    return 0
+    return True
+
+
+def _audit_copy_ignore(_dir: str, names: list[str]) -> set[str]:
+    return {n for n in names if n in ("__pycache__", ".pytest_cache",
+                                      ".workbuddy-ai", "node_modules")}
+
+
+def _cmd_audit_copy(repo_root: Path, out_dir: Path) -> int:
+    """Materializa a cópia isolada congelada de PROTOCOLO §2/§6: copia a
+    árvore (incluindo .git — o root commit ancora a identidade F-06) e grava
+    `<out>.manifest.json` com contagem de arquivos e `tree_sha256` — o hash
+    registrado no ato da cópia que prova congelamento antes/depois."""
+    repo_root = resolve_filesystem_path(repo_root)
+    out_dir = resolve_filesystem_path(out_dir)
+    if not _audit_copy_destination_allowed(repo_root, out_dir):
+        return 2
+
+    try:
+        shutil.copytree(repo_root, out_dir, ignore=_audit_copy_ignore, symlinks=True)
+    except (OSError, shutil.Error) as exc:
+        print(f"ERRO: falha ao materializar cópia isolada: {exc}", file=sys.stderr)
+        return 2
+
+    count, tree_sha = _audit_tree_hash(out_dir)
+    return 0 if _write_audit_manifest(repo_root, out_dir, count, tree_sha) else 2
 
 
 
@@ -98,25 +115,7 @@ def _cmd_report_html(repo_root: Path, out_path: Path | None = None) -> int:
         return 1
 
 
-def _cmd_test_impact(repo_root: Path, base: str, *, full: bool = False,
-                     run: bool = False, as_json: bool = False) -> int:
-    from henke.import_graph import build_import_graph
-    from henke.test_impact import (
-        GitDiscoveryError, ImpactSelection, build_unittest_command, select_tests,
-    )
-    try:
-        if full:
-            from henke.test_impact import discover_changed_files
-            changed = discover_changed_files(repo_root, base)
-            sel = ImpactSelection("full", tuple(changed), (), ("forced_full",), ())
-        else:
-            graph = build_import_graph(repo_root)
-            sel = select_tests(repo_root, base, graph.direct,
-                               unresolved=graph.unresolved)
-    except GitDiscoveryError as exc:
-        print(f"ERRO: descoberta Git falhou: {exc}", file=sys.stderr)
-        return 2
-
+def _print_test_impact(sel, as_json: bool) -> None:
     if as_json:
         print(json.dumps({
             "mode": sel.mode,
@@ -130,6 +129,34 @@ def _cmd_test_impact(repo_root: Path, base: str, *, full: bool = False,
               f"changed={len(sel.changed_files)} reasons={','.join(sel.reasons) or '-'}")
         for t in sel.test_files:
             print(f"  selected: {t}")
+
+
+
+def _select_impact(repo_root, base, full, build_import_graph, ImpactSelection, select_tests):
+    if full:
+        from henke.test_impact import discover_changed_files
+        changed = discover_changed_files(repo_root, base)
+        return ImpactSelection("full", tuple(changed), (), ("forced_full",), ())
+    else:
+        graph = build_import_graph(repo_root)
+        return select_tests(repo_root, base, graph.direct,
+                           unresolved=graph.unresolved)
+
+
+def _cmd_test_impact(repo_root: Path, base: str, *, full: bool = False,
+                     run: bool = False, as_json: bool = False) -> int:
+    from henke.import_graph import build_import_graph
+    from henke.test_impact import (
+        GitDiscoveryError, ImpactSelection, build_unittest_command, select_tests,
+    )
+    try:
+        sel = _select_impact(repo_root, base, full, build_import_graph,
+                             ImpactSelection, select_tests)
+    except GitDiscoveryError as exc:
+        print(f"ERRO: descoberta Git falhou: {exc}", file=sys.stderr)
+        return 2
+
+    _print_test_impact(sel, as_json)
 
     if not run:
         return 0
@@ -154,6 +181,60 @@ def _cmd_watch(repo_root: Path, *, quiet: bool = False,
     return WatchController(cfg).run_foreground()
 
 
+def _clean_restore(repo_root, restore, execute, restore_batch) -> int:
+    if not execute:
+        print("ERRO: --restore exige --execute.", file=sys.stderr)
+        return 2
+    n = restore_batch(repo_root, restore)
+    if n == 0:
+        # DS-2: "0 restaurados" não é sucesso — todos os itens foram
+        # pulados (não-verificados, destino ocupado ou fora da raiz).
+        print(f"[FALHA] 0 item(ns) restaurado(s) do batch {restore} "
+              "(veja clean_log.jsonl).", file=sys.stderr)
+        return 1
+    print(f"[OK] {n} item(ns) restaurado(s) do batch {restore}.")
+    return 0
+
+
+def _clean_purge(repo_root, execute, confirm_batch, purge_expired_batch) -> int:
+    if not execute or not confirm_batch:
+        print("ERRO: --purge-expired exige --execute e --confirm-batch <id>.",
+              file=sys.stderr)
+        return 2
+    try:
+        n = purge_expired_batch(repo_root, confirm_batch,
+                                now=datetime.now(timezone.utc))
+    except ValueError as exc:
+        print(f"ERRO: {exc}", file=sys.stderr)
+        return 2
+    print(f"[OK] batch {confirm_batch} purgado ({n}).")
+    return 0
+
+
+def _clean_plan_payload(candidates, leftovers, execute) -> dict:
+    return {
+        "candidates": [
+            {"source": str(c.source), "kind": c.kind, "size_bytes": c.size_bytes}
+            for c in candidates
+        ],
+        "staging_leftovers": [str(p) for p in leftovers],
+        "dry_run": not execute,
+    }
+
+
+def _print_clean_plan(candidates, leftovers, execute, as_json) -> None:
+    if as_json:
+        print(json.dumps(_clean_plan_payload(candidates, leftovers, execute),
+                         ensure_ascii=False, indent=2))
+    else:
+        for c in candidates:
+            print(f"  [{c.kind}] {c.source} ({c.size_bytes} bytes)")
+        for p in leftovers:
+            print(f"  [staging-leftover] {p}")
+        print(f"{len(candidates)} candidato(s); "
+              f"{'EXECUTANDO quarentena' if execute else 'dry-run (use --execute para mover)'}")
+
+
 def _cmd_clean(repo_root: Path, *, execute: bool = False,
                restore: str | None = None, purge_expired: bool = False,
                confirm_batch: str | None = None, as_json: bool = False) -> int:
@@ -162,49 +243,12 @@ def _cmd_clean(repo_root: Path, *, execute: bool = False,
         staging_leftovers,
     )
     if restore is not None:
-        if not execute:
-            print("ERRO: --restore exige --execute.", file=sys.stderr)
-            return 2
-        n = restore_batch(repo_root, restore)
-        if n == 0:
-            # DS-2: "0 restaurados" não é sucesso — todos os itens foram
-            # pulados (não-verificados, destino ocupado ou fora da raiz).
-            print(f"[FALHA] 0 item(ns) restaurado(s) do batch {restore} "
-                  "(veja clean_log.jsonl).", file=sys.stderr)
-            return 1
-        print(f"[OK] {n} item(ns) restaurado(s) do batch {restore}.")
-        return 0
+        return _clean_restore(repo_root, restore, execute, restore_batch)
     if purge_expired:
-        if not execute or not confirm_batch:
-            print("ERRO: --purge-expired exige --execute e --confirm-batch <id>.",
-                  file=sys.stderr)
-            return 2
-        try:
-            n = purge_expired_batch(repo_root, confirm_batch,
-                                    now=datetime.now(timezone.utc))
-        except ValueError as exc:
-            print(f"ERRO: {exc}", file=sys.stderr)
-            return 2
-        print(f"[OK] batch {confirm_batch} purgado ({n}).")
-        return 0
+        return _clean_purge(repo_root, execute, confirm_batch, purge_expired_batch)
     candidates = plan_clean(repo_root)
     leftovers = staging_leftovers(repo_root)
-    if as_json:
-        print(json.dumps({
-            "candidates": [
-                {"source": str(c.source), "kind": c.kind, "size_bytes": c.size_bytes}
-                for c in candidates
-            ],
-            "staging_leftovers": [str(p) for p in leftovers],
-            "dry_run": not execute,
-        }, ensure_ascii=False, indent=2))
-    else:
-        for c in candidates:
-            print(f"  [{c.kind}] {c.source} ({c.size_bytes} bytes)")
-        for p in leftovers:
-            print(f"  [staging-leftover] {p}")
-        print(f"{len(candidates)} candidato(s); "
-              f"{'EXECUTANDO quarentena' if execute else 'dry-run (use --execute para mover)'}")
+    _print_clean_plan(candidates, leftovers, execute, as_json)
     if not execute:
         return 0
     if not candidates:

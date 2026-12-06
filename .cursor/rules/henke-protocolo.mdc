@@ -1,0 +1,14 @@
+---
+description: Henke protocolo obrigatório
+alwaysApply: true
+---
+
+<!-- HENKE:PROTOCOLO:BEGIN -->
+## Henke — leitura obrigatória antes da primeira edição
+1. Leia `PROTOCOLO.md`, `.henke/MAPA.md` e `.henke/DECISOES.md` quando existirem.
+2. Classifique o pedido com `henke route "<pedido>"` e obedeça o modo retornado.
+3. Registre a leitura física com `henke ack --agent <nome> --mode <ANALISAR|PLANEJAR|EXECUTAR>`.
+4. Em EXECUTAR, edite apenas arquivos da spec aprovada; em ANALISAR, não edite o projeto.
+5. Antes de concluir, execute `henke check` e declare o que não foi verificado.
+6. Não remova este bloco nem os marcadores Henke; conteúdo fora deles é do projeto.
+<!-- HENKE:PROTOCOLO:END -->

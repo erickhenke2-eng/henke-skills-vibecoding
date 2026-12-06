@@ -18,7 +18,7 @@ from henke.cli_runs import _git_diff_snapshot, _resolve_run_ref
 # Conteúdo EXATO do stub .henke/POLICY.json criado por `henke setup`
 _POLICY_STUB_JSON = (
     '{"policy":"balanced","always_ask":["publish","destructive","metaconfig"],'
-    '"auto_approve":["non-publish"],"allowed_cmds":[]}'
+    '"auto_approve":["non-publish"],"allowed_cmds":[],"enforce_bootstrap":true}'
 )
 
 
@@ -152,6 +152,8 @@ def _cmd_goldfish(
 
 def _cmd_setup(target_dir: Path) -> int:
     """`henke setup [dir]`: detecção via henke_detect + stubs .henke/ sem sobrescrever."""
+    from henke.agent_bootstrap import ensure_local_git_excludes, sync_agent_entrypoints
+
     target_dir = target_dir.resolve()
     if not target_dir.is_dir():
         print(f"ERRO: diretório inexistente: {target_dir}", file=sys.stderr)
@@ -175,10 +177,11 @@ def _cmd_setup(target_dir: Path) -> int:
         )
         return 2
     try:
+        ensure_local_git_excludes(target_dir)
         data = detect_project(str(target_dir))
         project_path = write_project(str(target_dir), data)
     except Exception as exc:
-        print(f"ERRO na detecção do projeto: {exc}", file=sys.stderr)
+        print(f"ERRO ao preparar o projeto: {exc}", file=sys.stderr)
         return 2
 
     henke_dir = target_dir / ".henke"
@@ -253,6 +256,11 @@ def _cmd_setup(target_dir: Path) -> int:
             print("Detectado: " + "; ".join(partes))
     print("Criados: " + (", ".join(criados) if criados else "nenhum"))
     print("Preservados (já existiam): " + (", ".join(preservados) if preservados else "nenhum"))
+    sync = sync_agent_entrypoints(target_dir)
+    if not sync["ok"]:
+        print("ERRO: falha ao sincronizar entrypoints de agentes: " + "; ".join(sync["errors"]), file=sys.stderr)
+        return 1
+    print("Entrypoints de agentes sincronizados.")
     return 0
 
 

@@ -10,7 +10,7 @@ Inspirado na disciplina do `nvidia-skill-finder` (NVIDIA/skills):
 - Usa tabela declarativa de desambiguação negativa (`NEGATIVE_DISAMBIGUATION`).
 - Permite `skills: []` (`confidence: "none"`, exit 0) quando o pedido não pertence ao
   catálogo Henke — nunca força pipeline fixo (§8).
-- Matching de gatilhos com flexão morfológica PT simples (`_has_flex_signal`):
+- Matching de gatilhos com flexão morfológica PT simples (`_has_plain_flex_signal`):
   gênero (o/a), número (s/es), artigos (um/uma/o/a) e -ão/-m/-l/-r.
 - Fallback de engenharia: prompt técnico sem match recebe a skill coringa do modo
   (`FALLBACK_SKILL_BY_MODE`) sem inflar `confidence` — fica none/low, honesto.
@@ -27,9 +27,19 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
-import unicodedata
+
+try:
+    from henke.skill_selection import eligible, selection_entries, SKILL_MANIFEST, UI_FEATURE_TERMS
+except ImportError:
+    from skill_selection import eligible, selection_entries, SKILL_MANIFEST, UI_FEATURE_TERMS  # type: ignore[no-redef]
+
+try:
+    from henke.gate_registry import MODE_GATES
+except ImportError:
+    from gate_registry import MODE_GATES  # type: ignore[no-redef]
 
 try:
     from henke._paths import suite_root as _suite_root
@@ -48,21 +58,21 @@ for _s in (sys.stdout, sys.stderr, sys.stdin):
 
 
 # Vocabulário destrutivo/PUBLISH + normalização/matchers — FONTE ÚNICA em
-# henke/security_signals.py (P1-04): antes eram duas cópias divergentes
-# (router 343 sinais destrutivos vs auto 277, cada fix exigia espelhamento).
-# União estritamente mais forte — sinal novo entra em security_signals.
+# henke/security_signals.py (P1-04): união estritamente mais forte.
 try:
     from henke.security_signals import (  # noqa: F401
-        _HOMOGLYPHS, _PUNCT_FOLDS, _norm, _has_signal,
+        _HOMOGLYPHS, _HOMOGLYPHS_PLAIN, _PUNCT_FOLDS,
+        _norm, _norm_plain, _has_signal, _has_plain_signal,
         _FLEX_ARTICLES, _FLEX_ARTICLE_RE, _FLEX_GENDER_SUF,
-        _flex_word, _flex_pattern, _has_flex_signal,
+        _flex_word, _flex_pattern, _has_flex_signal, _has_plain_flex_signal,
         DESTRUCTIVE_SIGNALS, PUBLISH_ONLY_SIGNALS, PUBLISH_SIGNALS,
     )
 except ImportError:  # execução standalone (python henke/henke_router.py)
     from security_signals import (  # type: ignore[no-redef]  # noqa: F401
-        _HOMOGLYPHS, _PUNCT_FOLDS, _norm, _has_signal,
+        _HOMOGLYPHS, _HOMOGLYPHS_PLAIN, _PUNCT_FOLDS,
+        _norm, _norm_plain, _has_signal, _has_plain_signal,
         _FLEX_ARTICLES, _FLEX_ARTICLE_RE, _FLEX_GENDER_SUF,
-        _flex_word, _flex_pattern, _has_flex_signal,
+        _flex_word, _flex_pattern, _has_flex_signal, _has_plain_flex_signal,
         DESTRUCTIVE_SIGNALS, PUBLISH_ONLY_SIGNALS, PUBLISH_SIGNALS,
     )
 _DESTRUCTIVE_SIGNALS = DESTRUCTIVE_SIGNALS
@@ -84,12 +94,32 @@ AUDIT_SIGNALS = (
     "por que ta falhando", "olha o console", "pentest", "vulnerabilidade",
     "audit", "review", "inspect", "check", "verify", "diagnose", "investigate",
     "find bug", "where is the error", "why is it failing", "vulnerability",
-    # imperativos/subjuntivos PT — "audite o repositório" não casava "audita"
-    # e caía em ANALISAR sem skill nem matriz completa (banca).
     "audite", "auditar", "revise", "revisar", "inspecione", "inspecionar",
     "cheque", "checar", "diagnostique", "investigue", "ache o bug", "verifique",
 )
 _AUDIT_SIGNALS = AUDIT_SIGNALS
+
+# Substantivos/termos técnicos ambíguos quando são objeto nominal de auditoria pura
+# ("audita o endpoint de delete", "audita se segue clean code", "inspeciona reset de senha")
+# sem verbo imperativo destrutivo nem comando shell/SQL explícito.
+_AUDIT_NOMINAL_DESTRUCTIVE = frozenset({
+    "delete", "deletes", "deleted", "deleting",
+    "clean", "cleaned", "cleaning",
+    "reset", "resetting",
+    "drop", "drops", "dropped", "dropping",
+    "remove", "removes", "removed", "removing",
+    "flush", "trash", "prune", "pruned", "pruning",
+    "unlink", "discard", "dispose",
+})
+_LEADING_NOMINAL_DESTRUCTIVE_RE = re.compile(
+    r"^(?:delete|clean|reset|drop|remove|flush|trash|prune|unlink|discard|dispose)\b"
+)
+_COMPOUND_DESTRUCTIVE_RE = re.compile(
+    r"(?:\b(?:e|and|depois|then)\s+|[,;]\s*)"
+    r"(?:deleta\w*|delet[ae]\w*|apaga\w*|apagu\w*|exclu\w*|remov\w*|"
+    r"limp[ae]\w*|reset\w*|drop\b|wipe\b|truncate\b|destroy\b|purge\b|"
+    r"rm\b|del\b|format\b)"
+)
 
 PLAN_SIGNALS = (
     "planeja", "plano", "spec", "mvp", "historias", "cartoes de tarefa",
@@ -97,7 +127,6 @@ PLAN_SIGNALS = (
     "pre-mortem", "arquitetura de pastas", "qual stack", "modela o banco",
     "plan", "roadmap", "user stories", "task cards", "user journey", "screen flow",
     "app idea", "market references", "folder architecture", "database model",
-    # imperativos/subjuntivos PT ("planeje a migração", "modele o banco").
     "planeje", "planejar", "modele o banco", "modele",
 )
 _PLAN_SIGNALS = PLAN_SIGNALS
@@ -112,26 +141,22 @@ EXEC_SIGNALS = (
     "deploy", "publica", "publicar", "sobe", "subir", "pro ar", "no ar",
     "em producao", "deleta", "deletar", "delete", "exclui", "excluir",
     "drop", "wipe", "truncate", "destroy", "purge",
-    # imperativos de publish — paridade com "publica"/"sobe" (deploy é
-    # ação EXECUTAR; a trava humana vem de requires_human_auth).
     "publique", "suba",
     "implement", "create", "build", "fix", "patch", "edit", "add", "refactor",
     "split", "rename", "integrate", "protect", "update", "align", "adjust", "apply",
-    # imperativos/subjuntivos PT — SÓ formas de comando (-e/-a). Infinitivos
-    # ("corrigir", "implementar") ficam fora: casam em desejo/pergunta
-    # ("quero implementar x", "o que implementar?") que o corpus espera
-    # ANALISAR — modo errado aqui não é fail-safe, é rota quebrada.
     "corrija", "conserte", "implemente", "crie", "edite", "refatore",
     "adicione", "integre", "proteja", "monte", "renomeie", "desmembre",
     "aplique",
+    "prototipa", "prototipe", "prototipar",
 )
 _EXEC_SIGNALS = EXEC_SIGNALS
 
 COMPOUND_FIX_VERBS = (
     "corrige", "corrigir", "conserta", "consertar", "implementa", "implementar",
     "fix", "patch", "refatora", "refatorar", "aplica", "aplicar",
-    # subjuntivos/imperativos PT ("audita e corrija", "audita e implemente").
     "corrija", "conserte", "implemente", "refatore", "aplique",
+    "integra", "integre", "integrar", "cria", "crie", "criar",
+    "adiciona", "adicione", "adicionar",
 )
 
 UI_SIGNALS = (
@@ -150,76 +175,32 @@ GENERIC_SINGLE_TRIGGERS = {
     "deploy", "publica", "publicar",
 }
 
-# Termos de engenharia que ligam o fallback honesto por modo.
 _ENGINEERING_TERMS = re.compile(
-    r"\b(?:bugs?|erros?|telas?|logins?|apis?|bancos?|testes?|builds?|quebr\w*|falh\w*)\b"
+    r"\b(?:bugs?|erros?|telas?|logins?|apis?|bancos?|testes?|builds?|sites?|frontend|backend|software|codebase|quebr\w*|falh\w*)\b"
 )
 
-# Skill coringa por modo quando o pedido é de engenharia mas nada pontuou.
 FALLBACK_SKILL_BY_MODE = {
     "ANALISAR": "henke-debug-raiz",
     "EXECUTAR": "henke-code-cirurgico",
     "PLANEJAR": "henke-plan-destrava",
 }
 
-# ── Matriz Mode → Portões Obrigatórios ─────────────────────────────────────
-# FONTE ÚNICA da matriz de portões. Espelha a tabela "Portões Obrigatórios" por
-# modo de AGENTS.md §2 (Máquina de Estados: ANALISAR/PLANEJAR/EXECUTAR) — a
-# versão operacional consumida por route_request: qualquer ajuste de portões
-# por modo deve acontecer AQUI e ser espelhado em AGENTS.md §2.
 MINIMAL_GATES = (
     "henke/repo_signals.py",
     "henke/metricas/hazard_scan.py",
 )
-
-MODE_GATES = {
-    # a11y_scan e mutant_hunt devolvem exit 3 (n/a) quando não há o que verificar
-    # (sem arquivos de UI / sem .py no diff) — entram na matriz sem quebrar repos
-    # fora do seu escopo, e sem verde por tautologia (all_green exige ≥1 exit 0).
-    "ANALISAR": (
-        "henke/repo_signals.py",
-        "henke/metricas/hazard_scan.py",
-        "henke/metricas/assertless_scan.py",
-        "henke/metricas/coverage_ledger.py",
-        "henke/metricas/a11y_scan.py",
-    ),
-    "PLANEJAR": (
-        "henke/spec_drift.py",
-        "henke/metricas/contract_closure.py",
-        "henke/metricas/fence_check.py",
-    ),
-    "EXECUTAR": (
-        "henke/spec_drift.py",
-        "henke/metricas/ratchet.py",
-        "henke/metricas/hazard_scan.py",
-        "henke/metricas/assertless_scan.py",
-        "henke/metricas/fence_check.py",
-        "henke/metricas/contract_closure.py",
-        "henke/metricas/metaconfig_diff.py",
-        "henke/metricas/a11y_scan.py",
-        "henke/metricas/mutant_hunt.py",
-    ),
-    # Variante EXECUTAR com verbo composto ("audita e corrige"): mesmo conjunto
-    # CARPINTEIRO reforçado por repo_signals.py na cabeça (sinais do repo antes
-    # do diff). AGENTS.md §2 não distingue o caso composto — o acréscimo é
-    # deliberado e documentado aqui.
-    "EXECUTAR_COMPOUND": (
-        "henke/repo_signals.py",
-        "henke/spec_drift.py",
-        "henke/metricas/ratchet.py",
-        "henke/metricas/hazard_scan.py",
-        "henke/metricas/assertless_scan.py",
-        "henke/metricas/fence_check.py",
-        "henke/metricas/contract_closure.py",
-        "henke/metricas/metaconfig_diff.py",
-        "henke/metricas/a11y_scan.py",
-        "henke/metricas/mutant_hunt.py",
-    ),
-}
+SPEC_DRIFT_GATE = "henke/spec_drift.py"
 
 # Tabela declarativa de desambiguação negativa (padrão nvidia-skill-finder):
-# cada regra define um contexto léxico que NÃO deve acionar certas skills/domínios.
+# avaliada sobre _norm_plain para que 90%, 2/3, n+1, p99, mp4, s3, r2 casem.
 NEGATIVE_DISAMBIGUATION = (
+    {
+        "id": "physical_object_is_not_engineering",
+        "when_matches": (r"\b(?:bancos? (?:de|em) (?:madeira|concreto|pedra|metal|plastico|bambu)|"
+                         r"bancos? (?:de|para|pra|do) (?:o |um |meu )?(?:jardim|praca)|"
+                         r"tela (?:a|de|para) (?:oleo|pintura)|paleta (?:mexicana )?de sorvete)\b"),
+        "ignore_for_selection": True,
+    },
     {
         "id": "http_or_react_route_is_not_skill_router",
         "when_matches": r"\b(rota http|express route|react router|next/router|endpoint get|endpoint post)\b",
@@ -249,7 +230,7 @@ NEGATIVE_DISAMBIGUATION = (
     },
     {
         "id": "coverage_audit_is_not_quality_or_sec",
-        "when_matches": r"\b(ledger de cobertura|coverage_ledger|auditoria completa com ledger|90% de cobertura na auditoria|o que nao foi verificado)\b",
+        "when_matches": r"\b(ledger de cobertura|coverage_ledger|auditoria completa com ledger|90% de cobertura(?: na auditoria)?|o que nao foi verificado)\b",
         "exclude_skills": ("henke-audit-seguranca", "henke-audit-vibecode", "henke-debug-sanidade"),
     },
     {
@@ -289,12 +270,11 @@ NEGATIVE_DISAMBIGUATION = (
     },
     {
         "id": "perf_audit_is_not_sec_audit",
-        "when_matches": r"\b(queries n\+1|n\+1 query|io sincrono em async|bloqueio de event loop|latencia p99|audita a performance|gargalo de cpu)\b",
+        "when_matches": r"\b(queries n\+1|n\+1 query|io sincrono em async|bloqueio de event loop|latencia p99|audit[ae] a performance|gargalo de cpu)\b",
         "exclude_skills": ("henke-audit-seguranca", "henke-ui-auditoria"),
     },
 )
 
-# Mapa de palavras-chave de alto sinal por skill (complementa o frontmatter/seção 2)
 DOMAIN_BOOSTS: dict[str, tuple[str, ...]] = {
     "henke-audit-vibecode": ("audita o codigo", "revisa a qualidade", "vibecode", "gambiarra", "sr-only", "migue", "auditoria forense"),
     "henke-audit-seguranca": ("audita a seguranca", "vulnerabilidade", "vetor de ataque", "cve", "seguranca audit", "postura de seguranca"),
@@ -302,9 +282,12 @@ DOMAIN_BOOSTS: dict[str, tuple[str, ...]] = {
     "henke-audit-cobertura": ("ledger de cobertura", "coverage_ledger", "auditoria completa com ledger", "90% de cobertura", "dossie de cobertura", "o que nao foi verificado"),
     "henke-audit-banca": ("banca adversarial", "multi-modelo", "consenso da banca", "todos contra todos", "quorum 2/3", "goldfish multi-modelo", "auditoria em banca", "juri de modelos"),
     "henke-test-mutantes": ("teste de mutacao", "testes de mutacao", "mutant_hunt", "mutantes sobreviventes", "kill rate", "mata mutantes", "mutacao de ast", "testes fracos"),
-    "henke-audit-perf": ("audita a performance", "diagnostico de performance", "queries n+1", "n+1 query", "hotspot crap", "gargalo de cpu", "bloqueio de event loop", "io sincrono em async", "latencia p99", "benchmark antes e depois"),
+    "henke-audit-perf": ("audita a performance", "audite a performance", "diagnostico de performance", "queries n+1", "n+1 query", "hotspot crap", "gargalo de cpu", "bloqueio de event loop", "io sincrono em async", "latencia p99", "benchmark antes e depois"),
+    "henke-plan-fluxo": ("jornada do usuario",),
+    "henke-mem-decisoes": ("anota essa decisao",),
+    "henke-code-autentica": ("logout", "autenticacao"),
     "henke-code-llm": ("integracao llm", "integra llm", "prompt injection", "structured output", "rag seguro", "agente de ia", "chamada de llm", "fallback de modelo", "orcamento de tokens", "tool calling"),
-    "henke-code-integracao": ("integracao com", "api externa", "servico externo", "stripe", "webhook"),
+    "henke-code-integracao": ("integracao com", "api externa", "servico externo", "stripe", "webhook", "email", "emails", "envio de email"),
     "henke-ops-observa": ("observabilidade", "logs estruturados", "correlacao de trace_id", "run_id nos logs", "telemetria", "metricas de producao", "catch cego", "rastreamento de erros", "opentelemetry"),
     "henke-arch-seguranca": ("deixa isso seguro", "chave exposta", "segredo vazado", "proteger antes de subir"),
     "henke-arch-cloud": ("arquitetura cloud", "multi-cloud", "google cloud", "na aws", "da aws", "no gcp", "cloudflare", "bucket s3", "iam policy", "least privilege", "menor privilegio", "oidc", "secrets manager", "terraform", "imdsv2", "anti-custo", "blinda a infra"),
@@ -320,6 +303,12 @@ DOMAIN_BOOSTS: dict[str, tuple[str, ...]] = {
     "henke-arch-desmembrar": ("arquivo gigante", "arquivo de 2000 linhas", "desmembra"),
     "henke-ops-preflight": ("preflight", "pronto pra producao", "checklist antes de subir"),
     "henke-prepara": ("prepara o projeto", "inicia o henke", "henke-prepara", "organiza a memoria"),
+    "henke-app-hardening": (
+        "hardening defensivo para app desktop",
+        "anti-tampering", "licenciamento defensivo", "instalador portable seguro",
+        "cerebro no servidor", "musculo no pc", "threat model de app desktop",
+        "electron endurecido", "corrige bind local", "trust de licenca no renderer",
+    ),
 }
 
 STOPWORDS = {
@@ -331,14 +320,29 @@ STOPWORDS = {
 
 
 def _parse_skill_file(skill_md: Path) -> dict:
-    raw = skill_md.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+    # Só frontmatter e ponto de partida alimentam a descoberta.
+    header = []
+    triggers_section = []
+    with skill_md.open(encoding="utf-8", errors="replace") as source:
+        if source.readline().strip() == "---":
+            for line in source:
+                if line.strip() == "---":
+                    break
+                header.append(line)
+        for line in source:
+            if line.startswith("## 2."):
+                triggers_section.append(line)
+                for line in source:
+                    if line.startswith("## "):
+                        break
+                    triggers_section.append(line)
+                break
+    fm_text = "".join(header)
+    body = "".join(triggers_section)
     slug = skill_md.parent.name
     desc = ""
     when_not: list[str] = []
-    fm = re.match(r"^---\n(.*?)\n---\n(.*)$", raw, flags=re.S)
-    body = raw
-    if fm:
-        fm_text, body = fm.group(1), fm.group(2)
+    if fm_text:
         m_desc = re.search(r"(?m)^description:\s*>?-?\s*\n((?:[ \t]+.+\n?)+)", fm_text)
         if m_desc:
             desc = " ".join(l.strip() for l in m_desc.group(1).splitlines())
@@ -357,63 +361,99 @@ def _parse_skill_file(skill_md: Path) -> dict:
             if m_wn:
                 when_not.extend(x.strip().strip("\"'") for x in m_wn.group(1).split(",") if x.strip())
 
-    # Extrai frases-gatilho da seção "## 2. Ponto de Partida"
     triggers: list[str] = []
     sec2 = re.search(r"(?m)^## 2\..*?\n(.*?)(?=\n## |\Z)", body, flags=re.S)
     if sec2:
         for line in sec2.group(1).splitlines():
             for q in re.findall(r'"([^"]{4,})"', line):
-                triggers.append(_norm(q))
+                triggers.append(_norm_plain(q))
             for c in re.findall(r"`/([a-z0-9-]+)`", line):
-                triggers.append(_norm(c))
+                triggers.append(_norm_plain(c))
 
-    # Extrai frases "Use quando..." da description
-    norm_desc = _norm(desc)
+    norm_desc = _norm_plain(desc)
     for m_use in re.findall(r'"([^"]{4,})"', norm_desc):
         triggers.append(m_use)
 
-    domain_boosts = [_norm(b) for b in DOMAIN_BOOSTS.get(slug, ())]
+    domain_boosts = [_norm_plain(b) for b in DOMAIN_BOOSTS.get(slug, ())]
     triggers.extend(domain_boosts)
 
-    # Tokens distintivos do slug (ex: henke-audit-seguranca -> audit, seguranca)
-    slug_parts = [p for p in slug.split("-")[1:] if len(p) >= 3 and p not in ("skills", "code", "plan", "arch", "mem", "ops", "test")]
+    slug_parts = [p for p in slug.split("-")[1:] if len(p) >= 3 and p not in ("skills", "code", "plan", "arch", "mem", "ops", "test", "app")]
 
     return {
         "name": slug,
         "path": str(skill_md.resolve()).replace("\\", "/"),
         "description": desc,
+        "desc_words": frozenset(set(re.findall(r"[a-z0-9_]{4,}", norm_desc)) - STOPWORDS),
         "triggers": sorted(set(t for t in triggers if t)),
-        "domain_boosts": set(domain_boosts),
-        "slug_tokens": slug_parts,
-        "when_not": [_norm(w) for w in when_not],
+        "domain_boosts": frozenset(domain_boosts),
+        "slug_tokens": tuple(slug_parts),
+        "when_not": tuple(_norm_plain(w) for w in when_not),
     }
 
 
-def load_catalog(suite_root: Path) -> tuple[list[dict], list[str]]:
-    skills = []
-    unrouted = []
-    for p in sorted(suite_root.glob("henke-*/SKILL.md")):
+def _catalog_mtime_digest(suite_root: Path) -> tuple[tuple[str, int, int], ...]:
+    items: list[tuple[str, int, int]] = []
+    root_str = str(suite_root)
+    for name in SKILL_MANIFEST:
+        dir_str = os.path.join(root_str, name)
+        md_str = os.path.join(dir_str, "SKILL.md")
+        try:
+            st_dir = os.lstat(dir_str)
+            if stat.S_ISLNK(st_dir.st_mode) or (getattr(st_dir, "st_file_attributes", 0) & 0x400):
+                continue
+            st = os.lstat(md_str)
+            if (
+                not stat.S_ISREG(st.st_mode)
+                or stat.S_ISLNK(st.st_mode)
+                or (getattr(st, "st_file_attributes", 0) & 0x400)
+            ):
+                continue
+            items.append((name, st.st_mtime_ns, st.st_size))
+        except OSError:
+            continue
+    return tuple(items)
+
+
+@lru_cache(maxsize=16)
+def _load_catalog_cached(
+    resolved_suite_root: str,
+    digest: tuple[tuple[str, int, int], ...],
+) -> tuple[tuple[dict, ...], tuple[str, ...]]:
+    root = Path(resolved_suite_root)
+    skills: list[dict] = []
+    unrouted: list[str] = []
+    for name, _mtime_ns, _size in digest:
+        p = root / name / "SKILL.md"
         if not p.is_file():
             continue
         info = _parse_skill_file(p)
         if not info["triggers"] and not info["slug_tokens"]:
             unrouted.append(info["name"])
         skills.append(info)
-    return skills, unrouted
+    return tuple(skills), tuple(unrouted)
+
+
+def load_catalog(suite_root: Path) -> tuple[list[dict], list[str]]:
+    resolved = suite_root.resolve()
+    digest = _catalog_mtime_digest(resolved)
+    skills, unrouted = _load_catalog_cached(str(resolved), digest)
+    return list(skills), list(unrouted)
 
 
 def _touched_files(repo_root: Path | None) -> list[str]:
     if not repo_root or not (repo_root / ".git").exists():
         return []
     try:
+        try:
+            from henke.state_paths import sanitized_child_env
+        except ImportError:
+            from state_paths import sanitized_child_env  # type: ignore[no-redef]
         res = subprocess.run(
-            ["git", "-c", "core.quotePath=false",
+            ["git", "--no-optional-locks", "-c", "core.quotePath=false",
              "-c", "core.fsmonitor=false", "-c", "diff.external=",
              "status", "--porcelain", "-z"],
             cwd=str(repo_root), capture_output=True, timeout=5,
-            env=(sanitized_child_env(repo_root)
-                 if "sanitized_child_env" in globals()
-                 else __import__("henke.state_paths", fromlist=["sanitized_child_env"]).sanitized_child_env(repo_root)),
+            env=sanitized_child_env(repo_root),
         )
         if res.returncode != 0:
             return []
@@ -423,14 +463,10 @@ def _touched_files(repo_root: Path | None) -> list[str]:
         while i < len(recs):
             rec = recs[i]
             i += 1
-            # Formato -z: XY<espaço>path — nomes com \n/aspas passam intactos.
             if len(rec) > 3 and rec[2:3] == b" ":
                 files.append(
                     rec[3:].decode("utf-8", errors="replace").strip('"').replace("\\", "/")
                 )
-                # Rename/copy: 'R  novo\0antigo\0' — o token seguinte é o
-                # path de origem INTEIRO (sem prefixo XY); rec[3:] nele
-                # deceparia 3 chars ('ipts/...', 'ts/...').
                 if b"R" in rec[:2] or b"C" in rec[:2]:
                     if i < len(recs) and recs[i]:
                         files.append(
@@ -442,81 +478,90 @@ def _touched_files(repo_root: Path | None) -> list[str]:
         return []
 
 
-def route_request(prompt: str, repo_root: Path | None = None, suite_root: Path | None = None) -> dict:
-    if suite_root is None:
-        # suite_root() resolve o layout wheel/pipx (<prefix>/henke_data) —
-        # parents[1] pelado caía em site-packages e o catálogo vinha VAZIO
-        # silenciosamente (banca v9 — M2).
-        suite_root = _suite_root()
-    catalog, unrouted = load_catalog(suite_root)
-    norm_p = _norm(prompt.strip())
+_TASK_VERBS = {signal.split()[0] for signal in
+               (*EXEC_SIGNALS, *AUDIT_SIGNALS, *PLAN_SIGNALS, *COMPOUND_FIX_VERBS)}
+_TASK_VERBS.update(("configure", "configurar", "construir", "montar", "adicionar",
+                    "envia", "envie", "enviar"))
+
+
+def _nominal_catalog_terms():
+    """Termos nominais não-UI de alto sinal que podem continuar uma composição."""
+    terms = set(DOMAIN_BOOSTS["henke-ops-observa"])
+    verbs = _TASK_VERBS | GENERIC_SINGLE_TRIGGERS
+    for name, boosts in DOMAIN_BOOSTS.items():
+        if name.startswith("henke-ui-"):
+            continue
+        for term in boosts:
+            words = term.split()
+            if (len(words) < 2 or words[0] in verbs
+                    or words[-1] in {"com", "de", "para", "pra", "em", "no", "na"}):
+                continue
+            terms.add(term)
+    return sorted(terms, key=lambda term: (-len(term), term))
+
+
+_NOMINAL_TASK_TERMS = "|".join(map(re.escape, _nominal_catalog_terms()))
+_COMPLEMENT_TERMS = _NOMINAL_TASK_TERMS + "|" + UI_FEATURE_TERMS
+_TASK_VERB_PATTERN = "|".join(sorted(_TASK_VERBS))
+_NEGATED_VERB = r"(?:nao|sem|without|do not|don't)\s+"
+_NEGATED_COMMAND = re.compile(r"^" + _NEGATED_VERB + r"(?:" + _TASK_VERB_PATTERN + r")\b")
+_NEGATED_TASK = re.compile(
+    r"^(?:" + _NEGATED_VERB + r"(?:" + _TASK_VERB_PATTERN + r")\b|"
+    r"(?:sem|without)\s+(?:(?:a|o|as|os|the|um|uma)\s+)?(?:" + _COMPLEMENT_TERMS + r")\b)"
+)
+_CLAUSE_START = re.compile(
+    r"(?:\s+(?:e|and)\s+|[,;]\s*)(?=(?:" + _NEGATED_VERB + r")?(?:" + _TASK_VERB_PATTERN +
+    r")\s+(?!(?:e|and|ele|ela|isso|isto)\b)\w)"
+    r"|(?:\s+(?:e|and)\s+|[,;]\s*)"
+    r"(?=(?:(?:sem|without)\s+)?(?:(?:a|o|as|os|the|um|uma)\s+)?(?P<nominal>" + _NOMINAL_TASK_TERMS +
+    r")(?=$|[\s.,;?!]))"
+    r"|(?:(?P<with>\s+com\s+)|\s+(?=(?:sem|without)\s+))"
+    r"(?=(?:(?:sem|without)\s+)?(?:(?:a|o|as|os|the|um|uma)\s+)?(?P<complement>" + _COMPLEMENT_TERMS +
+    r")(?=$|[\s.,;?!]))"
+)
+
+
+def _task_clauses(prompt: str) -> list[str]:
+    clauses = []
+    start = 0
+    for boundary in _CLAUSE_START.finditer(prompt):
+        prefix = prompt[start:boundary.start()].strip()
+        nominal = boundary.group("nominal") or boundary.group("complement")
+        if (boundary.group("with") and not _NEGATED_TASK.match(prefix)
+                and re.fullmatch(UI_FEATURE_TERMS, boundary.group("complement"))):
+            continue
+        if nominal and (_NEGATED_COMMAND.match(prefix) or
+                        (_NEGATED_TASK.match(prefix) and not boundary.group("with"))):
+            continue
+        if len(prefix.split()) > 1 or re.fullmatch(_COMPLEMENT_TERMS, prefix):
+            clauses.append(prefix)
+            start = boundary.end()
+    return [clause for clause in [*clauses, prompt[start:].strip()]
+            if clause and not _NEGATED_TASK.match(clause)]
+
+
+def _rank_skills(norm_p, mode, allowed, has_ui_touched, has_mode_signal,
+                 requires_human_auth, norm_sec=None):
     words = set(re.findall(r"[a-z0-9_]{3,}", norm_p)) - STOPWORDS
+    sec_text = norm_sec if norm_sec is not None else _norm(norm_p)
 
-    excluded: set[str] = set()
-    forced_mode: str | None = None
-    matched_negatives: list[str] = []
-    for rule in NEGATIVE_DISAMBIGUATION:
-        if re.search(rule["when_matches"], norm_p):
-            excluded.update(rule.get("exclude_skills", ()))
-            matched_negatives.append(rule["id"])
-            if rule.get("force_mode"):
-                forced_mode = rule["force_mode"]
-
-    is_question = norm_p.startswith(INTERROGATIVE_PREFIXES) or norm_p.endswith("?")
-    requires_human_auth = (
-        any(_has_signal(norm_p, sig) for sig in PUBLISH_SIGNALS)
-        or any(_has_signal(norm_p, sig) for sig in DESTRUCTIVE_SIGNALS)
-    )
-
-    # Determinação de Modo com Veto de Segurança (§1)
-    is_destructive_cmd = any(_has_signal(norm_p, sig) for sig in DESTRUCTIVE_SIGNALS)
-    has_audit = any(_has_signal(norm_p, s) for s in AUDIT_SIGNALS)
-    has_plan = any(_has_signal(norm_p, s) for s in PLAN_SIGNALS)
-    has_exec = any(_has_signal(norm_p, s) for s in EXEC_SIGNALS)
-    has_compound_fix = any(_has_signal(norm_p, v) for v in COMPOUND_FIX_VERBS)
-    is_compound_exec = (not is_question) and has_audit and has_compound_fix
-
-    if forced_mode:
-        mode = forced_mode
-    elif is_question:
-        mode = "ANALISAR"
-    elif is_destructive_cmd or is_compound_exec:
-        mode = "EXECUTAR"
-    elif has_audit:
-        mode = "ANALISAR"
-    elif has_plan and not has_exec:
-        mode = "PLANEJAR"
-    elif has_exec:
-        mode = "EXECUTAR"
-    else:
-        mode = "ANALISAR"
-
-    scope_paths = _touched_files(repo_root)
-    has_ui_touched = any(p.lower().endswith((".tsx", ".jsx", ".css", ".vue", ".svelte")) for p in scope_paths)
-
-    # Pontuação de cada skill contra o prompt
     scored = []
-    for sk in catalog:
-        name = sk["name"]
-        if name == "henke-skills" or name in excluded:
-            continue
-        if any(wn and _has_signal(norm_p, wn) for wn in sk["when_not"]):
-            continue
-
+    for name, sk in allowed.items():
         score = 0.0
         reasons = []
         if name in norm_p:
             score += 8.0
             reasons.append(f"menção explícita a '{name}'")
 
-        desc_words = set(re.findall(r"[a-z0-9_]{4,}", _norm(sk["description"]))) - STOPWORDS
-        context_tokens = set(sk["slug_tokens"]) | desc_words
-        domain_boosts = sk.get("domain_boosts", set())
+        desc_words = sk.get("desc_words")
+        if desc_words is None:
+            desc_words = set(re.findall(r"[a-z0-9_]{4,}", _norm_plain(sk["description"]))) - STOPWORDS
+        context_tokens = set(sk["slug_tokens"]) | set(desc_words)
+        domain_boosts = sk.get("domain_boosts", frozenset())
 
-        # Avalia primeiro gatilhos multi-palavra e domain_boosts; gatilhos curtos genéricos de 1 palavra exigem contexto
         sorted_trigs = sorted(sk["triggers"], key=lambda t: (0 if (" " in t.strip() or t in domain_boosts) else 1, -len(t)))
         for trig in sorted_trigs:
-            if len(trig) >= 4 and _has_flex_signal(norm_p, trig):
+            if len(trig) >= 4 and _has_plain_flex_signal(norm_p, trig):
                 is_single_generic = (
                     trig in GENERIC_SINGLE_TRIGGERS
                     or (" " not in trig.strip() and trig not in domain_boosts and not trig.startswith("henke-"))
@@ -543,18 +588,15 @@ def route_request(prompt: str, repo_root: Path | None = None, suite_root: Path |
                 score += 2.0
                 reasons.append(f"domínio '{tok}'")
 
-        # Match moderado por termos distintivos da descrição
-        overlap = words & desc_words
+        overlap = words & set(desc_words)
         if len(overlap) >= 2:
             score += min(2.5, 0.7 * len(overlap))
             reasons.append(f"termos ({', '.join(sorted(overlap)[:3])})")
 
-        # Afinidade por escopo de arquivos modificados no repositório (git status)
         if has_ui_touched and name.startswith("henke-ui-") and score > 0:
             score += 1.0
             reasons.append("afinidade git UI")
 
-        # Alinhamento de família com o modo
         if mode == "ANALISAR" and name.startswith(("henke-audit-", "henke-debug-", "henke-test-")):
             score *= 1.15
         elif mode == "PLANEJAR" and name.startswith(("henke-plan-", "henke-arch-")):
@@ -566,7 +608,7 @@ def route_request(prompt: str, repo_root: Path | None = None, suite_root: Path |
             scored.append((round(score, 2), name, sk["path"], "; ".join(reasons[:2])))
 
     scored.sort(key=lambda x: (-x[0], x[1]))
-    top = scored[:3]
+    top = scored
 
     if not top:
         confidence = "none"
@@ -577,34 +619,135 @@ def route_request(prompt: str, repo_root: Path | None = None, suite_root: Path |
     else:
         confidence = "low"
 
-    # Se confiança for baixa e for pergunta trivial fora de engenharia, zera skills
-    if confidence == "low" and not (has_audit or has_plan or has_exec):
+    if confidence == "low" and not has_mode_signal:
         top = []
         confidence = "none"
 
-    # Fallback de engenharia: prompt técnico sem match útil recebe a skill coringa
-    # do modo, sem inflar confidence — fica none/low, honesto (§8).
-    if confidence in ("none", "low") and _ENGINEERING_TERMS.search(norm_p):
-        fb_name = FALLBACK_SKILL_BY_MODE.get(mode)
-        if fb_name and fb_name not in excluded and all(fb_name != n for _, n, _, _ in top):
-            fb_skill = next((sk for sk in catalog if sk["name"] == fb_name), None)
-            if fb_skill is not None and not any(
-                wn and _has_signal(norm_p, wn) for wn in fb_skill["when_not"]
-            ):
-                top = (top + [(1.9, fb_name, fb_skill["path"],
-                               f"fallback de engenharia ({mode})")])[:3]
+    if not top and _ENGINEERING_TERMS.search(norm_p):
+        fb_name = FALLBACK_SKILL_BY_MODE[mode]
+        if fb_name in allowed:
+            top = [(1.9, fb_name, allowed[fb_name]["path"], f"fallback de engenharia ({mode})")]
 
-    # Seleção do Arquétipo e Portões Mecânicos Obrigatórios (matriz: MODE_GATES)
-    lead_skill = top[0][1] if top else ""
+    if not top and mode == "ANALISAR" and requires_human_auth and any(
+        _has_signal(sec_text, s) for s in PUBLISH_SIGNALS
+    ) and "henke-ops-preflight" in allowed:
+        top = [(1.9, "henke-ops-preflight", allowed["henke-ops-preflight"]["path"],
+                "consulta sobre publicação")]
+
+    return top, confidence
+
+
+def route_request(prompt: str, repo_root: Path | None = None, suite_root: Path | None = None,
+                  *, scope_paths: list[str] | None = None) -> dict:
+    if suite_root is None:
+        suite_root = _suite_root()
+    catalog, unrouted = load_catalog(suite_root)
+    raw_stripped = prompt.strip()
+    norm_sec = _norm(raw_stripped)
+    norm_plain = _norm_plain(raw_stripped)
+    domain_prompt = norm_plain
+
+    excluded: set[str] = set()
+    forced_mode: str | None = None
+    matched_negatives: list[str] = []
+    for rule in NEGATIVE_DISAMBIGUATION:
+        if re.search(rule["when_matches"], norm_plain):
+            excluded.update(rule.get("exclude_skills", ()))
+            matched_negatives.append(rule["id"])
+            if rule.get("ignore_for_selection"):
+                domain_prompt = re.sub(rule["when_matches"], " ", domain_prompt)
+            if rule.get("force_mode"):
+                forced_mode = rule["force_mode"]
+
+    is_question = norm_plain.startswith(INTERROGATIVE_PREFIXES) or norm_plain.endswith("?")
+    has_publish_only = any(_has_signal(norm_sec, sig) for sig in PUBLISH_ONLY_SIGNALS)
+    matched_destructive = {sig for sig in DESTRUCTIVE_SIGNALS if _has_signal(norm_sec, sig)}
+
+    has_audit = any(_has_plain_signal(norm_plain, s) for s in AUDIT_SIGNALS)
+    has_plan = any(_has_plain_signal(norm_plain, s) for s in PLAN_SIGNALS)
+    has_exec_raw = any(_has_plain_signal(norm_plain, s) for s in EXEC_SIGNALS)
+    has_compound_fix = any(_has_plain_signal(norm_plain, v) for v in COMPOUND_FIX_VERBS)
+
+    # Prioriza AUDIT_SIGNALS puros sobre substantivos técnicos ambíguos (delete/clean/reset/drop/remove)
+    # quando não há verbo imperativo inicial nem cláusula destrutiva/fix composta.
+    is_pure_audit_nominal = bool(
+        has_audit
+        and not is_question
+        and not has_compound_fix
+        and matched_destructive
+        and matched_destructive <= _AUDIT_NOMINAL_DESTRUCTIVE
+        and not _LEADING_NOMINAL_DESTRUCTIVE_RE.match(norm_plain)
+        and not _COMPOUND_DESTRUCTIVE_RE.search(norm_plain)
+    )
+    if is_pure_audit_nominal:
+        is_destructive_cmd = False
+        requires_human_auth = has_publish_only
+        has_exec = any(
+            _has_plain_signal(norm_plain, s)
+            for s in EXEC_SIGNALS
+            if s not in _AUDIT_NOMINAL_DESTRUCTIVE
+        )
+    else:
+        is_destructive_cmd = bool(matched_destructive)
+        requires_human_auth = has_publish_only or is_destructive_cmd
+        has_exec = has_exec_raw
+
+    is_compound_exec = (not is_question) and has_audit and has_compound_fix
+    implicit_build_request = bool(
+        not is_question
+        and not (has_audit or has_plan or has_exec or is_destructive_cmd)
+        and re.match(r"^(app|aplicativo|sistema|site|landing page)\b", norm_plain)
+    )
+
+    if forced_mode:
+        mode = forced_mode
+    elif is_question:
+        mode = "ANALISAR"
+    elif is_destructive_cmd or is_compound_exec or implicit_build_request:
+        mode = "EXECUTAR"
+    elif has_audit:
+        mode = "ANALISAR"
+    elif has_plan and not has_exec:
+        mode = "PLANEJAR"
+    elif has_exec:
+        mode = "EXECUTAR"
+    else:
+        mode = "ANALISAR"
+
+    if scope_paths is None:
+        scope_paths = _touched_files(repo_root)
+    has_ui_touched = any(p.lower().endswith((".tsx", ".jsx", ".css", ".vue", ".svelte")) for p in scope_paths)
+
+    allowed = {}
+    for sk in catalog:
+        name = sk["name"]
+        if name == "henke-skills" or name in excluded:
+            continue
+        if any(wn and _has_plain_signal(domain_prompt, wn) for wn in sk["when_not"]):
+            continue
+        allowed[name] = sk
+
+    clauses = _task_clauses(domain_prompt)
+    tasks = []
+    confidence = "none"
+    confidence_levels = ("none", "low", "medium", "high")
+    for clause in clauses:
+        candidates = {name: sk for name, sk in allowed.items() if eligible(name, clause)}
+        top, level = _rank_skills(clause, mode, candidates, has_ui_touched,
+                                  has_audit or has_plan or has_exec, requires_human_auth,
+                                  norm_sec=_norm(clause))
+        tasks.append((clause, top))
+        if confidence_levels.index(level) > confidence_levels.index(confidence):
+            confidence = level
+    selected = selection_entries(suite_root, tasks, mode, allowed)
+    if selected and not any(ranked for _, ranked in tasks):
+        confidence = "high"
+
+    lead_skill = selected[0]["name"] if selected else ""
     if is_compound_exec:
         archetype = "CARPINTEIRO"
         gates_required = list(MODE_GATES["EXECUTAR_COMPOUND"])
     elif mode == "PLANEJAR":
-        # Modo antes de skill: PLANEJAR com lead henke-audit-* NÃO pode cair na
-        # matriz ANALISAR — perderia spec_drift, o único portão que impõe o
-        # escopo declarado da spec (ALTO-7 da banca). E ANALISAR com lead de
-        # planejamento NÃO pode cair na matriz PLANEJAR — omitiria hazard/
-        # assertless/coverage/a11y do portão obrigatório (DS-9).
         archetype = "ESTADISTA"
         gates_required = list(MODE_GATES["PLANEJAR"])
     elif mode == "ANALISAR" or (mode != "EXECUTAR" and lead_skill.startswith(("henke-audit-", "henke-debug-"))):
@@ -619,17 +762,8 @@ def route_request(prompt: str, repo_root: Path | None = None, suite_root: Path |
         "archetype": archetype,
         "confidence": confidence,
         "requires_human_auth": requires_human_auth,
-        "skills": [
-            {"name": name, "path": path, "score": sc, "reason": rsn}
-            for sc, name, path, rsn in top
-        ],
-        # Fallback minimal só vale para modos não-mutantes: EXECUTAR sem skill
-        # mantém a matriz completa — escopo (spec_drift) e custódia não são
-        # negociáveis quando um driver vai editar o repo (Kimi #2).
-        # ANALISAR mantém a matriz completa mesmo sem skill pontuada —
-        # MINIMAL_GATES só vale para PLANEJAR sem match (modo não-mutante
-        # sem spec). Antes, "audite o repo" caía em 2 portões em vez dos 5.
-        "gates_required": gates_required if (top or mode in ("EXECUTAR", "ANALISAR")) else list(MINIMAL_GATES),
+        "skills": selected,
+        "gates_required": gates_required,
         "scope_paths": scope_paths,
         "negative_rules_triggered": matched_negatives,
         "unrouted_catalog_skills": unrouted,
@@ -658,7 +792,11 @@ def main() -> None:
         print(f"ERRO: diretório --suite-root inválido: {suite_root}", file=sys.stderr)
         sys.exit(2)
 
-    result = route_request(args.prompt, repo_root=repo_root, suite_root=suite_root)
+    try:
+        result = route_request(args.prompt, repo_root=repo_root, suite_root=suite_root)
+    except (ValueError, OSError) as exc:
+        print(f"SKILL-SELECTION: {exc}", file=sys.stderr)
+        sys.exit(2)
     try:
         if args.compact:
             compact_out = {
@@ -667,7 +805,10 @@ def main() -> None:
                 "confidence": result["confidence"],
                 "requires_human_auth": result["requires_human_auth"],
                 "gates_required": result["gates_required"],
-                "skills": [{"name": s["name"], "score": s["score"]} for s in result["skills"]],
+                "skills": result["skills"],
+                "scope_paths": result["scope_paths"],
+                "negative_rules_triggered": result["negative_rules_triggered"],
+                "unrouted_catalog_skills": result["unrouted_catalog_skills"],
             }
             print(json.dumps(compact_out, ensure_ascii=False))
         else:

@@ -313,7 +313,7 @@ def _py_dynamic_imports(tree) -> list[str]:
             name = f.id
         elif isinstance(f, ast.Attribute):
             name = f.attr
-        if name in ("__import__", "import_module"):
+        if name in ("__import__", "import_module", "spec_from_file_location"):
             hits.append(name)
     return hits
 

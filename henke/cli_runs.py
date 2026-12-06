@@ -13,6 +13,16 @@ from henke.cli_kernel import (
     _scrub_env,
 )
 from henke.rs_custody import human_approval_of
+from henke.rs_io import _repo_root_for_run
+from henke.state_paths import state_dir
+from henke.winpath import resolve_filesystem_path
+
+
+def _active_runs_dir(repo_root: Path) -> Path:
+    try:
+        return state_dir(resolve_filesystem_path(repo_root)) / "runs"
+    except ValueError:
+        return repo_root / ".henke" / "runs"
 
 
 
@@ -41,8 +51,8 @@ def _cmd_session(args) -> int:
 
 
 def _iter_run_files(repo_root: Path) -> list[Path]:
-    """Lista `.henke/runs/*.json`, excluindo envelopes (`*.envelope.json`, `*.goldfish.json`)."""
-    runs_dir = repo_root / ".henke" / "runs"
+    """Lista `<state_dir>/runs/*.json`, excluindo envelopes (`*.envelope.json`, `*.goldfish.json`)."""
+    runs_dir = _active_runs_dir(repo_root)
     if not runs_dir.is_dir():
         return []
     return sorted(
@@ -53,7 +63,13 @@ def _iter_run_files(repo_root: Path) -> list[Path]:
     )
 
 
-def _derive_outcome_safe(run_path: Path, run_data: dict) -> str:
+def _effective_run_repo(run_path: Path, repo_root: Path | None) -> Path | None:
+    return resolve_filesystem_path(repo_root) if repo_root is not None else _repo_root_for_run(run_path)
+
+
+def _derive_outcome_safe(
+    run_path: Path, run_data: dict, repo_root: Path | None = None
+) -> str:
     """Outcome DERIVADO mecanicamente (nunca o declarado no arquivo).
 
     Tenta `henke.run_state.derive_run_outcome` via import; se o módulo não
@@ -65,7 +81,9 @@ def _derive_outcome_safe(run_path: Path, run_data: dict) -> str:
         derive_run_outcome = None
     if derive_run_outcome is not None:
         try:
-            derived, _ = derive_run_outcome(run_data)
+            derived, _ = derive_run_outcome(
+                run_data, repo_root=_effective_run_repo(run_path, repo_root)
+            )
             return str(derived)
         except Exception:
             pass
@@ -97,7 +115,7 @@ def _cmd_list_runs(repo_root: Path, as_json: bool = False) -> int:
             "run_id": str(data.get("run_id") or rp.stem),
             "mode": str(data.get("mode") or "não registrado"),
             "archetype": str(data.get("archetype") or "não registrado"),
-            "outcome_derived": _derive_outcome_safe(rp, data),
+            "outcome_derived": _derive_outcome_safe(rp, data, repo_root=repo_root),
             "outcome_declared": str(data.get("outcome") or "não registrado"),
             "human_approval": str(human_approval_of(data) or "não registrado"),
             "review_status": str(data.get("review_status") or "não registrado"),
@@ -108,7 +126,7 @@ def _cmd_list_runs(repo_root: Path, as_json: bool = False) -> int:
         print(json.dumps({"repo": str(repo_root), "runs": rows}, ensure_ascii=False, indent=2))
         return 0
 
-    runs_dir = repo_root / ".henke" / "runs"
+    runs_dir = _active_runs_dir(repo_root)
     if not rows:
         print(f"Nenhuma run registrada em {runs_dir}.")
         return 0
@@ -167,22 +185,22 @@ def _cmd_run(argv_list: list[str]) -> int:
 
 
 def _resolve_run_ref(repo_root: Path, run_ref: str | None) -> Path | None:
-    """Resolve `--run`/`<run_id>` para um caminho `.henke/runs/<id>.json` existente."""
+    """Resolve `--run`/`<run_id>` para um caminho `<state_dir>/runs/<id>.json` existente."""
     if not run_ref:
         return None
-    runs_dir = (repo_root / ".henke" / "runs").resolve()
+    runs_dir = resolve_filesystem_path(_active_runs_dir(repo_root))
     cand = Path(run_ref)
     if cand.is_file():
-        real = cand.resolve()
+        real = resolve_filesystem_path(cand)
         try:
             real.relative_to(runs_dir)
         except ValueError:
-            return None  # C3-banca: recusa caminho fora de .henke/runs (traversal)
+            return None  # C3-banca: recusa caminho fora de runs/ (traversal)
         return real
     name = run_ref if run_ref.endswith(".json") else f"{run_ref}.json"
-    if Path(name).name != name:  # '..' ou separador embutido → nunca vira path
+    if Path(name).name != name:
         return None
-    path = (runs_dir / name).resolve()
+    path = resolve_filesystem_path(runs_dir / name)
     try:
         path.relative_to(runs_dir)
     except ValueError:

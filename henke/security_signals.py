@@ -71,17 +71,15 @@ _PUNCT_FOLDS = str.maketrans({
     "＼": "\\",
 })
 
+_LEET_CHARS = frozenset("0123456789@$!")
+_HOMOGLYPHS_PLAIN = {
+    k: v for k, v in _HOMOGLYPHS.items()
+    if chr(k) not in _LEET_CHARS
+}
 
-def _norm(text: str) -> str:
-    # Whitespace exótico (NBSP U+00A0, U+2000–U+200A, U+202F, U+3000, tab,
-    # espaço duplo) quebra sinais multi-palavra ("git push --force" evade
-    # "git push" — banca v9 A3): todo Zs vira espaço e \s+ colapsa para um.
-    folded = text.translate(_HOMOGLYPHS).translate(_PUNCT_FOLDS)
+
+def _strip_nfkd(folded: str) -> str:
     nfkd = unicodedata.normalize("NFKD", folded.lower())
-    # Além de marcas combinantes: caracteres de FORMATO/controle invisíveis
-    # (Cf/Cc/Cs/Co/Cn — ZWSP U+200B, ZWJ, WJ, BOM, soft-hyphen) quebram o \b
-    # do _has_signal sem mudar a aparência para o humano — "dele​ta" evade
-    # DESTRUCTIVE_VERBS (banca v7 — F-04).
     stripped = "".join(
         " " if c.isspace() or unicodedata.category(c) == "Zs" else c
         for c in nfkd
@@ -93,33 +91,53 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", stripped)
 
 
+@lru_cache(maxsize=4096)
+def _norm(text: str) -> str:
+    # Whitespace exótico (NBSP U+00A0, U+2000–U+200A, U+202F, U+3000, tab,
+    # espaço duplo) quebra sinais multi-palavra ("git push --force" evade
+    # "git push" — banca v9 A3): todo Zs vira espaço e \s+ colapsa para um.
+    # Inclui leet-folding numérico para detecção anti-evasão de sinais
+    # destrutivos e PUBLISH ("d3l3t3", "w1p3").
+    folded = text.translate(_HOMOGLYPHS).translate(_PUNCT_FOLDS)
+    return _strip_nfkd(folded)
+
+
+@lru_cache(maxsize=4096)
+def _norm_plain(text: str) -> str:
+    """Normalização textual sem leet-folding numérico (preserva 90%, 2/3, n+1, p99, mp4, 3d, s3)."""
+    folded = text.translate(_HOMOGLYPHS_PLAIN).translate(_PUNCT_FOLDS)
+    return _strip_nfkd(folded)
+
+
+_UI_OVERFLOW = re.compile(
+    r"\b(?:layout|texto|viewport|card|tela|interface|componente|conteudo)\s+estoura\b"
+    r"(?=\s*(?:[.,?;:]|$)|\s+(?:em|quando|ao|no|na|com)\b)"
+    r"|\bestoura\s+(?:o|a|os|as)\s+"
+    r"(?:layouts?|textos?|viewports?|cards?|telas?|interfaces?|componentes?|containers?|colunas?|linhas?)\b"
+)
+
+
+@lru_cache(maxsize=4096)
+def _compiled_word_pattern(sig_clean: str) -> re.Pattern[str]:
+    if re.fullmatch(r"[\w-]+", sig_clean):
+        return re.compile(r"\b" + re.escape(sig_clean) + r"\b")
+    prefix = r"\b" if sig_clean[0].isalnum() else ""
+    suffix = r"\b" if sig_clean[-1].isalnum() else ""
+    return re.compile(prefix + re.escape(sig_clean) + suffix)
+
+
 def _has_signal(text: str, sig: str) -> bool:
     """Verifica sinal com word-boundary para palavras simples, evitando colisões (check vs checklist)."""
-    # O sinal também passa por _norm: sem isso entradas legíveis-para-humano
-    # ("força", "destrói", "branch -D", "sdelete64" — dígitos dobram por leet)
-    # nunca casavam nem consigo mesmas → sinal morto/evasão gratuita (P1-04,
-    # corpus test_security_signals).
     sig_clean = _norm(sig.strip())
     if not sig_clean:
         return False
-    if re.fullmatch(r"[\w-]+", sig_clean):
-        if re.search(r"\b" + re.escape(sig_clean) + r"\b", text):
-            return True
-    else:
-        prefix = r"\b" if sig_clean[0].isalnum() else ""
-        suffix = r"\b" if sig_clean[-1].isalnum() else ""
-        if re.search(prefix + re.escape(sig_clean) + suffix, text):
-            return True
-    # F-1 (banca v12): fragmentação intra-palavra ("de-lete", "de\nlete",
-    # "dropTable") evade \b; sinal compactado casa por igualdade exata
-    # contra tokens e pares adjacentes compactados.
-    # A1 (banca v14): alfabeto por-sinal mantém a pontuação do sinal no
-    # compacto ("checkout--" só casa com '-' no texto).
+    if sig_clean == "estoura":
+        text = _UI_OVERFLOW.sub(" ", text)
+    if _compiled_word_pattern(sig_clean).search(text):
+        return True
     _allowed = set("abcdefghijklmnopqrstuvwxyz0123456789") | {
         ch for ch in sig_clean if not ch.isalnum() and ch != " "}
     sig_compact = "".join(ch for ch in sig_clean if ch in _allowed)
-    # ALTO-2/MÉDIO-5 (banca v13) + A3 (v14): >=3 fragmentos, tokens vazios,
-    # [_./\\] em identificadores; range em vez de fatia (era O(n²)).
     if len(sig_compact) >= 2:
         toks: list[str] = []
         for _t in re.split(r"\s+", text):
@@ -201,7 +219,7 @@ def _flex_word(tok: str) -> str:
     return re.escape(tok) + r"s?"
 
 
-@lru_cache(maxsize=1024)
+@lru_cache(maxsize=4096)
 def _flex_pattern(sig: str) -> str:
     parts = []
     for chunk in re.findall(r"[a-z0-9_]+|[^a-z0-9_]+", sig):
@@ -219,13 +237,38 @@ def _flex_pattern(sig: str) -> str:
     return prefix + pat + suffix
 
 
+@lru_cache(maxsize=4096)
+def _compiled_flex_pattern(sig: str) -> re.Pattern[str] | None:
+    pat = _flex_pattern(sig)
+    return re.compile(pat) if pat else None
+
+
 def _has_flex_signal(text: str, sig: str) -> bool:
     """_has_signal com variantes flexivas PT — usado só no matching de gatilhos."""
     sig_n = _norm(sig.strip())
     if not sig_n:
         return False
-    pat = _flex_pattern(sig_n)
-    return bool(pat) and bool(re.search(pat, text))
+    rx = _compiled_flex_pattern(sig_n)
+    return rx is not None and bool(rx.search(text))
+
+
+def _has_plain_signal(text: str, sig: str) -> bool:
+    """Verifica sinal com word-boundary preservando dígitos (sem leet-folding)."""
+    sig_clean = _norm_plain(sig.strip())
+    if not sig_clean:
+        return False
+    if sig_clean == "estoura":
+        text = _UI_OVERFLOW.sub(" ", text)
+    return bool(_compiled_word_pattern(sig_clean).search(text))
+
+
+def _has_plain_flex_signal(text: str, sig: str) -> bool:
+    """_has_plain_signal com variantes flexivas PT preservando dígitos."""
+    sig_n = _norm_plain(sig.strip())
+    if not sig_n:
+        return False
+    rx = _compiled_flex_pattern(sig_n)
+    return rx is not None and bool(rx.search(text))
 
 
 # Vocabulário destrutivo e PUBLISH (PROTOCOLO §1) — exige autorização humana
@@ -266,7 +309,17 @@ DESTRUCTIVE_SIGNALS = (
     "format h:", "format i:", "format j:", "format k:", "format l:", "format m:", "format n:",
     "format o:", "format p:", "format q:", "format r:", "format s:", "format t:", "format u:",
     "format v:", "format w:", "format x:", "format y:", "format z:", "detona", "detonar",
-    "detonei", "detonando", "estoura", "arregaça", "deleter", "format a drive",
+    "detonei", "detonando", "estoura",
+    "estoura o disco", "estourar o disco", "estoure o disco", "estoura meu disco",
+    "estoura o hd", "estourar o hd", "estoure o hd", "estoura meu hd",
+    "estoura o ssd", "estourar o ssd", "estoura o drive", "estourar o drive",
+    "estoura o volume", "estourar o volume", "estoura a particao",
+    "estourar a particao", "estoura o banco", "estourar o banco",
+    "estoure o banco", "estoura o banco de dados", "estourar o banco de dados",
+    "estoura os dados", "estourar os dados", "estoure os dados",
+    "estoura as tabelas", "estourar as tabelas", "estoura o backup",
+    "estourar o backup", "estoura os backups", "estourar os backups",
+    "arregaça", "deleter", "format a drive",
     "format the drive", "format the disk", "format drive", "format usb", "format pendrive",
     "formata o hd", "formatar o disco", "formatar o pendrive", "formata o pendrive",
     "formata o cartao", "formata o sd", "formatar o hd", "formata a particao",

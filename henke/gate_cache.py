@@ -197,12 +197,10 @@ def _safe_key_filename(key: str) -> str:
 
 
 def _atomic_write_file(path: Path, content: str) -> None:
-    """Writes content to target path atomically via a temporary file and os.replace."""
-    path = Path(path).resolve()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp")
-    tmp_path.write_text(content, encoding="utf-8")
-    os.replace(tmp_path, path)
+    """Writes content to target path atomically via rs_io.atomic_write_bytes."""
+    from henke.rs_io import atomic_write_bytes
+
+    atomic_write_bytes(Path(path).resolve(), content.encode("utf-8"))
 
 
 def _read_json_safe(path: Path) -> Optional[Dict[str, Any]]:
@@ -411,7 +409,7 @@ def compute_cache_key(
             # Banca-A 1: textconv/diff.<drv>.command de .git/config executam
             # ao materializar o patch — --no-ext-diff E --no-textconv, mais
             # timeout contra diff gigante/lock (DoS).
-            _gc = ["git", "-c", "core.fsmonitor=false", "-c", "diff.external="]
+            _gc = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.external="]
             # banca r4 — H18: `text=True` sem encoding decodifica a saída do
             # git com o locale (cp1252 no Windows); um diff com bytes fora do
             # cp1252 (ex.: "Á" = 0xC3 0x81) estourava UnicodeDecodeError,
@@ -425,7 +423,34 @@ def compute_cache_key(
             st_str = res_st.stdout if res_st.returncode == 0 else ""
             res_diff = subprocess.run([*_gc, "diff", "--no-ext-diff", "--no-textconv", "HEAD"], cwd=str(repo), capture_output=True, encoding="utf-8", errors="replace", env=_ge, timeout=60)
             diff_str = res_diff.stdout if res_diff.returncode == 0 else ""
-            git_state = f"{head_str}:{hashlib.sha256((st_str + chr(10) + diff_str).encode('utf-8')).hexdigest()}"
+            res_cfg = subprocess.run([*_gc, "config", "--local", "--list"], cwd=str(repo), capture_output=True, encoding="utf-8", errors="replace", env=_ge, timeout=30)
+            cfg_lines = "\n".join(sorted(ln for ln in res_cfg.stdout.splitlines() if ln.strip())) if res_cfg.returncode == 0 else ""
+            res_hk = subprocess.run([*_gc, "rev-parse", "--git-path", "hooks"], cwd=str(repo), capture_output=True, encoding="utf-8", errors="replace", env=_ge, timeout=15)
+            hooks_parts: list[str] = []
+            if res_hk.returncode == 0 and res_hk.stdout.strip():
+                hk_raw = res_hk.stdout.strip()
+                hk_dir = Path(hk_raw) if Path(hk_raw).is_absolute() else (repo / hk_raw)
+                if hk_dir.is_dir():
+                    for hp in sorted(hk_dir.iterdir()):
+                        if hp.is_file() and not hp.name.endswith(".sample"):
+                            try:
+                                hooks_parts.append(f"{hp.name}:{hashlib.sha256(hp.read_bytes()).hexdigest()}")
+                            except OSError:
+                                hooks_parts.append(f"{hp.name}:UNREADABLE")
+            res_lv = subprocess.run([*_gc, "ls-files", "-v", "-z"], cwd=str(repo), capture_output=True, encoding="utf-8", errors="replace", env=_ge, timeout=30)
+            blind_flags = "\n".join(sorted(
+                e for e in (res_lv.stdout.split("\0") if res_lv.returncode == 0 else ())
+                if e[:1] and (e[:1].islower() or e[:1] == "S")
+            ))
+            tip_val = ""
+            try:
+                tip_file = secret_dir(repo).resolve() / "baselines" / (secret_key_name(repo) + ".tip")
+                if tip_file.is_file():
+                    tip_val = tip_file.read_text(encoding="utf-8", errors="replace").strip()
+            except OSError:
+                tip_val = "UNREADABLE_TIP"
+            extra_git = "\n".join([cfg_lines, "|".join(hooks_parts), blind_flags, tip_val])
+            git_state = f"{head_str}:{hashlib.sha256((st_str + chr(10) + diff_str + chr(10) + extra_git).encode('utf-8')).hexdigest()}"
         except Exception:
             pass
 
@@ -507,7 +532,8 @@ def _verify_entry_hmac(secret: bytes | None, key: str, entry: Dict[str, Any]) ->
     if secret is None:
         return False
     stored_hmac = entry.get("hmac")
-    if not stored_hmac or not isinstance(stored_hmac, str):
+    if (not stored_hmac or not isinstance(stored_hmac, str)
+            or not stored_hmac.isascii()):
         return False
     expected = _compute_entry_hmac(secret, key, entry)
     return bool(expected) and hmac.compare_digest(stored_hmac, expected)
@@ -710,14 +736,19 @@ def enforce_ram_limit(
                         break
 
             # Evict corresponding entries from disk to keep storage and memory synchronized
+            cons_target = (
+                consolidated["entries"]
+                if isinstance(consolidated, dict) and isinstance(consolidated.get("entries"), dict)
+                else consolidated
+            )
             for k in evicted_keys:
                 gate_file = cache_dir / "gates" / _safe_key_filename(k)
                 try:
                     gate_file.unlink(missing_ok=True)
                 except OSError:
                     pass
-                if k in consolidated:
-                    del consolidated[k]
+                if isinstance(cons_target, dict) and k in cons_target:
+                    del cons_target[k]
 
             if evicted_keys and consolidated_file.is_file():
                 try:

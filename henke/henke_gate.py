@@ -37,32 +37,40 @@ for _s in (sys.stdout, sys.stderr, sys.stdin):
 
 DEFAULT_BASELINE = ".henke/gate-baseline.json"
 
+
+class InvalidBaseline(ValueError):
+    """A baseline local perdeu a correspondência com o recibo de emissão."""
+
+
+def _baseline_tip_path(repo):
+    from henke.spec_drift import _baseline_tip_path as _sd_baseline_tip_path
+
+    return _sd_baseline_tip_path(Path(repo))
+
+
+def read_canonical_baseline(repo):
+    """Autentica os mesmos bytes que serão interpretados pelos portões."""
+    from henke.spec_drift import read_canonical_baseline as _sd_read_canonical_baseline
+
+    try:
+        return _sd_read_canonical_baseline(Path(repo))
+    except ValueError as exc:
+        raise InvalidBaseline(str(exc)) from exc
+
 # A11 (banca v10): GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE/GIT_CONFIG_* plantados
 # no ambiente redirecionariam o git dos vereditos para outro repo/index.
 # Delta-F11: strip-list mais fraca e SEM filtro de PATH — shim `git` no
 # repo mintava o baseline/check. Delega para o helper canônico.
 def _git_env(root) -> dict:
-    try:
-        from henke.state_paths import sanitized_child_env
-    except ImportError:
-        from state_paths import sanitized_child_env
+    from henke.state_paths import sanitized_child_env
+
     return sanitized_child_env(Path(root))
 
 
 def git(cwd, *args, check=True):
-    try:
-        result = subprocess.run(
-            ["git", "-C", str(cwd), "-c", "core.quotePath=false",
-             "-c", "core.fsmonitor=false", "-c", "diff.external=", *args],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=30, env=_git_env(cwd),
-        )
-    except subprocess.TimeoutExpired as exc:
-        # H4 (banca v15): timeout vestia exit 1 (veredito) — infra é erro.
-        raise RuntimeError(f"git {' '.join(args)} timeout: {exc}") from exc
-    if check and result.returncode != 0:
-        raise RuntimeError(f"git {' '.join(args)} falhou: {result.stderr.strip()}")
-    return result
+    from henke.rs_git import git_clean
+
+    return git_clean(Path(cwd), *args, check=check, timeout=30)
 
 
 def file_hash(path):
@@ -115,32 +123,15 @@ def get_staged_blobs(cwd):
 
 
 def _git_config_fingerprint(cwd):
-    """sha256 do `git config --local --list` ordenado — captura core.hooksPath,
-    remotes e aliases (superfícies de ataque invisíveis ao `git status`)."""
-    res = git(cwd, "config", "--local", "--list", check=False)
-    if res.returncode != 0:
-        return None
-    lines = sorted(l for l in res.stdout.splitlines() if l.strip())
-    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+    from henke.spec_drift import _git_config_fingerprint as _sd_cfg_fp
+
+    return _sd_cfg_fp(Path(cwd))
 
 
 def _hooks_fingerprint(cwd):
-    """{nome: sha256} dos arquivos no diretório de hooks efetivo.
+    from henke.spec_drift import _hooks_fingerprint as _sd_hooks_fp
 
-    `git rev-parse --git-path hooks` já resolve core.hooksPath — cobre o caso
-    de hooks fora de .git/hooks."""
-    res = git(cwd, "rev-parse", "--git-path", "hooks", check=False)
-    if res.returncode != 0:
-        return None
-    raw = res.stdout.strip()
-    hooks_dir = Path(raw) if Path(raw).is_absolute() else (Path(cwd) / raw)
-    if not hooks_dir.is_dir():
-        return {}
-    out = {}
-    for p in sorted(hooks_dir.iterdir()):
-        if p.is_file() and not p.name.endswith(".sample"):
-            out[p.name] = file_hash(p)
-    return out
+    return _sd_hooks_fp(Path(cwd))
 
 
 def _ignored_fingerprint(cwd):
@@ -330,27 +321,47 @@ def main(argv=None):
 
     cwd = Path(getattr(args, "repo", Path.cwd())).resolve()
     try:
+        repo = Path(git(cwd, "rev-parse", "--show-toplevel").stdout.strip()).resolve()
+        canonical_path = repo / DEFAULT_BASELINE
         if args.command == "baseline":
-            out = args.out or Path(git(cwd, "rev-parse", "--show-toplevel").stdout.strip()) / DEFAULT_BASELINE
-            if out.exists() and not getattr(args, "force", False):
-                print(f"ERRO: Baseline já existente em {out}. Conclua a tarefa com 'check' ou use '--force' para recapturar.", file=sys.stderr)
-                return 1
-            if out.exists() and getattr(args, "force", False):
-                print("AVISO: --force descarta a custódia anterior. Esta recaptura fica marcada no baseline.", file=sys.stderr)
-            baseline = capture_baseline(cwd)
-            if out.exists() and getattr(args, "force", False):
-                baseline["forced_recapture"] = True
-            try:
-                baseline["_self_rel"] = out.resolve().relative_to(Path(baseline["toplevel"]).resolve()).as_posix()
-            except ValueError:
-                pass  # baseline fora do repo: não aparece como mutação
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text(json.dumps(baseline, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            from contextlib import nullcontext
+            from henke.rs_io import _file_lock, atomic_write_bytes
+            from henke.winpath import safe_regular_file
+
+            out = args.out or canonical_path
+            canonical = Path(os.path.abspath(out)) == canonical_path or out.resolve() == canonical_path
+            tip = _baseline_tip_path(repo) if canonical else None
+            if canonical:
+                out = safe_regular_file(canonical_path, repo)
+            with _file_lock(tip) if tip is not None else nullcontext():
+                exists = out.exists() or (tip is not None and tip.exists())
+                if exists and not args.force:
+                    print(f"ERRO: Baseline ou recibo já existente em {out}. Use '--force' para recapturar.", file=sys.stderr)
+                    return 1
+                if exists:
+                    print("AVISO: --force descarta a custódia anterior. Esta recaptura fica marcada no baseline.", file=sys.stderr)
+                baseline = capture_baseline(cwd)
+                if exists:
+                    baseline["forced_recapture"] = True
+                if out.resolve().is_relative_to(repo):
+                    baseline["_self_rel"] = out.resolve().relative_to(repo).as_posix()
+                content = json.dumps(baseline, indent=2, ensure_ascii=False) + "\n"
+                if tip is not None:
+                    atomic_write_bytes(out, content.encode("utf-8"))
+                    atomic_write_bytes(tip, (hashlib.sha256(content.encode("utf-8")).hexdigest() + "\n").encode("ascii"))
+                else:
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    out.write_text(content, encoding="utf-8")
             print(f"Baseline gravado em {out}: branch '{baseline['branch']}', HEAD {baseline['head'][:8]}, {len(baseline['dirty'])} arquivos sujos registrados.")
             return 0
 
-        baseline_path = args.baseline or Path(git(cwd, "rev-parse", "--show-toplevel").stdout.strip()) / DEFAULT_BASELINE
-        baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+        baseline_path = args.baseline or canonical_path
+        if Path(os.path.abspath(baseline_path)) == canonical_path or baseline_path.resolve() == canonical_path:
+            baseline = read_canonical_baseline(repo)
+            if baseline is None:
+                raise FileNotFoundError(f"baseline ausente: {canonical_path}")
+        else:
+            baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
         # C1: o caminho do próprio baseline é derivado do arquivo real em disco,
         # nunca confiado ao campo _self_rel dentro do JSON (forjável pelo agente).
         try:
@@ -409,6 +420,9 @@ def main(argv=None):
         return 0
     # F36 (banca v11): baseline malformado (KeyError/TypeError) escapava
     # como traceback exit 1 — crash veste código de veredito-vermelho.
+    except InvalidBaseline as error:
+        print(f"PORTÃO BLOQUEADO: {error}", file=sys.stderr)
+        return 1
     except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
         print(f"Portão falhou: {error}", file=sys.stderr)
         return 2

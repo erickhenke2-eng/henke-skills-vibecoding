@@ -6,6 +6,18 @@
 
 [Descreva o problema real e por que esta mudança é necessária]
 
+### 1.1 Fora de Escopo (Proibido Tocar)
+
+[Aplique **corte antes do desejo**: liste o que não será implementado, arquivos/áreas proibidas, ruído rejeitado e desejos adiados. Tudo que não altera o alvo mensurável fica fora.]
+
+### 1.2 Prioridades de Desempate
+
+[Ordene conflitos antes de codar. Recomendação mínima: corretude/segurança > corte de escopo > menor diff > contrato mensurável > preferência estética. Se a prova falhar, desejo não inverte prioridade.]
+
+### 1.3 Alvo Objetivo & Critério de Parada
+
+[Declare métrica observável, comando/artefato de prova, checklist executável e critério de parada. Ex.: comando X com exit 0, regra Y ausente, N testes verdes, sem arquivo fora da whitelist. Sem alvo mensurável a tarefa não fecha.]
+
 ## 2. Decisões Técnicas & Arquitetura
 
 [Escolhas técnicas, trade-offs e invariantes arquiteturais]

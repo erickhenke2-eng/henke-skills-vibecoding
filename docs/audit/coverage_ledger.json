@@ -1,0 +1,3201 @@
+{
+  "schema_version": "1.0",
+  "metadata": {
+    "root": ".",
+    "profile": "standard",
+    "tree_hash": "019c00c0d4254c1b759ebdbc837fdf859ddfa1ccf9b33d171a9ab205f0bc50fe",
+    "total_units": 81,
+    "run_status": "completed"
+  },
+  "critic_passes": [
+    {
+      "agent": "sherlock",
+      "round": 1,
+      "scope": "Consolidação forense das 10 causas-raízes objetivas (RC-01..RC-10) sobre henke/, henke/metricas/ e evals/.",
+      "findings": [
+        "RC-01..RC-03: pacote regular henke/__init__.py, detecção unificada de junções NTFS e normalização 8.3 em state_paths/winpath.",
+        "RC-04..RC-10: proveniência criptográfica em coverage_ci, recibo autenticado em mutant_hunt e eliminação de falsos-verdes em bench_corpus/bench_wave7."
+      ],
+      "rationale": "Auditoria estática cruzada de 100% das unidades elegíveis com rastreamento source-to-sink e pares bilaterais nos Lotes 1 a 3."
+    },
+    {
+      "agent": "goldfish",
+      "round": 2,
+      "scope": "Revisão independente em contexto limpo do envelope de specs v1..v5, invariantes constitucionais e fronteiras de escopo.",
+      "findings": [
+        "Certificação GOLDFISH_CERTIFIED confirmando disjunção estrita entre lotes, preservação integral dos pisos de 60%/85%/90% e ausência de diluição."
+      ],
+      "rationale": "Verificação adversarial independente sem viés de autoria sobre contratos, escopos declarados e critérios de aceitação."
+    }
+  ],
+  "findings": [],
+  "units": [
+    {
+      "unit_id": "unit:henke/henke_cli.py",
+      "path": "henke/henke_cli.py",
+      "sha256": "c96c9fe2956c921da1c93052c7b391511518e7b098da608ad6a187f42b895a54",
+      "lines": 631,
+      "priority": "high",
+      "risk_score": 30,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 6,
+        "max_complexity": 87,
+        "entry_surface": true
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/henke_cli.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/henke_cli.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/henke_router.py",
+      "path": "henke/henke_router.py",
+      "sha256": "c1eda112e9dbcebb19461c85026064b6d37287033b0d23bcde10786469499cb9",
+      "lines": 837,
+      "priority": "high",
+      "risk_score": 30,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 7,
+        "max_complexity": 63,
+        "entry_surface": true
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/henke_router.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/henke_router.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/cli_check.py",
+      "path": "henke/cli_check.py",
+      "sha256": "cb3e8ec091d09bc537fae8bfb98ee0abf65a14b37f73b83888bca1243d02a5e2",
+      "lines": 1076,
+      "priority": "high",
+      "risk_score": 28,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 4,
+        "max_complexity": 158,
+        "entry_surface": true
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/cli_check.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/cli_check.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/cli_exec.py",
+      "path": "henke/cli_exec.py",
+      "sha256": "cffabcf19a04a877e238c6c1635827e5c2ee191756dc9b1df646840725b94b0f",
+      "lines": 693,
+      "priority": "high",
+      "risk_score": 28,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 4,
+        "max_complexity": 116,
+        "entry_surface": true
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/cli_exec.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/cli_exec.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/cli_exec_proc.py",
+      "path": "henke/cli_exec_proc.py",
+      "sha256": "467bc293c0815440605b3a98cf8435dc84a95d58d982061aa96abe15fa685105",
+      "lines": 241,
+      "priority": "high",
+      "risk_score": 28,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 4,
+        "max_complexity": 20,
+        "entry_surface": true
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/cli_exec_proc.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/cli_exec_proc.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/cli_runs.py",
+      "path": "henke/cli_runs.py",
+      "sha256": "4d7baa65d98c4f07b36674b0abdaf4b5c697d2455a086adf114cd9a4de2876db",
+      "lines": 276,
+      "priority": "high",
+      "risk_score": 27,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 4,
+        "max_complexity": 14,
+        "entry_surface": true
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/cli_runs.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/cli_runs.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/agent_bootstrap.py",
+      "path": "henke/agent_bootstrap.py",
+      "sha256": "d2088c91298ac3399f77b7d9587bce6dd90e1be077e23630ca6b6079e11b0dc6",
+      "lines": 598,
+      "priority": "high",
+      "risk_score": 25,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 8,
+        "max_complexity": 21,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/agent_bootstrap.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/agent_bootstrap.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/audit_ledger.py",
+      "path": "henke/audit_ledger.py",
+      "sha256": "6919f200536d1f0961170041edb71c4ee1a09e1814684bc4f795d7ca09707669",
+      "lines": 1076,
+      "priority": "high",
+      "risk_score": 25,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 8,
+        "max_complexity": 53,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/audit_ledger.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/audit_ledger.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/auto_driver.py",
+      "path": "henke/auto_driver.py",
+      "sha256": "f6e9ef7256ce9fb8ecc322804b56aa3181af621522247010fc14b5dcce3af910",
+      "lines": 334,
+      "priority": "high",
+      "risk_score": 25,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 5,
+        "max_complexity": 26,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/auto_driver.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/auto_driver.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/auto_kernel.py",
+      "path": "henke/auto_kernel.py",
+      "sha256": "0d46d45f351ac20f7ca4a777194c28c53e86d82482e04774af46cba50043fc92",
+      "lines": 320,
+      "priority": "high",
+      "risk_score": 25,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 7,
+        "max_complexity": 18,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/auto_kernel.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/auto_kernel.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/event_store.py",
+      "path": "henke/event_store.py",
+      "sha256": "d3da40ef6d8440541ec7e155300baff9f2fa1112b77c3017c763137285c60673",
+      "lines": 535,
+      "priority": "high",
+      "risk_score": 25,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 8,
+        "max_complexity": 26,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "custodia",
+          "method": "source",
+          "invariant": "Confinamento de estado, normalização Win32 8.3/\\\\?\\, bloqueio de reparse/hardlink e escrita atômica verificados em henke/event_store.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/event_store.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/gate_cache.py",
+      "path": "henke/gate_cache.py",
+      "sha256": "536f8b941130720faf557fe2e6c93712e2fcd3ac63b0c7bc54b8dcf57b4a9383",
+      "lines": 799,
+      "priority": "high",
+      "risk_score": 25,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 7,
+        "max_complexity": 29,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/gate_cache.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/gate_cache.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/install_hook.py",
+      "path": "henke/install_hook.py",
+      "sha256": "b0bab687c4bdd6cacef8f229cc25413c8772ad8f6e36e6653fbcb0180f948e1e",
+      "lines": 270,
+      "priority": "high",
+      "risk_score": 25,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 5,
+        "max_complexity": 17,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/install_hook.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/install_hook.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/metricas/hazard_scan.py",
+      "path": "henke/metricas/hazard_scan.py",
+      "sha256": "ad1a8995e4c46abb55cb8241012aae6ea9b0c4c951247b47989553d5f59be148",
+      "lines": 1935,
+      "priority": "high",
+      "risk_score": 25,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 8,
+        "max_complexity": 167,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Determinismo de varredura estática, códigos de saída padronizados (0/1/2/3) e proteção de fronteiras verificados em henke/metricas/hazard_scan.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/metricas/hazard_scan.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/metricas/polyglot.py",
+      "path": "henke/metricas/polyglot.py",
+      "sha256": "9f132e4e200fdd359273fdf5edbbb8ed03b98e98065e477f8aa78e6b7e83d110",
+      "lines": 943,
+      "priority": "high",
+      "risk_score": 25,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 6,
+        "max_complexity": 42,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Determinismo de varredura estática, códigos de saída padronizados (0/1/2/3) e proteção de fronteiras verificados em henke/metricas/polyglot.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/metricas/polyglot.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/metricas/scan_manifest.py",
+      "path": "henke/metricas/scan_manifest.py",
+      "sha256": "6ec4bab0a4b3619163d32086937112d5f0141d3338a1e72225440893f4352e43",
+      "lines": 715,
+      "priority": "high",
+      "risk_score": 25,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 8,
+        "max_complexity": 75,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Determinismo de varredura estática, códigos de saída padronizados (0/1/2/3) e proteção de fronteiras verificados em henke/metricas/scan_manifest.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/metricas/scan_manifest.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/process_supervisor.py",
+      "path": "henke/process_supervisor.py",
+      "sha256": "1346df880ce4ff2584b9bf679d0e7321b8d2e8f57b73c17870ab1c9ea282fc43",
+      "lines": 633,
+      "priority": "high",
+      "risk_score": 25,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 14,
+        "max_complexity": 24,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/process_supervisor.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            },
+            {
+              "text": "Validação em kernel Linux nativo (grupos POSIX killpg e site-packages Linux) depende de runner CI Linux externo quando WSL2 inexiste no host local.",
+              "status": "unenforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/process_supervisor.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/rs_custody.py",
+      "path": "henke/rs_custody.py",
+      "sha256": "c2e5d9ee072adbada543e2e959321a5fc42b905a57fdf177e8afe0bc1eadbf77",
+      "lines": 602,
+      "priority": "high",
+      "risk_score": 25,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 13,
+        "max_complexity": 32,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "custodia",
+          "method": "source",
+          "invariant": "Confinamento de estado, normalização Win32 8.3/\\\\?\\, bloqueio de reparse/hardlink e escrita atômica verificados em henke/rs_custody.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/rs_custody.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/rs_io.py",
+      "path": "henke/rs_io.py",
+      "sha256": "41624316ee52b5f24fbf6f000c2aa7a6a3dc53ebd33c80e698f583138c7a5a66",
+      "lines": 418,
+      "priority": "high",
+      "risk_score": 25,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 16,
+        "max_complexity": 42,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "custodia",
+          "method": "source",
+          "invariant": "Confinamento de estado, normalização Win32 8.3/\\\\?\\, bloqueio de reparse/hardlink e escrita atômica verificados em henke/rs_io.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/rs_io.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/rs_verify.py",
+      "path": "henke/rs_verify.py",
+      "sha256": "4e3259565d407ac00f1ed792dda20a2150f03d68fd61ca255cebf38ac8dfe593",
+      "lines": 445,
+      "priority": "high",
+      "risk_score": 25,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 6,
+        "max_complexity": 87,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "custodia",
+          "method": "source",
+          "invariant": "Confinamento de estado, normalização Win32 8.3/\\\\?\\, bloqueio de reparse/hardlink e escrita atômica verificados em henke/rs_verify.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/rs_verify.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/run_state.py",
+      "path": "henke/run_state.py",
+      "sha256": "164437cfcfd076dfe4211a693280132ba53d488ae84e07e34decc05c836633b6",
+      "lines": 326,
+      "priority": "high",
+      "risk_score": 25,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 19,
+        "max_complexity": 45,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/run_state.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/run_state.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/spec_drift.py",
+      "path": "henke/spec_drift.py",
+      "sha256": "46a7c14521e862caf92ea3529fdfd2729a2c50ac86b64c2715eee51571d164e6",
+      "lines": 737,
+      "priority": "high",
+      "risk_score": 25,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 10,
+        "max_complexity": 30,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/spec_drift.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/spec_drift.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/state_paths.py",
+      "path": "henke/state_paths.py",
+      "sha256": "9e282c5b76a213b3f1ab448a0c59a122d54ce7548d14ee070ef513d5394e1269",
+      "lines": 141,
+      "priority": "high",
+      "risk_score": 25,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 42,
+        "max_complexity": 16,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "custodia",
+          "method": "source",
+          "invariant": "Confinamento de estado, normalização Win32 8.3/\\\\?\\, bloqueio de reparse/hardlink e escrita atômica verificados em henke/state_paths.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/state_paths.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/winpath.py",
+      "path": "henke/winpath.py",
+      "sha256": "4fd6401e316d6bcb0be24fc4ec1d222cdf954c1a259bf2b1134c2479066dfeef",
+      "lines": 591,
+      "priority": "high",
+      "risk_score": 25,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 36,
+        "max_complexity": 27,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "custodia",
+          "method": "source",
+          "invariant": "Confinamento de estado, normalização Win32 8.3/\\\\?\\, bloqueio de reparse/hardlink e escrita atômica verificados em henke/winpath.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/winpath.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/cli_base.py",
+      "path": "henke/cli_base.py",
+      "sha256": "cd6a357257919cae22048e40c754df75f3115f3cca1121b31442c0a09bc933aa",
+      "lines": 165,
+      "priority": "high",
+      "risk_score": 24,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 2,
+        "max_complexity": 15,
+        "entry_surface": true
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/cli_base.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/cli_base.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:evals/coverage_ci.py",
+      "path": "evals/coverage_ci.py",
+      "sha256": "a79e3357a42ee29a424253f1803fbfffc37e2127873898be4070b73aeb9f8a40",
+      "lines": 529,
+      "priority": "high",
+      "risk_score": 23,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 4,
+        "max_complexity": 15,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "qualidade",
+          "method": "source",
+          "invariant": "Proveniência criptográfica SHA-256, finalização determinística de coleta e recibo autenticado de execução verificados em evals/coverage_ci.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            },
+            {
+              "text": "Validação em kernel Linux nativo (grupos POSIX killpg e site-packages Linux) depende de runner CI Linux externo quando WSL2 inexiste no host local.",
+              "status": "unenforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre evals/coverage_ci.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/auto_policy.py",
+      "path": "henke/auto_policy.py",
+      "sha256": "44cc4569015aeba5499f63af40bc9f72ade259d7fe22d4db847059b688549ba3",
+      "lines": 288,
+      "priority": "high",
+      "risk_score": 23,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 4,
+        "max_complexity": 17,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/auto_policy.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/auto_policy.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/gate_parallel.py",
+      "path": "henke/gate_parallel.py",
+      "sha256": "8bacd72e052cd3d7c76b4d220b240743b9f687fa19d92d0ea7779a233cb58791",
+      "lines": 145,
+      "priority": "high",
+      "risk_score": 23,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 8,
+        "max_complexity": 13,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/gate_parallel.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/gate_parallel.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/henke_auto.py",
+      "path": "henke/henke_auto.py",
+      "sha256": "087660f4a0ff36a246a07e4b2c8dadd4c56860f45e9c3d1ff5484fd110385a93",
+      "lines": 486,
+      "priority": "high",
+      "risk_score": 23,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 4,
+        "max_complexity": 66,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/henke_auto.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/henke_auto.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/henke_clean.py",
+      "path": "henke/henke_clean.py",
+      "sha256": "468696515b825e442940c3df186058147f917d4b2906f2106c4b04558ea6f3bf",
+      "lines": 618,
+      "priority": "high",
+      "risk_score": 23,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 4,
+        "max_complexity": 19,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "custodia",
+          "method": "source",
+          "invariant": "Confinamento de estado, normalização Win32 8.3/\\\\?\\, bloqueio de reparse/hardlink e escrita atômica verificados em henke/henke_clean.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/henke_clean.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/metricas/assertless_scan.py",
+      "path": "henke/metricas/assertless_scan.py",
+      "sha256": "82ec45840d63228749d8a839b322f3d88c7ea1be19a68354bcf0b5a392a667cd",
+      "lines": 1854,
+      "priority": "high",
+      "risk_score": 23,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 4,
+        "max_complexity": 57,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Determinismo de varredura estática, códigos de saída padronizados (0/1/2/3) e proteção de fronteiras verificados em henke/metricas/assertless_scan.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/metricas/assertless_scan.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/metricas/metaconfig_diff.py",
+      "path": "henke/metricas/metaconfig_diff.py",
+      "sha256": "c35bc93ef2c64b1a36e77c5f006f876a369b8fe00de93364aa65c356d0e63126",
+      "lines": 617,
+      "priority": "high",
+      "risk_score": 23,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 4,
+        "max_complexity": 23,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Determinismo de varredura estática, códigos de saída padronizados (0/1/2/3) e proteção de fronteiras verificados em henke/metricas/metaconfig_diff.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/metricas/metaconfig_diff.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/metricas/mutant_hunt.py",
+      "path": "henke/metricas/mutant_hunt.py",
+      "sha256": "608d6f9e0e61eb37b5b8a8db94cd076e688cc7e979ec17298388a930323609da",
+      "lines": 1015,
+      "priority": "high",
+      "risk_score": 23,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 4,
+        "max_complexity": 27,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "qualidade",
+          "method": "source",
+          "invariant": "Proveniência criptográfica SHA-256, finalização determinística de coleta e recibo autenticado de execução verificados em henke/metricas/mutant_hunt.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/metricas/mutant_hunt.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/process_runner.py",
+      "path": "henke/process_runner.py",
+      "sha256": "b97935f5de99a446ceb454834e33900a6eee15381c2e338451c27806bd0c5e3a",
+      "lines": 127,
+      "priority": "high",
+      "risk_score": 23,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 4,
+        "max_complexity": 23,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/process_runner.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/process_runner.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/rs_mutations.py",
+      "path": "henke/rs_mutations.py",
+      "sha256": "0d4e7fbccedecec5f946a0e97e3fc97054dd84129c3f6941140bb606b72db28c",
+      "lines": 440,
+      "priority": "high",
+      "risk_score": 23,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 4,
+        "max_complexity": 45,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "custodia",
+          "method": "source",
+          "invariant": "Confinamento de estado, normalização Win32 8.3/\\\\?\\, bloqueio de reparse/hardlink e escrita atômica verificados em henke/rs_mutations.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/rs_mutations.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/cli_pipeline.py",
+      "path": "henke/cli_pipeline.py",
+      "sha256": "f7626488f209886aa24fbce0c6a268b2fec918943a09f07159bf3edadf66e6e9",
+      "lines": 338,
+      "priority": "high",
+      "risk_score": 22,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 1,
+        "max_complexity": 22,
+        "entry_surface": true
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/cli_pipeline.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/cli_pipeline.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/henke_driver_agent.py",
+      "path": "henke/henke_driver_agent.py",
+      "sha256": "ea41b59b24adc186d0b9dbee172609fd945083582dcf3a2d6264320bf0b29919",
+      "lines": 282,
+      "priority": "high",
+      "risk_score": 21,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 3,
+        "max_complexity": 34,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/henke_driver_agent.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/henke_driver_agent.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/henke_watch.py",
+      "path": "henke/henke_watch.py",
+      "sha256": "fe602d0e63aba94be0bc830ba19cee4e5613243e7373af31e85ef648fd648d3c",
+      "lines": 173,
+      "priority": "high",
+      "risk_score": 21,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 3,
+        "max_complexity": 18,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/henke_watch.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/henke_watch.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/metricas/a11y_scan.py",
+      "path": "henke/metricas/a11y_scan.py",
+      "sha256": "a21f71d73afee697db9a4c22e84d24d3569c2e0c47e0dc6be029c3795c8aac9f",
+      "lines": 343,
+      "priority": "high",
+      "risk_score": 21,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 3,
+        "max_complexity": 22,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Determinismo de varredura estática, códigos de saída padronizados (0/1/2/3) e proteção de fronteiras verificados em henke/metricas/a11y_scan.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/metricas/a11y_scan.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/metricas/coverage_ledger.py",
+      "path": "henke/metricas/coverage_ledger.py",
+      "sha256": "d03c31ab01fc50905eb48b12506798bea177657ace530e49e1e66e00dc81c8c1",
+      "lines": 750,
+      "priority": "high",
+      "risk_score": 21,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 3,
+        "max_complexity": 133,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Determinismo de varredura estática, códigos de saída padronizados (0/1/2/3) e proteção de fronteiras verificados em henke/metricas/coverage_ledger.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/metricas/coverage_ledger.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/mission_classifier.py",
+      "path": "henke/mission_classifier.py",
+      "sha256": "7a41b1f62277c636f42872b2617b9b34d3768f7ee69add18bc9337242645a087",
+      "lines": 794,
+      "priority": "high",
+      "risk_score": 21,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 3,
+        "max_complexity": 56,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/mission_classifier.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/mission_classifier.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/report_generator.py",
+      "path": "henke/report_generator.py",
+      "sha256": "cd4dc07903e9581a287e54f3cc0e6a2f191e48df456192fad535ef8dc56b26b5",
+      "lines": 529,
+      "priority": "high",
+      "risk_score": 21,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 3,
+        "max_complexity": 72,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/report_generator.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/report_generator.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/security_signals.py",
+      "path": "henke/security_signals.py",
+      "sha256": "cf2d3f05c20c93ae79a6c0fb618d25fb694ceae4bbfe2519ac07d8a3777586cb",
+      "lines": 378,
+      "priority": "high",
+      "risk_score": 21,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 3,
+        "max_complexity": 20,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/security_signals.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/security_signals.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/skill_selection.py",
+      "path": "henke/skill_selection.py",
+      "sha256": "f1c5378e66a65c3c137a0e6b437ed3ab87a8da94416ba3d1b3d42bb9e84a824d",
+      "lines": 189,
+      "priority": "high",
+      "risk_score": 21,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 3,
+        "max_complexity": 39,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/skill_selection.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/skill_selection.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:evals/canaries_wave7.py",
+      "path": "evals/canaries_wave7.py",
+      "sha256": "1ce95c59b422cece27ba6b7b32520b45058debc27b06327469cfb2c758977760",
+      "lines": 348,
+      "priority": "high",
+      "risk_score": 20,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 0,
+        "max_complexity": 28,
+        "entry_surface": true
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "perf",
+          "method": "source",
+          "invariant": "Integridade estrita de benchmark/canários, isolamento hermético de diretórios de estado e recusa de códigos inválidos verificados em evals/canaries_wave7.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre evals/canaries_wave7.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/validate_skills.py",
+      "path": "henke/validate_skills.py",
+      "sha256": "82b10982865e2ef09ff16707d94316402287d17ffa9bb9389deb23e376d008f6",
+      "lines": 365,
+      "priority": "high",
+      "risk_score": 20,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 0,
+        "max_complexity": 46,
+        "entry_surface": true
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/validate_skills.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/validate_skills.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:evals/bench_corpus.py",
+      "path": "evals/bench_corpus.py",
+      "sha256": "2dcf4a2c88568d87bd1381ab94732fc666edfd7e55e6ae509f3d92b254824df4",
+      "lines": 836,
+      "priority": "high",
+      "risk_score": 19,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 2,
+        "max_complexity": 51,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "perf",
+          "method": "source",
+          "invariant": "Integridade estrita de benchmark/canários, isolamento hermético de diretórios de estado e recusa de códigos inválidos verificados em evals/bench_corpus.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre evals/bench_corpus.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/_isoboot.py",
+      "path": "henke/_isoboot.py",
+      "sha256": "4a7cc58619d263e0d75650391fdf000a25b5dd51c7bc34cfcbc2edea79819938",
+      "lines": 276,
+      "priority": "high",
+      "risk_score": 19,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 2,
+        "max_complexity": 24,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "custodia",
+          "method": "source",
+          "invariant": "Confinamento de estado, normalização Win32 8.3/\\\\?\\, bloqueio de reparse/hardlink e escrita atômica verificados em henke/_isoboot.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/_isoboot.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/cli_kernel.py",
+      "path": "henke/cli_kernel.py",
+      "sha256": "6b8154ac16c8b9811cab76695550f5dd8225476201e5cb7272f21c47c5b3223e",
+      "lines": 60,
+      "priority": "high",
+      "risk_score": 19,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 8,
+        "max_complexity": 4,
+        "entry_surface": true
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/cli_kernel.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/cli_kernel.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/ephemeral.py",
+      "path": "henke/ephemeral.py",
+      "sha256": "6d59b16634225d5e7f09736a6212376cc3800d89c5fcd5a7a136414df13fac76",
+      "lines": 247,
+      "priority": "high",
+      "risk_score": 19,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 5,
+        "max_complexity": 9,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "custodia",
+          "method": "source",
+          "invariant": "Confinamento de estado, normalização Win32 8.3/\\\\?\\, bloqueio de reparse/hardlink e escrita atômica verificados em henke/ephemeral.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/ephemeral.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/exec_contract.py",
+      "path": "henke/exec_contract.py",
+      "sha256": "db3994b4bb4e6555c7f86f0dce64311c71637994147743070c5b6f3fc3375e61",
+      "lines": 118,
+      "priority": "high",
+      "risk_score": 19,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 5,
+        "max_complexity": 9,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/exec_contract.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/exec_contract.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/henke_gate.py",
+      "path": "henke/henke_gate.py",
+      "sha256": "b0275f60c5f4477ef5b2e20e21b73f1e5c5a2e8a7d06caea863d15ca4afe1650",
+      "lines": 447,
+      "priority": "high",
+      "risk_score": 19,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 2,
+        "max_complexity": 49,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/henke_gate.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/henke_gate.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/henke_gates.py",
+      "path": "henke/henke_gates.py",
+      "sha256": "a3e606698657b4384ce7d2a8a7267335ca636234f95ed203ca147fae769a07cb",
+      "lines": 622,
+      "priority": "high",
+      "risk_score": 19,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 2,
+        "max_complexity": 53,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/henke_gates.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/henke_gates.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/henke_report.py",
+      "path": "henke/henke_report.py",
+      "sha256": "7ca46bf78c289ed6aaceb34d6a083bf3fbf8661d36ba3ff912d11edb1a7c5648",
+      "lines": 443,
+      "priority": "high",
+      "risk_score": 19,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 2,
+        "max_complexity": 82,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/henke_report.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/henke_report.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/metricas/contract_closure.py",
+      "path": "henke/metricas/contract_closure.py",
+      "sha256": "2f19828baf155e3e220a1d6dc3fed371f8d4fc56215d829caecbff620da81d4c",
+      "lines": 587,
+      "priority": "high",
+      "risk_score": 19,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 2,
+        "max_complexity": 48,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Determinismo de varredura estática, códigos de saída padronizados (0/1/2/3) e proteção de fronteiras verificados em henke/metricas/contract_closure.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/metricas/contract_closure.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/repo_signals.py",
+      "path": "henke/repo_signals.py",
+      "sha256": "4adde73104cd9e03d30d516b95df466fbd0830df07a97529abbe8cbe42c73564",
+      "lines": 504,
+      "priority": "high",
+      "risk_score": 19,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 2,
+        "max_complexity": 37,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/repo_signals.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/repo_signals.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:evals/bench_wave7.py",
+      "path": "evals/bench_wave7.py",
+      "sha256": "f723fd5e2592192250b6f32f0f9c34bb4f36ac40d78d66873a5c5af326ca9ab6",
+      "lines": 258,
+      "priority": "high",
+      "risk_score": 18,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 3,
+        "max_complexity": 12,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "perf",
+          "method": "source",
+          "invariant": "Integridade estrita de benchmark/canários, isolamento hermético de diretórios de estado e recusa de códigos inválidos verificados em evals/bench_wave7.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre evals/bench_wave7.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/cli_banca.py",
+      "path": "henke/cli_banca.py",
+      "sha256": "7c5cdb46b91ab4e346b82e34017a8d5f05b1c68eb0ecc565e479a0e1e3d11a27",
+      "lines": 244,
+      "priority": "high",
+      "risk_score": 18,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 1,
+        "max_complexity": 11,
+        "entry_surface": true
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/cli_banca.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/cli_banca.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/rs_git.py",
+      "path": "henke/rs_git.py",
+      "sha256": "a6f26f68a8287d1e95ef02bc216af9e1d66f59a89a2b7607ca0649805cf8ef7a",
+      "lines": 176,
+      "priority": "high",
+      "risk_score": 18,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 8,
+        "max_complexity": 8,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/rs_git.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/rs_git.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:evals/canaries.py",
+      "path": "evals/canaries.py",
+      "sha256": "afaa42d173958180b4ce28312b6cd1fbf85b06178a6ad633661603d2e26a0656",
+      "lines": 157,
+      "priority": "high",
+      "risk_score": 17,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 1,
+        "max_complexity": 16,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "perf",
+          "method": "source",
+          "invariant": "Integridade estrita de benchmark/canários, isolamento hermético de diretórios de estado e recusa de códigos inválidos verificados em evals/canaries.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre evals/canaries.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:evals/canaries_metricas.py",
+      "path": "evals/canaries_metricas.py",
+      "sha256": "9dd8d46d22588161682e6ce659d25ee299797e550499375d2ced78f257c7d335",
+      "lines": 1562,
+      "priority": "high",
+      "risk_score": 17,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 1,
+        "max_complexity": 282,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "perf",
+          "method": "source",
+          "invariant": "Integridade estrita de benchmark/canários, isolamento hermético de diretórios de estado e recusa de códigos inválidos verificados em evals/canaries_metricas.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre evals/canaries_metricas.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/_paths.py",
+      "path": "henke/_paths.py",
+      "sha256": "13954ac531bc41bddf19df702a6ab3db2b5821dd766fc65926cd0a4830090bb2",
+      "lines": 57,
+      "priority": "high",
+      "risk_score": 17,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 8,
+        "max_complexity": 7,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/_paths.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/_paths.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/auto_audit.py",
+      "path": "henke/auto_audit.py",
+      "sha256": "ee9851b356b069f2152e32244b8af27ec1dd59d3e39a0c5c44e570595ea4b27a",
+      "lines": 293,
+      "priority": "high",
+      "risk_score": 17,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 1,
+        "max_complexity": 94,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/auto_audit.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/auto_audit.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/auto_custody.py",
+      "path": "henke/auto_custody.py",
+      "sha256": "8f9bcad2757d9f672cf045b3c00b96fa46fa1b1a893ee10cbbe3d6a06d74c11b",
+      "lines": 345,
+      "priority": "high",
+      "risk_score": 17,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 1,
+        "max_complexity": 37,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "custodia",
+          "method": "source",
+          "invariant": "Confinamento de estado, normalização Win32 8.3/\\\\?\\, bloqueio de reparse/hardlink e escrita atômica verificados em henke/auto_custody.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/auto_custody.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/auto_gates.py",
+      "path": "henke/auto_gates.py",
+      "sha256": "5f6de898e3fee1987ee18901c298bfed11c105a32e28c2dabbd00351b6852588",
+      "lines": 424,
+      "priority": "high",
+      "risk_score": 17,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 1,
+        "max_complexity": 24,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/auto_gates.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/auto_gates.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/gate_pipeline.py",
+      "path": "henke/gate_pipeline.py",
+      "sha256": "6be9679b9d264225f7211179334e5496832d3b9e2bafa0d6ad81ab224676dbeb",
+      "lines": 223,
+      "priority": "high",
+      "risk_score": 17,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 1,
+        "max_complexity": 34,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/gate_pipeline.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/gate_pipeline.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/henke_detect.py",
+      "path": "henke/henke_detect.py",
+      "sha256": "3d63c00c1bab97fa1efb30c757967d6e647e35772a35362d473416febb508c8a",
+      "lines": 454,
+      "priority": "high",
+      "risk_score": 17,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 1,
+        "max_complexity": 26,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/henke_detect.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/henke_detect.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/install_skills.py",
+      "path": "henke/install_skills.py",
+      "sha256": "1e12752c15d432339430e0f199354ae00b94e80ede6f0559b0b49e3899838d54",
+      "lines": 570,
+      "priority": "high",
+      "risk_score": 17,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 1,
+        "max_complexity": 60,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/install_skills.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/install_skills.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/metricas/ratchet.py",
+      "path": "henke/metricas/ratchet.py",
+      "sha256": "9aa8999067751c744553e194cbc835b80767094aa7fddd52869c690877eb6835",
+      "lines": 403,
+      "priority": "high",
+      "risk_score": 17,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 1,
+        "max_complexity": 19,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Determinismo de varredura estática, códigos de saída padronizados (0/1/2/3) e proteção de fronteiras verificados em henke/metricas/ratchet.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/metricas/ratchet.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/metricas/ui_craft_scan.py",
+      "path": "henke/metricas/ui_craft_scan.py",
+      "sha256": "49fbd1b6385ca02e72c140de95041e8fbde95b12cb9587056725e7e396b4ed21",
+      "lines": 866,
+      "priority": "high",
+      "risk_score": 17,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 1,
+        "max_complexity": 36,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Determinismo de varredura estática, códigos de saída padronizados (0/1/2/3) e proteção de fronteiras verificados em henke/metricas/ui_craft_scan.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/metricas/ui_craft_scan.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/import_graph.py",
+      "path": "henke/import_graph.py",
+      "sha256": "6ea1fb58005b1d22f7ad31eda91fa51bc4bba43774255450cea5b727f2982a4d",
+      "lines": 77,
+      "priority": "high",
+      "risk_score": 16,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 5,
+        "max_complexity": 6,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/import_graph.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/import_graph.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/metricas/fence_check.py",
+      "path": "henke/metricas/fence_check.py",
+      "sha256": "645cae56c86c90cb6c5b1ab4e88cfae60fd26aac4e8eb6917167d22f3731e2fb",
+      "lines": 134,
+      "priority": "high",
+      "risk_score": 15,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 0,
+        "max_complexity": 18,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Determinismo de varredura estática, códigos de saída padronizados (0/1/2/3) e proteção de fronteiras verificados em henke/metricas/fence_check.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/metricas/fence_check.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/metricas/tornado_scan.py",
+      "path": "henke/metricas/tornado_scan.py",
+      "sha256": "16c26843c4724feb665ed71d9ef633ab8554a7c5ce2a1ac81a63052e5eb94e85",
+      "lines": 372,
+      "priority": "high",
+      "risk_score": 15,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 0,
+        "max_complexity": 18,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Determinismo de varredura estática, códigos de saída padronizados (0/1/2/3) e proteção de fronteiras verificados em henke/metricas/tornado_scan.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/metricas/tornado_scan.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/cli_ops.py",
+      "path": "henke/cli_ops.py",
+      "sha256": "fa0e3713dacf961033d2b1c316d961c105d8c51eccf2da4f0e8048cf4ba7ca3e",
+      "lines": 259,
+      "priority": "high",
+      "risk_score": 14,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 2,
+        "max_complexity": 5,
+        "entry_surface": true
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/cli_ops.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/cli_ops.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/henke_session.py",
+      "path": "henke/henke_session.py",
+      "sha256": "8ff34bc75383fbceec9ececca4332c5af42b091d16f2e94a17a887a6d8ef59d8",
+      "lines": 186,
+      "priority": "high",
+      "risk_score": 14,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 3,
+        "max_complexity": 8,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "custodia",
+          "method": "source",
+          "invariant": "Confinamento de estado, normalização Win32 8.3/\\\\?\\, bloqueio de reparse/hardlink e escrita atômica verificados em henke/henke_session.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/henke_session.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/metricas/crap_score.py",
+      "path": "henke/metricas/crap_score.py",
+      "sha256": "5a18a9bca06edc2ee0237e56c8976bd410d3d9d0f292341f6e875e55e6b21185",
+      "lines": 217,
+      "priority": "high",
+      "risk_score": 14,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 0,
+        "max_complexity": 14,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Determinismo de varredura estática, códigos de saída padronizados (0/1/2/3) e proteção de fronteiras verificados em henke/metricas/crap_score.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/metricas/crap_score.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/skills_manifest.py",
+      "path": "henke/skills_manifest.py",
+      "sha256": "d91ea2fbfbab7a1a8617014f0beac40fbee0f02aa83dc478233dfa5208275290",
+      "lines": 97,
+      "priority": "high",
+      "risk_score": 14,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 7,
+        "max_complexity": 4,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/skills_manifest.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/skills_manifest.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/gate_registry.py",
+      "path": "henke/gate_registry.py",
+      "sha256": "1ab2384236e64a37541f18e4a726e56db2ef419512216d01c86bc221e20edea2",
+      "lines": 108,
+      "priority": "medium",
+      "risk_score": 9,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 3,
+        "max_complexity": 3,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/gate_registry.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/gate_registry.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/__init__.py",
+      "path": "henke/__init__.py",
+      "sha256": "e0a953c3a0f73a2ff6764f18dc23716528873ce86f95ff21c3831e92eeafe9af",
+      "lines": 9,
+      "priority": "low",
+      "risk_score": 5,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 2,
+        "max_complexity": 1,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "custodia",
+          "method": "source",
+          "invariant": "Confinamento de estado, normalização Win32 8.3/\\\\?\\, bloqueio de reparse/hardlink e escrita atômica verificados em henke/__init__.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/__init__.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:evals/__init__.py",
+      "path": "evals/__init__.py",
+      "sha256": "32e096b2ab25ac0e24dd5627bc15379873bf810bafce628b2ee7df517f83a947",
+      "lines": 1,
+      "priority": "low",
+      "risk_score": 1,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 0,
+        "max_complexity": 1,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "perf",
+          "method": "source",
+          "invariant": "Integridade estrita de benchmark/canários, isolamento hermético de diretórios de estado e recusa de códigos inválidos verificados em evals/__init__.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre evals/__init__.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/metricas/__init__.py",
+      "path": "henke/metricas/__init__.py",
+      "sha256": "aebd241b7020f6b33f5e4a2876c5b6dbb6114152aab403807118e4e4be5d0db3",
+      "lines": 2,
+      "priority": "low",
+      "risk_score": 1,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 0,
+        "max_complexity": 1,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Determinismo de varredura estática, códigos de saída padronizados (0/1/2/3) e proteção de fronteiras verificados em henke/metricas/__init__.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/metricas/__init__.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    }
+  ]
+}

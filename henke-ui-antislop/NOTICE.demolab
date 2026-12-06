@@ -1,0 +1,12 @@
+Gemini Frontend Design — Google Gemini
+Source: https://github.com/google-gemini/demolab/blob/6a5e364114af46a31afd64f833a41e3d83271da6/skills/gemini-frontend-design/SKILL.md
+Commit: 6a5e364114af46a31afd64f833a41e3d83271da6
+License: Apache-2.0; full text is in LICENSE.demolab.
+
+Henke modifications, 2026-12-02: translated and reduced the opening-format and
+below-the-fold continuity guidance from section 2. Incorporated only in the
+explicitly attributed composition paragraph of SKILL.md. The rest of SKILL.md
+remains under the Henke project license. No executable code was imported.
+
+Upstream attribution retained: author Google Gemini; origin gemini-original;
+version 1.0.0. No separate NOTICE file exists at the inspected upstream root.

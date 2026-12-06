@@ -225,7 +225,10 @@ def ensure_isolated(script_file: str, argv: list) -> None:
                     or a.startswith("--"):
                 continue
             merged += a[1:]
-    for ch in ("S", "P"):
+    if (getattr(getattr(rs, "flags", None), "dont_write_bytecode", 0)
+            or os.environ.get("HENKE_MODE", "").strip().upper() == "ANALISAR") and "B" not in merged:
+        merged += "B"
+    for ch in ("S", "P", "B"):
         if ch in merged and ch not in BOOT_FLAG:
             extra += ch
     child_argv = [str(exe), BOOT_FLAG + extra, script, *list(argv)]
@@ -266,4 +269,8 @@ def python_argv(script, *args):
     nunca abrem no processo do portão."""
     rs = _real_sys()
     exe = getattr(rs, "executable", None) or sys.executable
-    return [exe, BOOT_FLAG, str(script), *args]
+    flag = BOOT_FLAG
+    if (getattr(getattr(rs, "flags", None), "dont_write_bytecode", 0)
+            or os.environ.get("HENKE_MODE", "").strip().upper() == "ANALISAR"):
+        flag = BOOT_FLAG + "B"
+    return [exe, flag, str(script), *args]

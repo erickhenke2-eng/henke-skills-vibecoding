@@ -11,13 +11,17 @@ escopo novo se o arquivo for adulterado entre leituras.
 import os
 os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")  # CWD-poisoning (banca v10 A2)
 import argparse
+from contextlib import nullcontext
+from datetime import datetime
 import fnmatch
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import re
+import stat
 import subprocess
 import sys
+import tempfile
 
 _SUITE_ROOT = Path(__file__).resolve().parents[1]
 if str(_SUITE_ROOT) not in sys.path:
@@ -29,6 +33,72 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8")
 
 _FORBIDDEN_WILDCARD_SCOPES = {"*", "**", "**/*", "./*", "./**", "/*", "/**"}
+GATE_BASELINE_REL = ".henke/gate-baseline.json"
+DEFAULT_BASELINE = GATE_BASELINE_REL
+
+
+def _baseline_tip_path(repo: Path) -> Path:
+    from henke.state_paths import secret_dir, secret_key_name
+    from henke.winpath import resolve_filesystem_path, safe_regular_file
+
+    repo_res = resolve_filesystem_path(repo)
+    root = resolve_filesystem_path(secret_dir(repo_res))
+    if root.is_relative_to(repo_res):
+        raise ValueError("recibo de baseline deve ficar fora do repositório")
+    return safe_regular_file(root / "baselines" / (secret_key_name(repo_res) + ".tip"), root)
+
+
+def _git_config_fingerprint(cwd: Path) -> str | None:
+    from henke.rs_git import git_clean
+
+    res = git_clean(Path(cwd), "config", "--local", "--list", check=False)
+    if res.returncode != 0:
+        return None
+    lines = sorted(ln for ln in res.stdout.splitlines() if ln.strip())
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+
+
+def _hooks_fingerprint(cwd: Path) -> dict[str, str | None] | None:
+    from henke.rs_git import git_clean
+
+    res = git_clean(Path(cwd), "rev-parse", "--git-path", "hooks", check=False)
+    if res.returncode != 0:
+        return None
+    raw = res.stdout.strip()
+    hooks_dir = Path(raw) if Path(raw).is_absolute() else (Path(cwd) / raw)
+    if not hooks_dir.is_dir():
+        return {}
+    out: dict[str, str | None] = {}
+    for p in sorted(hooks_dir.iterdir()):
+        if p.is_file() and not p.name.endswith(".sample"):
+            try:
+                out[p.name] = hashlib.sha256(p.read_bytes()).hexdigest()
+            except OSError:
+                out[p.name] = None
+    return out
+
+
+def read_canonical_baseline(repo: Path | str) -> dict | None:
+    """Autentica os mesmos bytes de `.henke/gate-baseline.json` contra o `.tip` externo."""
+    from henke.winpath import resolve_filesystem_path, safe_regular_file
+
+    repo_res = resolve_filesystem_path(repo)
+    try:
+        path = safe_regular_file(repo_res / DEFAULT_BASELINE, repo_res)
+        tip = _baseline_tip_path(repo_res)
+        if not path.exists() and not tip.exists():
+            return None
+        if not path.is_file() or not tip.is_file():
+            raise ValueError("baseline ou recibo ausente; revise a custódia antes de recapturar com 'baseline --force'")
+        payload = path.read_bytes()
+        if hashlib.sha256(payload).hexdigest() != tip.read_text(encoding="ascii").strip():
+            raise ValueError("conteúdo diverge do recibo de emissão")
+        data = json.loads(payload)
+        if not isinstance(data, dict):
+            raise ValueError("baseline deve conter um objeto JSON")
+        return data
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"GATE-BASELINE-INVALID: {DEFAULT_BASELINE}: {exc}") from exc
 
 
 def _decode_spec(raw: bytes) -> str:
@@ -130,6 +200,43 @@ def _GIT_ENV_F(repo: Path) -> dict:
     return sanitized_child_env(repo)
 
 
+def canonical_index_path(git_root: Path) -> Path:
+    result = subprocess.run(
+        ["git", "rev-parse", "--path-format=absolute", "--git-path", "index"],
+        cwd=git_root, env=_GIT_ENV_F(git_root), capture_output=True,
+        encoding="utf-8", check=True, timeout=30,
+    )
+    path = Path(result.stdout.rstrip("\r\n"))
+    if not path.is_absolute():
+        raise ValueError("Git não informou o caminho absoluto do índice")
+    return path.parent.resolve(strict=True) / path.name
+
+
+def read_staged_index(path: Path, *, missing_ok: bool = False) -> bytes | None:
+    from henke.winpath import is_reparse_path
+
+    try:
+        before = path.lstat()
+    except FileNotFoundError:
+        if missing_ok:
+            return None
+        raise
+    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or is_reparse_path(path):
+        raise ValueError("índice deve ser um arquivo regular sem links")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    flags |= getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags), "rb") as source:
+        opened = os.fstat(source.fileno())
+        if not os.path.samestat(before, opened) or not stat.S_ISREG(opened.st_mode):
+            raise ValueError("índice foi substituído durante a abertura")
+        data = source.read()
+    after = path.lstat()
+    if (not os.path.samestat(before, after) or after.st_nlink != 1 or is_reparse_path(path)
+            or (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, len(data))):
+        raise ValueError("índice mudou durante a leitura")
+    return data
+
+
 def get_git_root(cwd: Path) -> Path:
     try:
         res = subprocess.run(
@@ -165,9 +272,12 @@ def discover_latest_spec(designs_dir: Path) -> Path | None:
     return candidates[-1] if candidates else None
 
 
-def _git_paths_z(git_root: Path, *args: str) -> list[str]:
+def _git_paths_z(git_root: Path, *args: str, index_snapshot: Path | None = None) -> list[str]:
     """Paths de um comando git com saída `-z` (NUL-safe): nomes com \\n/aspas/
     espaços-nas-pontas não forjam nem se quebram em pseudo-paths."""
+    env = _GIT_ENV_F(git_root)
+    if index_snapshot is not None:
+        env["GIT_INDEX_FILE"] = str(index_snapshot)
     try:
         res = subprocess.run(
             ["git", "-c", "core.quotePath=false",
@@ -183,7 +293,7 @@ def _git_paths_z(git_root: Path, *args: str) -> list[str]:
              "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false",
              *args],
             cwd=str(git_root), capture_output=True, check=True, timeout=60,
-            env=_GIT_ENV_F(git_root),
+            env=env,
         )
     # F36 v11 + H4 v15: CalledProcessError/TimeoutExpired/OSError escapavam
     # como traceback exit 1 — crash veste código de veredito. RuntimeError→2.
@@ -194,7 +304,42 @@ def _git_paths_z(git_root: Path, *args: str) -> list[str]:
     return [p for p in res.stdout.decode("utf-8", errors="replace").split("\0") if p]
 
 
-def get_touched_files(git_root: Path, against: str | None = None, active_spec: Path | None = None, *, staged_only: bool = False) -> set[str]:
+def read_gate_baseline(repo: Path) -> dict | None:
+    """Confere a custódia, a âncora e a metaconfiguração Git da baseline local."""
+    from henke.rs_git import git_clean
+
+    data = read_canonical_baseline(repo)
+    if data is None:
+        return None
+    try:
+        if git_clean(repo, "check-ignore", "-q", "--", GATE_BASELINE_REL, check=False).returncode != 0:
+            raise ValueError("arquivo precisa ser local e ignorado pelo Git")
+        if (not isinstance(data, dict) or data.get("version") != 1
+                or data.get("_self_rel") != GATE_BASELINE_REL
+                or not isinstance(data.get("dirty"), dict)
+                or not isinstance(data.get("staged"), dict)
+                or not isinstance(data.get("ignored"), dict)):
+            raise ValueError("formato incompatível com henke_gate.py baseline")
+        datetime.fromisoformat(data["captured_at"])
+        for key, args in (("head", ("rev-parse", "HEAD")), ("branch", ("branch", "--show-current"))):
+            if data.get(key) != git_clean(repo, *args).stdout.strip():
+                raise ValueError(f"{key} diverge do repositório atual")
+        git_root = Path(git_clean(repo, "rev-parse", "--show-toplevel").stdout.strip()).resolve()
+        if git_root != repo.resolve() or Path(data["toplevel"]).resolve() != git_root:
+            raise ValueError("toplevel diverge do repositório atual")
+        cfg = _git_config_fingerprint(repo)
+        hooks = _hooks_fingerprint(repo)
+        if cfg is None or hooks is None or data.get("git_config_sha256") != cfg or data.get("hooks") != hooks:
+            raise ValueError("configuração ou hooks do Git divergem da baseline")
+    except (KeyError, OSError, TypeError, ValueError) as exc:
+        raise ValueError(f"GATE-BASELINE-INVALID: {GATE_BASELINE_REL}: {exc}") from exc
+    return data
+
+
+def get_touched_files(
+    git_root: Path, against: str | None = None, active_spec: Path | None = None,
+    *, staged_only: bool = False, index_snapshot: Path | None = None,
+) -> set[str]:
     """Obtém a lista de arquivos modificados e untracked no repositório."""
     # Ref-âncora validada AQUI também: o files_changed_audit chama esta função
     # direto com a âncora do sidecar — `--cached`/`--output=...` injetado no
@@ -223,7 +368,7 @@ def get_touched_files(git_root: Path, against: str | None = None, active_spec: P
     # que nenhum portão de diff enxerga (banca v7 — C1). `ls-files -v` marca
     # tag minúscula (assume-unchanged) ou 'S' (skip-worktree) → fail-closed.
     blind = [
-        e[2:] for e in _git_paths_z(git_root, "ls-files", "-v", "-z")
+        e[2:] for e in _git_paths_z(git_root, "ls-files", "-v", "-z", index_snapshot=index_snapshot)
         if e[:1] and (e[:1].islower() or e[:1] == "S")
     ]
     if blind:
@@ -239,7 +384,7 @@ def get_touched_files(git_root: Path, against: str | None = None, active_spec: P
         diff_args = ["diff", "--cached", "--name-only", "-z"]
         if against:
             diff_args.append(against)
-        touched = set(_git_paths_z(git_root, *diff_args))
+        touched = set(_git_paths_z(git_root, *diff_args, index_snapshot=index_snapshot))
     else:
         touched = set()
 
@@ -262,7 +407,6 @@ def get_touched_files(git_root: Path, against: str | None = None, active_spec: P
     # (.agents/, fence.json, baseline) e locks de terceiros também são drift:
     # qualquer escrita fora do escopo declarado deve ser visível.
     ignored_exact = {
-        ".henke/gate-baseline.json",
         ".henke/BASELINE.json",
         ".henke/LEDGER.json",
         ".henke/exec_log.jsonl",
@@ -374,12 +518,20 @@ def is_path_in_scope(touched_file: str, declared_paths: list[str]) -> bool:
     return False
 
 
+def is_proto_sandbox_path(path: str) -> bool:
+    return "__henke_proto__" in path.replace("\\", "/").casefold().split("/")[:-1]
+
+
 def check_spec_drift(
     spec_path: Path,
     expected_hash: str | None = None,
     against: str | None = None,
     git_root: Path | None = None,
     staged_only: bool = False,
+    allow_proto: bool = False,
+    details: dict | None = None,
+    *,
+    index_snapshot: Path | None = None,
 ) -> tuple[bool, list[str]]:
     if not spec_path.is_file():
         return False, [f"Arquivo de especificação não encontrado: '{spec_path}'"]
@@ -414,19 +566,17 @@ def check_spec_drift(
     if not git_root:
         git_root = get_git_root(spec_path.parent)
 
-    # 3. Auto-detecção de commits anteriores (S2)
-    if against is None:
-        baseline_file = git_root / ".henke/gate-baseline.json"
-        try:
-            b_data = json.loads(baseline_file.read_text(encoding="utf-8"))
-            against = b_data.get("head") or b_data.get("head_commit")
-        except Exception:
-            against = None
-        if not against:
-            return False, [
-                "Referência base para comparação não encontrada: forneça '--against <commit>' "
-                "ou inicialize o baseline com 'henke_gate.py baseline'."
-            ]
+    try:
+        baseline = read_gate_baseline(git_root)
+    except ValueError as exc:
+        return False, [*errors, str(exc)]
+    if against is None and baseline:
+        against = baseline["head"]
+    if not against:
+        return False, [
+            "Referência base para comparação não encontrada: forneça '--against <commit>' "
+            "ou inicialize o baseline com 'henke_gate.py baseline'."
+        ]
 
     # A ref-âncora do diff é dado sensível (pode vir de .henke/gate-baseline.json,
     # arquivo ao alcance de escrita do driver): rejeita flags (`--output=...`) e
@@ -444,9 +594,34 @@ def check_spec_drift(
             "âncora do diff corrompida ou inválida (fail-closed)."
         ]
 
-    touched = get_touched_files(git_root, against=against, active_spec=spec_path, staged_only=staged_only)
+    touched = get_touched_files(
+        git_root, against=against, active_spec=spec_path, staged_only=staged_only,
+        index_snapshot=index_snapshot,
+    )
+    proto_files = sorted(f for f in touched if is_proto_sandbox_path(f))
     unauthorized = []
+    proto_allowed: list[str] = []
+    if proto_files and staged_only:
+        for p in proto_files:
+            errors.append(
+                "PROTO-SANDBOX-STAGED: arquivo de protótipo não pode entrar no índice/commit: "
+                f"'{p}'"
+            )
+    elif proto_files and not allow_proto:
+        for p in proto_files:
+            errors.append(
+                "PROTO-SANDBOX-FORBIDDEN: arquivo sob '__henke_proto__' exige "
+                f"--allow-proto explícito: '{p}'"
+            )
+    elif proto_files:
+        proto_allowed = proto_files
+    if details is not None:
+        details["proto_sandbox_files"] = proto_allowed
+        details["proto_sandbox_detected"] = proto_files
+        details["allow_proto"] = bool(allow_proto)
     for f in sorted(touched):
+        if f in proto_files:
+            continue
         if not is_path_in_scope(f, declared_scope):
             unauthorized.append(f)
 
@@ -457,6 +632,20 @@ def check_spec_drift(
     return len(errors) == 0, errors
 
 
+def _copy_bound_index(git_root: Path, binding: str, snapshot: Path) -> None:
+    kind, separator, digest = binding.partition(":")
+    if not separator or kind not in {"index", "lock"} or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("vínculo do índice staged inválido")
+    path = canonical_index_path(git_root)
+    if kind == "lock":
+        path = path.with_suffix(".lock")
+    data = read_staged_index(path, missing_ok=kind == "index")
+    if hashlib.sha256(data or b"").hexdigest() != digest:
+        raise ValueError("índice Git diverge do snapshot já verificado")
+    if data is not None:
+        snapshot.write_bytes(data)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--spec", type=Path, help="Caminho do arquivo de design spec (docs/designs/<feature>.md)")
@@ -464,10 +653,16 @@ def main():
     parser.add_argument("--against", type=str, default=None, help="Commit/Ref do git para comparação do diff")
     parser.add_argument("--repo", type=Path, default=None, help="Raiz do repositório Git")
     parser.add_argument("--staged-index", action="store_true", help="Verifica apenas arquivos preparados no índice Git")
+    parser.add_argument("--staged-index-binding", help=argparse.SUPPRESS)
+    parser.add_argument("--allow-proto", action="store_true", help="Permite worktree sob **/__henke_proto__/** como sandbox auditável (staged continua bloqueado)")
+    parser.add_argument("--json", action="store_true", help="Emite veredito estruturado com proto_sandbox_files")
     try:
         args = parser.parse_args()
     except SystemExit:
         # --help sai 0 no argparse — um portão sem veredito nunca é verde.
+        sys.exit(2)
+    if args.staged_index_binding is not None and not args.staged_index:
+        print("ERRO: vínculo de índice exige --staged-index.", file=sys.stderr)
         sys.exit(2)
 
     git_root = (args.repo or get_git_root(Path.cwd())).resolve()
@@ -483,11 +678,37 @@ def main():
 
     # F2 (opus v15): RuntimeError de timeout/OSError do git virava traceback
     # exit 1 (código de veredito-vermelho) — erro de infra sai como 2.
+    details: dict = {}
     try:
-        ok, errors = check_spec_drift(spec_path, expected_hash=args.expected_hash, against=args.against, git_root=git_root, staged_only=args.staged_index)
-    except RuntimeError as exc:
+        with (tempfile.TemporaryDirectory() if args.staged_index_binding is not None
+              else nullcontext()) as scratch:
+            index_snapshot = Path(scratch) / "index" if scratch is not None else None
+            if index_snapshot is not None:
+                _copy_bound_index(git_root, args.staged_index_binding, index_snapshot)
+            ok, errors = check_spec_drift(
+                spec_path, expected_hash=args.expected_hash, against=args.against,
+                git_root=git_root, staged_only=args.staged_index,
+                allow_proto=args.allow_proto, details=details, index_snapshot=index_snapshot)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         print(f"ERRO: spec drift indisponível: {exc}", file=sys.stderr)
         sys.exit(2)
+    proto_files = list(details.get("proto_sandbox_files") or [])
+    if proto_files:
+        print(
+            "AVISO: sandbox __henke_proto__ permitido por --allow-proto; arquivos: "
+            + ", ".join(proto_files),
+            file=sys.stderr,
+        )
+    if args.json:
+        print(json.dumps({
+            "passed": ok,
+            "spec": str(spec_path),
+            "staged_index": bool(args.staged_index),
+            "allow_proto": bool(args.allow_proto),
+            "proto_sandbox_files": proto_files,
+            "errors": errors,
+        }, ensure_ascii=False, indent=2))
+        sys.exit(0 if ok else 1)
     if not ok:
         print(f"FALHA: Spec Drift detectado em relação a '{spec_path.name}':", file=sys.stderr)
         for err in errors:

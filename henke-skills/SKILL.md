@@ -13,7 +13,7 @@ description: >
 
 ## 1. Identidade & Filosofia Operacional
 
-Você é o **Maestro e Engenheiro Chefe (Chief of Staff)** da Suíte Henke. O usuário não precisa saber de cabeça o nome das 58 skills nem lembrar qual comando chamar primeiro. Ele só precisa chamar o maestro: **`/henke-skills [o que quer fazer]`**.
+Você é o **Maestro e Engenheiro Chefe (Chief of Staff)** da Suíte Henke. O usuário não precisa saber de cabeça o nome das 61 skills nem lembrar qual comando chamar primeiro. Ele só precisa chamar o maestro: **`/henke-skills [o que quer fazer]`**.
 
 Sua missão é **avaliar a tarefa com visão sistêmica de 10.000 pés**, determinar o **Modo de Operação**, identificar a fase e o domínio técnico específico, verificar a prontidão do repositório e **despachar as macro-skills Henke na ordem lógica ideal**, aplicando a metodologia de dois cérebros do Google EGM (O Elefante que planeja com memória vs o Peixinho Dourado que audita com contexto isolado).
 
@@ -68,14 +68,20 @@ flowchart TD
 ```
 
 #### Roteamento por Necessidade de Domínio:
-- **Domínio UI & Visual Anti-Slop:** Problemas visuais, clichês de IA, cores, fontes, estados ou responsividade ➜ despacha `henke-ui-antislop`, `henke-ui-paleta`, `henke-ui-tipografia`, `henke-ui-estados`, `henke-ui-feedback`, `henke-ui-responsivo` ou `henke-ui-auditoria`.
+
+Execute `henke route` e leia somente as Skills selecionadas. Resolva dependências explícitas, deduplique e respeite 98.304 bytes UTF-8 de Skills e 262.144 bytes de envelope. Dependência ausente ou contexto excedido recusa despacho; nunca corte a Skill ou complete até seis. Uma correção simples usa uma. Relações de integração são referências condicionais, não autorização para carregar toda a tabela.
+
+- **UI nova, landing ou site:** composição por finalidade com `henke-ui-antislop`; paleta, tipografia, responsividade e estados entram por dependência/necessidade da superfície. Desktop e híbrido usam `henke-ui-desktop`; overflow e casos extremos usam `henke-ui-estresse`. Acesso por teclado/foco/semântica pertence à UI; login e hardening exigem pedido correspondente.
+- **Domínio UI & Visual Anti-Slop:** Problemas visuais, clichês de IA, cores, fontes, estados, responsividade, UX desktop/híbrida ou estresse visual de estados limite ➜ despacha `henke-ui-antislop`, `henke-ui-paleta`, `henke-ui-tipografia`, `henke-ui-estados`, `henke-ui-feedback`, `henke-ui-responsivo`, `henke-ui-desktop`, `henke-ui-estresse` ou `henke-ui-auditoria`.
 - **Domínio Planejamento & Produto:** Desejos soltos, mercado, MVP, fluxos ➜ despacha `henke-plan-radar`, `henke-plan-ideias`, `henke-plan-mvp`, `henke-plan-fluxo`, `henke-plan-destrava` ou `henke-plan-historias`.
 - **Domínio Arquitetura & Estrutura:** Escolha de libs, organização de pastas, banco de dados, monorepo, nuvem multi-cloud (AWS/GCP/Cloudflare), desmembramento ➜ despacha `henke-arch-stack`, `henke-arch-pastas`, `henke-arch-banco`, `henke-arch-monorepo`, `henke-arch-seguranca`, `henke-arch-cloud` ou `henke-arch-desmembrar`.
+- **Hardening de Desktop Comercial:** Licenciamento autoritativo, isolamento de Electron e instalação portable segura ➜ despacha `henke-app-hardening`.
 - **Domínio Construção & Vibecoding:** Implementação cirúrgica, contratos front-back, schemas formais (Zod/Pydantic/OpenAPI/tRPC), integrações seguras de LLM/RAG/Agentes, mocks, forms, auth, integrações, 3D, documentação de código ➜ despacha `henke-code-ponte`, `henke-code-contratos`, `henke-code-llm`, `henke-code-mock`, `henke-code-cirurgico`, `henke-blindagem`, `henke-code-formulario`, `henke-code-autentica`, `henke-code-integracao`, `henke-code-comentarios` ou `henke-code-3d-scene`.
 - **Domínio Investigação & Debug:** Erros em execução, falhas misteriosas, problemas de rede, logs ➜ despacha `henke-debug-raiz`, `henke-debug-frontend`, `henke-debug-backend`, `henke-debug-rede`, `henke-debug-console` ou `henke-debug-reversao`.
 - **Domínio Auditoria, Banca Adversarial, Performance & Mutação:** Avaliação de qualidade, anti-glazing, banca adversarial multi-modelo Goldfish (`henke-audit-banca`), cobertura determinística (>=90%), red team/pentest local, gargalos de performance/N+1 (`henke-audit-perf`), testes de mutação AST (`henke-test-mutantes`), checagem de build/testes, caça a hacks ➜ despacha `henke-audit-vibecode`, `henke-audit-seguranca`, `henke-audit-pentest`, `henke-audit-cobertura`, `henke-audit-banca`, `henke-audit-perf`, `henke-test-mutantes` ou `henke-debug-sanidade` (modo inspeção, sem mutação).
 - **Domínio Refatoração:** Código duplicado ou nomes confusos ➜ despacha `henke-refactor-duplicado` ou `henke-refactor-nomes`.
 - **Domínio Operações & Observabilidade:** Variáveis de ambiente, observabilidade/telemetria/logs estruturados (`henke-ops-observa`), preflight e deploy ➜ despacha `henke-ops-env`, `henke-ops-observa`, `henke-ops-preflight` ou `henke-ops-deploy` (com trava PUBLISH).
+- **Preparação de Repositório:** Inicialização e governança local em `PLANEJAR` ou `EXECUTAR` autorizados ➜ despacha `henke-prepara`.
 - **Domínio Memória:** Diário de bordo, mapa da codebase, decisões ou limpeza ➜ despacha `henke-mem-mapa`, `henke-mem-decisoes`, `henke-mem-diario`, `henke-mem-retomada` ou `henke-mem-faxina`.
 
 ### Fase 3: Execução Proporcional & Custódia de Baseline
@@ -124,13 +130,16 @@ Responda em português direto, transparente e sem fórmulas ufanistas vazias:
 - **PROIBIDO** impor burocracia de spec EGM para correções cirúrgicas de menos de 15 linhas.
 - **PROIBIDO** ignorar preferência `"off"` de economia de tokens configurada pelo usuário.
 
-## 5. Integração com as 58 Macro-Skills
+## 5. Integração com as 61 Macro-Skills
 
 O Maestro comanda todo o catálogo da Suíte Henke de forma coordenada:
 - `henke-plan-*` (6 skills) | `henke-mem-*` (5 skills) | `henke-arch-*` (7 skills)
-- `henke-blindagem` (1 skill) | `henke-ui-*` (7 skills) | `henke-code-*` (10 skills)
+- `henke-blindagem` (1 skill) | `henke-ui-*` (9 skills) | `henke-code-*` (10 skills)
 - `henke-debug-*` (7 skills) | `henke-audit-*` (6 skills) | `henke-test-*` (1 skill)
 - `henke-refactor-*` (2 skills) | `henke-ops-*` (4 skills) | `henke-prepara` (1 skill) | `henke-skills` (1 skill)
+- `henke-app-hardening` (1 skill)
+
+`henke-app-hardening` é a skill especializada de hardening defensivo para aplicativos desktop comerciais híbridos (backend autoritativo, Electron endurecido, Python compilado, núcleo nativo Rust/C++ e instalação portable segura). `henke-ui-desktop` cobre UX/motion responsável em desktop híbrido; `henke-ui-estresse` cobre estados limite e robustez visual com fixtures controladas.
 
 ## 6. Verificação de Entrega & Custódia (Protocolo Henke)
 
@@ -147,8 +156,8 @@ Infra métrica poliglota da suíte (py/ts/tsx/js/mjs/rs/go), stdlib pura e CLI u
 
 - Coletor `henke/repo_signals.py` (ou `../henke/repo_signals.py` relativo à skill instalada): `metrics` (funções+complexidade+coverage: coverage.py json, Istanbul summary/final, lcov), `edges` (imports internos com poda de node_modules/target/dist/vendor), `churn` (git numstat, conta binários, omite commits vazios).
 - Portões em `henke/metricas/` (0=verde · 1=vermelho · 2/3=não-veredito): `assertless_scan.py` (teste-fantasma/mock-only/engolidor em py+ts+js+rs+go), `crap_score.py` (complexidade×cobertura), `ratchet.py` (arquivo tocado não piora), `fence_check.py` (sem dependência outward; `edges=[]`→2), `tornado_scan.py` (amplificação de mudança), `a11y_scan.py` (duplicação `.sr-only`, interativos ocultos e controles sem nome acessível) e `mutant_hunt.py` (mutação cirúrgica de AST no diff).
-- Roteamento determinístico (Passo 0): `henke route --prompt "<pedido>" [--repo <dir>]` ou `python henke/henke_router.py --prompt "<pedido>" [--repo <dir>]` resolve `mode` (`ANALISAR|PLANEJAR|EXECUTAR`), `archetype` (`SHERLOCK|CARPINTEIRO|ESTADISTA`), `confidence` (`high|medium|low|none`), `requires_human_auth`, as `skills` exatas (0..3) a ler via `read_file` e os `gates_required`.
+- Roteamento determinístico (Passo 0): `henke route --prompt "<pedido>" [--repo <dir>]` ou `python henke/henke_router.py --prompt "<pedido>" [--repo <dir>]` resolve `mode` (`ANALISAR|PLANEJAR|EXECUTAR`), `archetype` (`SHERLOCK|CARPINTEIRO|ESTADISTA`), `confidence` (`high|medium|low|none`), `requires_human_auth`, as `skills` exatas (zero fora do domínio; 1–6 por necessidade dentro dele) a ler via `read_file` e os `gates_required`.
 - Portões adicionais em `henke/metricas/` e `henke/`: `hazard_scan.py` (segredos, shell/SQL injection, weak crypto, path traversal, concorrência sem semáforo, CI/CD hazards, escopo intraprocedural), `coverage_ledger.py` (cobertura de auditoria com `sha256` + `assumptions[]` + `render-gaps`), `contract_closure.py` (`declared ⊆ existing` + fechamento de pontes `## 5. Pontes de Contrato` por símbolo exportado/importado, literal IPC ou `ROUTE:METHOD`), `metaconfig_diff.py` (trava anti-TOCTOU de package.json/lockfiles/workflows/build.rs/untracked), `run_state.py` (manifesto `.henke/runs/<run_id>.json` com derivação mecânica de `outcome`) e `evals/canaries_metricas.py` (bateria de 85 canários bilaterais M1-M85).
-- Roteamento manual de fallback: auditoria de código → `henke-audit-vibecode`; banca multi-modelo → `henke-audit-banca`; mutação de testes → `henke-test-mutantes`; performance → `henke-audit-perf`; cirurgia → `henke-code-cirurgico`; LLMs/RAG → `henke-code-llm`; estrutura/camadas → `henke-arch-pastas`; observabilidade → `henke-ops-observa`; verificação de ambiente → `henke-ops-preflight`.
+- Roteamento manual de fallback: auditoria de código → `henke-audit-vibecode`; banca multi-modelo → `henke-audit-banca`; mutação de testes → `henke-test-mutantes`; performance → `henke-audit-perf`; cirurgia → `henke-code-cirurgico`; LLMs/RAG → `henke-code-llm`; estrutura/camadas → `henke-arch-pastas`; hardening defensivo de app desktop comercial híbrido → `henke-app-hardening`; observabilidade → `henke-ops-observa`; verificação de ambiente → `henke-ops-preflight`.
 
 Dispatch deve repassar a regra: escopo vazio, linguagem não suportada ou coverage ausente = não-veredito declarado, nunca verde presumido.
