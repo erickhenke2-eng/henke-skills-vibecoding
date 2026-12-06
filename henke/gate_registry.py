@@ -77,6 +77,9 @@ GATES: dict[str, GateDefinition] = {
         "tornado", "henke/metricas/tornado_scan.py", METRICAS_DIR / "tornado_scan.py",
         takes_repo_positional=True,
     ),
+    "perf_verify": GateDefinition(
+        "perf_verify", "henke/metricas/perf_verify.py", METRICAS_DIR / "perf_verify.py",
+    ),
 }
 
 GATE_MAP: dict[str, Path] = {name: defn.script_path for name, defn in GATES.items()}

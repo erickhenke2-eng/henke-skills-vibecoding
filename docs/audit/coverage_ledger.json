@@ -1,10 +1,10 @@
 {
   "schema_version": "1.0",
   "metadata": {
-    "root": ".",
+    "root": "E:/Repositorios/ACTIVE/henke-skills-fenix-marco5",
     "profile": "standard",
-    "tree_hash": "019c00c0d4254c1b759ebdbc837fdf859ddfa1ccf9b33d171a9ab205f0bc50fe",
-    "total_units": 81,
+    "tree_hash": "5597fc939426067fe47fb20e520310b62fc309c7681ca5f8f441bfe7d3c42261",
+    "total_units": 83,
     "run_status": "completed"
   },
   "critic_passes": [
@@ -72,18 +72,18 @@
     {
       "unit_id": "unit:henke/henke_router.py",
       "path": "henke/henke_router.py",
-      "sha256": "c1eda112e9dbcebb19461c85026064b6d37287033b0d23bcde10786469499cb9",
-      "lines": 837,
+      "sha256": "7c746426a1c352ef4140b6ab28a9efebca6d6a11356aec47b6f7914d556ab0c4",
+      "lines": 851,
       "priority": "high",
       "risk_score": 30,
       "risk_signals": {
         "hazard_hits": 0,
-        "fan_in": 7,
+        "fan_in": 8,
         "max_complexity": 63,
         "entry_surface": true
       },
       "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "reason": "Inspecionada estaticamente e sincronizada para 62 skills e 18 portões no Marco 5.",
       "checks": [
         {
           "agent_id": "kernel",
@@ -663,7 +663,7 @@
       "risk_score": 25,
       "risk_signals": {
         "hazard_hits": 0,
-        "fan_in": 14,
+        "fan_in": 15,
         "max_complexity": 24,
         "entry_surface": false
       },
@@ -745,7 +745,7 @@
       "risk_score": 25,
       "risk_signals": {
         "hazard_hits": 0,
-        "fan_in": 16,
+        "fan_in": 17,
         "max_complexity": 42,
         "entry_surface": false
       },
@@ -901,7 +901,7 @@
       "risk_score": 25,
       "risk_signals": {
         "hazard_hits": 0,
-        "fan_in": 42,
+        "fan_in": 43,
         "max_complexity": 16,
         "entry_surface": false
       },
@@ -940,7 +940,7 @@
       "risk_score": 25,
       "risk_signals": {
         "hazard_hits": 0,
-        "fan_in": 36,
+        "fan_in": 39,
         "max_complexity": 27,
         "entry_surface": false
       },
@@ -1755,6 +1755,42 @@
       "prior_status": null
     },
     {
+      "unit_id": "unit:evals/canaries_perf.py",
+      "path": "evals/canaries_perf.py",
+      "sha256": "fa674e4a3d5ba6ae57fdab99603c35dfdf42e463fe8cddad9684036720a89e2b",
+      "lines": 246,
+      "priority": "high",
+      "risk_score": 20,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 0,
+        "max_complexity": 21,
+        "entry_surface": true
+      },
+      "status": "covered",
+      "reason": "Implementada em Python stdlib pura no Marco 5 e validada por canários bilaterais, suíte unitária e mutação cirúrgica AST.",
+      "checks": [
+        {
+          "agent_id": "perf",
+          "method": "local",
+          "invariant": "Equivalência diferencial estrita (±2^63, -0.0/+0.0, NaN, Unicode, imutabilidade de args), bloqueio anti-segredo (exit 2), holdout 20% e benchmark rotacionado A/A sob ChildSupervisor verificados em evals/canaries_perf.py.",
+          "result": "verified — aprovado em canaries_perf.py, test_perf_verify.py e mutant_hunt.py",
+          "assumptions": [
+            {
+              "text": "Equivalência diferencial cobre casos fornecidos, fronteiras algébricas e holdout de 20%, não constituindo prova formal universal sobre domínios infinitos.",
+              "status": "unenforced"
+            },
+            {
+              "text": "Workers de benchmark rodam sob ChildSupervisor (-EsB) e ambiente higienizado.",
+              "status": "enforced"
+            }
+          ]
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
       "unit_id": "unit:evals/canaries_wave7.py",
       "path": "evals/canaries_wave7.py",
       "sha256": "1ce95c59b422cece27ba6b7b32520b45058debc27b06327469cfb2c758977760",
@@ -2178,6 +2214,42 @@
           "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/metricas/contract_closure.py.",
           "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
           "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/metricas/perf_verify.py",
+      "path": "henke/metricas/perf_verify.py",
+      "sha256": "0befa98dae0bc1633c2c75568c61fd449938811965e21d3ee7e82980f014e9ee",
+      "lines": 964,
+      "priority": "high",
+      "risk_score": 19,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 2,
+        "max_complexity": 28,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Implementada em Python stdlib pura no Marco 5 e validada por canários bilaterais, suíte unitária e mutação cirúrgica AST.",
+      "checks": [
+        {
+          "agent_id": "perf",
+          "method": "local",
+          "invariant": "Equivalência diferencial estrita (±2^63, -0.0/+0.0, NaN, Unicode, imutabilidade de args), bloqueio anti-segredo (exit 2), holdout 20% e benchmark rotacionado A/A sob ChildSupervisor verificados em henke/metricas/perf_verify.py.",
+          "result": "verified — aprovado em canaries_perf.py, test_perf_verify.py e mutant_hunt.py",
+          "assumptions": [
+            {
+              "text": "Equivalência diferencial cobre casos fornecidos, fronteiras algébricas e holdout de 20%, não constituindo prova formal universal sobre domínios infinitos.",
+              "status": "unenforced"
+            },
+            {
+              "text": "Workers de benchmark rodam sob ChildSupervisor (-EsB) e ambiente higienizado.",
+              "status": "enforced"
+            }
+          ]
         }
       ],
       "attempts": [],
@@ -3005,8 +3077,8 @@
     {
       "unit_id": "unit:henke/skills_manifest.py",
       "path": "henke/skills_manifest.py",
-      "sha256": "d91ea2fbfbab7a1a8617014f0beac40fbee0f02aa83dc478233dfa5208275290",
-      "lines": 97,
+      "sha256": "1c68c4bc741e8aec76a04ee32d6282b9fb5c914db0a9334324209fc9e2d49e68",
+      "lines": 98,
       "priority": "high",
       "risk_score": 14,
       "risk_signals": {
@@ -3016,7 +3088,7 @@
         "entry_surface": false
       },
       "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "reason": "Inspecionada estaticamente e sincronizada para 62 skills e 18 portões no Marco 5.",
       "checks": [
         {
           "agent_id": "kernel",
@@ -3044,8 +3116,8 @@
     {
       "unit_id": "unit:henke/gate_registry.py",
       "path": "henke/gate_registry.py",
-      "sha256": "1ab2384236e64a37541f18e4a726e56db2ef419512216d01c86bc221e20edea2",
-      "lines": 108,
+      "sha256": "652015a11f17552c33e5f7a911f2b114d51fdc4bb37292be7687896766171787",
+      "lines": 111,
       "priority": "medium",
       "risk_score": 9,
       "risk_signals": {
@@ -3055,7 +3127,7 @@
         "entry_surface": false
       },
       "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "reason": "Inspecionada estaticamente e sincronizada para 62 skills e 18 portões no Marco 5.",
       "checks": [
         {
           "agent_id": "kernel",

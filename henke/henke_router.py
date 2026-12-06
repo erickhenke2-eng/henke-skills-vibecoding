@@ -148,6 +148,8 @@ EXEC_SIGNALS = (
     "adicione", "integre", "proteja", "monte", "renomeie", "desmembre",
     "aplique",
     "prototipa", "prototipe", "prototipar",
+    "otimiza", "otimizar", "otimize",
+    "acelera", "acelerar", "acelere",
 )
 _EXEC_SIGNALS = EXEC_SIGNALS
 
@@ -157,6 +159,7 @@ COMPOUND_FIX_VERBS = (
     "corrija", "conserte", "implemente", "refatore", "aplique",
     "integra", "integre", "integrar", "cria", "crie", "criar",
     "adiciona", "adicione", "adicionar",
+    "otimiza", "otimizar", "otimize",
 )
 
 UI_SIGNALS = (
@@ -273,6 +276,16 @@ NEGATIVE_DISAMBIGUATION = (
         "when_matches": r"\b(queries n\+1|n\+1 query|io sincrono em async|bloqueio de event loop|latencia p99|audit[ae] a performance|gargalo de cpu)\b",
         "exclude_skills": ("henke-audit-seguranca", "henke-ui-auditoria"),
     },
+    {
+        "id": "perf_audit_pure_is_not_refactor_perf",
+        "when_matches": r"^\s*(?:audit[ae]\w*|diagnostic\w*|inspecion\w*)\b(?!.*\b(?:otimiz\w*|refator\w*|perf_verify|henke-refactor-perf)\b)",
+        "exclude_skills": ("henke-refactor-perf",),
+    },
+    {
+        "id": "perf_refactor_is_not_audit_perf",
+        "when_matches": r"^(?!\s*(?:como|qual|quais|por que|porque|o que|onde|posso|devo|how|what|why|where|audit[ae]\w*)\b).*\b(?:otimiz\w+ (?:esse |essa |o |a )?(?:hot path|funcao|codigo|performance|loop|query)|refator\w+ a performance|aceler\w+ (?:esse |o )?codigo|perf_verify|henke-refactor-perf)\b",
+        "exclude_skills": ("henke-audit-perf", "henke-audit-seguranca", "henke-ui-auditoria"),
+    },
 )
 
 DOMAIN_BOOSTS: dict[str, tuple[str, ...]] = {
@@ -282,7 +295,8 @@ DOMAIN_BOOSTS: dict[str, tuple[str, ...]] = {
     "henke-audit-cobertura": ("ledger de cobertura", "coverage_ledger", "auditoria completa com ledger", "90% de cobertura", "dossie de cobertura", "o que nao foi verificado"),
     "henke-audit-banca": ("banca adversarial", "multi-modelo", "consenso da banca", "todos contra todos", "quorum 2/3", "goldfish multi-modelo", "auditoria em banca", "juri de modelos"),
     "henke-test-mutantes": ("teste de mutacao", "testes de mutacao", "mutant_hunt", "mutantes sobreviventes", "kill rate", "mata mutantes", "mutacao de ast", "testes fracos"),
-    "henke-audit-perf": ("audita a performance", "audite a performance", "diagnostico de performance", "queries n+1", "n+1 query", "hotspot crap", "gargalo de cpu", "bloqueio de event loop", "io sincrono em async", "latencia p99", "benchmark antes e depois"),
+    "henke-audit-perf": ("audita a performance", "audite a performance", "diagnostico de performance", "queries n+1", "n+1 query", "hotspot crap", "gargalo de cpu", "bloqueio de event loop", "io sincrono em async", "latencia p99"),
+    "henke-refactor-perf": ("otimiza esse hot path", "otimiza a funcao", "otimize o hot path", "refatora a performance", "refatore a performance", "acelera esse codigo com perf_verify", "perf_verify", "troca o(n^2) por o(n)", "elimina query n+1"),
     "henke-plan-fluxo": ("jornada do usuario",),
     "henke-mem-decisoes": ("anota essa decisao",),
     "henke-code-autentica": ("logout", "autenticacao"),

@@ -52,7 +52,7 @@
 * **Quando usar:** Quando você quer ter controle total sobre quais decisões e features serão executadas.
 
 ```markdown
-# ORQUESTRAÇÃO MESTRE UNIVERSAL — SUÍTE HENKE (PIPELINE COMPLETO v5.0.0 — 61 MACRO-SKILLS)
+# ORQUESTRAÇÃO MESTRE UNIVERSAL — SUÍTE HENKE (PIPELINE COMPLETO v5.0.0 — 62 MACRO-SKILLS)
 
 Você atuará sob a governança da **Suíte Henke** via Maestro central (`henke-skills`), adotando a disciplina **Caveman** (conciso, fatos secos, zero prolixidade) e **Ponytail** (soluções mais simples possíveis, minimalismo cirúrgico, sem over-engineering).
 
@@ -168,7 +168,7 @@ Inicie a ETAPA 1 imediatamente inspecionando o repositório.
 * **Quando usar:** Para deixar o agente rodando sozinho (à noite, no almoço) sem travar esperando resposta.
 
 ```markdown
-# ORQUESTRAÇÃO MESTRE UNIVERSAL — SUÍTE HENKE (MODO FULL AUTOPILOT — v5.0.0 — 61 MACRO-SKILLS)
+# ORQUESTRAÇÃO MESTRE UNIVERSAL — SUÍTE HENKE (MODO FULL AUTOPILOT — v5.0.0 — 62 MACRO-SKILLS)
 
 Você atuará sob a governança da **Suíte Henke** via Maestro central (`henke-skills`), adotando a disciplina **Caveman** (conciso, fatos secos, zero prolixidade) e **Ponytail** (soluções mais simples possíveis, minimalismo cirúrgico, sem over-engineering).
 
@@ -323,7 +323,7 @@ Execute o seguinte pipeline de auditoria e blindagem completa neste repositório
 ---
 
 ### 1.4 Comando Rápido de Super-Loop de Repositório
-* **Objetivo:** Invocação de 1 linha para varredura por domínio com o catálogo de 61 Skills; selecionar 1–6 por rodada conforme necessidade.
+* **Objetivo:** Invocação de 1 linha para varredura por domínio com o catálogo de 62 Skills; selecionar 1–6 por rodada conforme necessidade.
 * **Quando usar:** Quando você só quer colar um comando rápido de terminal/chat.
 
 ```markdown

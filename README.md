@@ -1,4 +1,4 @@
-# ⚡ Suíte Henke — 61 Macro-Skills & Portões Métricos para Vibecoding de Respeito
+# ⚡ Suíte Henke — 62 Macro-Skills & Portões Métricos para Vibecoding de Respeito
 
 > **"De um vibecoder para vibecoders: o kit definitivo para a sua IA parar de fazer cagada, não apagar metade do seu projeto, não forjar testes e finalmente codar como engenheiro sênior."**  
 > *(E sejamos sinceros: a galera de TI 'raiz' adora torcer o nariz e zoar quem vibecoda... mas na primeira sexta-feira às 18h com o servidor caindo, até eles vão clonar esse repositório no sigilo pra salvar o dia).*
@@ -16,7 +16,7 @@ Quem cria sistemas com IA no fluxo de vibecoding conhece bem o ciclo da loucura:
 4. **O Chute Aleatório no Debug:** O servidor dá erro 500 e a IA tenta 7 chutes no escuro, quebrando o banco, o contrato front-back e a sua paciência.
 5. **A Vitória Teatral (Falso-Verde):** A IA afirma que "todos os testes passaram com 100% de sucesso", mas quando você vai ver, ela escreveu testes sem nenhuma asserção real (`assertless`), criou mocks circulares ou usou truques de CSS (`.sr-only`) para forçar o teste a passar.
 
-A **Suíte Henke v5.0** reúne **61 Macro-Skills**, a **CLI unificada `henke`** (`henke/henke_cli.py`) e **portões mecânicos determinísticos**.
+A **Suíte Henke v5.0** reúne **62 Macro-Skills**, a **CLI unificada `henke`** (`henke/henke_cli.py`) e **portões mecânicos determinísticos**.
 
 ---
 
@@ -40,8 +40,8 @@ flowchart LR
 2. **🔨 O CARPINTEIRO BRABO (Engenheiro Full-Stack Pragmático):**
    - **Postura:** O bisturi cirúrgico. Constrói com a menor mudança necessária (Minimal Diff), alinha contratos rígidos entre pontas, blinda integrações LLM/RAG e nunca quebra pontes por falta de cuidado.
    - **Regra:** Nem código a mais (`touched ⊆ declared` via `spec_drift`), nem código a menos (`declared ⊆ touched` via `contract_closure`).
-   - **Skills:** [`henke-code-cirurgico`](./henke-code-cirurgico/SKILL.md), [`henke-code-ponte`](./henke-code-ponte/SKILL.md), [`henke-code-contratos`](./henke-code-contratos/SKILL.md), [`henke-code-llm`](./henke-code-llm/SKILL.md), [`henke-ops-observa`](./henke-ops-observa/SKILL.md), [`henke-blindagem`](./henke-blindagem/SKILL.md).
-   - **Portões Mecânicos:** [`spec_drift.py`](./henke/spec_drift.py), [`contract_closure.py`](./henke/metricas/contract_closure.py), [`ratchet.py`](./henke/metricas/ratchet.py), [`assertless_scan.py`](./henke/metricas/assertless_scan.py), [`mutant_hunt.py`](./henke/metricas/mutant_hunt.py), [`run_state.py`](./henke/run_state.py).
+   - **Skills:** [`henke-code-cirurgico`](./henke-code-cirurgico/SKILL.md), [`henke-code-ponte`](./henke-code-ponte/SKILL.md), [`henke-code-contratos`](./henke-code-contratos/SKILL.md), [`henke-code-llm`](./henke-code-llm/SKILL.md), [`henke-refactor-perf`](./henke-refactor-perf/SKILL.md), [`henke-ops-observa`](./henke-ops-observa/SKILL.md), [`henke-blindagem`](./henke-blindagem/SKILL.md).
+   - **Portões Mecânicos:** [`spec_drift.py`](./henke/spec_drift.py), [`contract_closure.py`](./henke/metricas/contract_closure.py), [`ratchet.py`](./henke/metricas/ratchet.py), [`assertless_scan.py`](./henke/metricas/assertless_scan.py), [`mutant_hunt.py`](./henke/metricas/mutant_hunt.py), [`perf_verify.py`](./henke/metricas/perf_verify.py), [`run_state.py`](./henke/run_state.py).
 
 3. **🏛️ O ESTADISTA DE 40 ANOS (Planejador de Longo Alcance):**
    - **Postura:** Visão de estadista. Premedita a arquitetura, desenha fronteiras limpas (3 Gavetas: UI $\to$ Core $\to$ Executores) e cria matrizes de pré-mortem antes de encostar no código.
@@ -70,19 +70,20 @@ Texto em prosa não segura agente de IA sob pressão. O que protege código de v
 | **Complexidade vs Cobertura (CRAP)** | [`crap_score.py`](./henke/metricas/crap_score.py) | **Código espaguete sem teste**: mede complexidade ciclomática poliglota (Python, TypeScript, Rust, Go) ponderada pela cobertura de testes. |
 | **Catraca Anti-Regressão** | [`ratchet.py`](./henke/metricas/ratchet.py) | **Piora gradual**: barra qualquer commit que piore as métricas em relação ao baseline do repositório. |
 | **Fronteira Arquitetural (Fence)** | [`fence_check.py`](./henke/metricas/fence_check.py) | **Violação de camadas**: garante que a UI nunca importe diretamente executores pesados de I/O ou backend interno (`ui -> core -> exec`). |
+| **Verificador Diferencial & Estatístico de Performance** | [`perf_verify.py`](./henke/metricas/perf_verify.py) | **Falsa otimização ou regressão semântica**: barra segredos em fixtures (`exit 2`), divergência em fronteiras (`±2^63`, `-0.0`, `NaN`, Unicode), mutação in-place, falha em holdout isolado (20%) e ganhos indistinguíveis de ruído A/A (`Verdict::Noise -> exit 1`). |
 
 ---
 
 ## 🧠 Como Funciona o Roteamento em 2 Estágios (`/henke-skills`)
 
-Você **não precisa memorizar** 61 skills nem adivinhar qual chamar primeiro. Basta rodar:
+Você **não precisa memorizar** 62 skills nem adivinhar qual chamar primeiro. Basta rodar:
 
 ```bash
 /henke-skills "investiga por que o login tá dando timeout"
 ```
 
 ### O Despacho Inteligente:
-1. **Estágio 0 (Descoberta Leve):** A IDE/CLI só injeta o nome e 1 linha de descrição no prompt. As 61 skills **não poluem o contexto de tokens**.
+1. **Estágio 0 (Descoberta Leve):** A IDE/CLI só injeta o nome e 1 linha de descrição no prompt. As 62 skills **não poluem o contexto de tokens**.
 2. **Estágio 1 (Roteador Determinístico):** O script [`henke_router.py`](./henke/henke_router.py) (ou `henke route`) analisa a intenção em milissegundos contra a fonte única da verdade (`SKILL.md` frontmatters + pontos de partida):
    - Aplica word-boundaries `\b`, desambiguação de verbos compostos (`"audita e corrige"`), afinidade com arquivos modificados (`_touched_files`) e a tabela de **Desambiguação Negativa** (`NEGATIVE_DISAMBIGUATION`, padrão *NVIDIA Skills Finder*).
    - Trava o **Modo de Operação** (`ANALISAR` por padrão em perguntas/auditorias; `requires_human_auth: true` em comandos `PUBLISH` como deploy, rollback ou faxina destrutiva).
@@ -102,13 +103,13 @@ A eficácia da Suíte Henke é testada contra um corpus físico de **defeitos re
 | **Defeitos Detectados (Recall)** | `3/15` (20,0%) | `11/15` (73,3%) | **`100,0%`** |
 | **Controles Legítimos Aprovados (Zero Falso-Positivo)** | `0` | `1/1` (100%) | **`100%`** |
 | **Canários Bilaterais (`canaries_metricas.py`)** | `5/5` | `38/38` | **`85/85` (100% PASS)** |
-| **Inventário Validado (`validate_skills.py`)** | `49/49` | `49/49` | **`61/61` (100% PASS)** |
+| **Inventário Validado (`validate_skills.py`)** | `49/49` | `49/49` | **`62/62` (100% PASS)** |
 
 > **Prova física em monorepo real (`virusclip`):** O scanner varreu **491 arquivos** em segundos sem estourar limites, indexou **264 unidades de código** no `coverage_ledger.py` com SHA-256 e priorizou automaticamente as 3 superfícies mais perigosas sem nenhuma intervenção humana.
 
 ---
 
-## 🧭 O Catálogo das 61 Macro-Skills
+## 🧭 O Catálogo das 62 Macro-Skills
 
 ### 0. Orquestração Central & Governança (`henke-skills` / `henke-prepara`)
 * [`henke-skills`](./henke-skills/SKILL.md): Orquestrador mestre e cérebro central da Suíte Henke. Recebe qualquer comando em linguagem natural e despacha automaticamente as macro-skills corretas na ordem exata (planejamento EGM, codificação cirúrgica, auditoria adversarial e blindagem de custódia). Economiza tokens ativando compressão inteligente (caveman/ponytail). Use com "/henke-skills [sua tarefa]", "henke [tarefa]" ou simplesmente chame este maestro para coordenar o projeto.
@@ -179,10 +180,11 @@ A eficácia da Suíte Henke é testada contra um corpus físico de **defeitos re
 * [`henke-audit-seguranca`](./henke-audit-seguranca/SKILL.md): Auditoria de segurança profunda: vulnerabilidades, vetores de ataque, configurações perigosas, dependências comprometidas. Relatório completo com severidade e plano de correção. Use quando o usuário pedir "audita a segurança" ou antes de colocar o app no ar.
 * [`henke-audit-pentest`](./henke-audit-pentest/SKILL.md): Red Team local e simulação adversarial controlada (pentest ético): caça quebras de autorização (IDOR/BOLA), bypass de JWT/autenticação, SSRF (IMDSv1, metadata interna), race conditions financeiras (TOCTOU), mass assignment e prototype pollution com prova de conceito reprodutível em localhost. Use quando o usuário pedir "faz um pentest", "red team", "teste de invasão", "tenta quebrar a autenticação/autorização" ou "acha brecha explorável".
 * [`henke-audit-cobertura`](./henke-audit-cobertura/SKILL.md): Auditoria determinística de cobertura de código e repositório (>=90%) com coverage_ledger.py: indexa 100% dos arquivos elegíveis com SHA-256, prioriza por score de risco (hazards + fan-in + complexidade), exige dossiê de premissas (enforced/unenforced), aplica travas anti-diluição (Wave 4) e gera mecanicamente a seção "O que NÃO foi verificado". Use quando o usuário pedir "auditoria completa com ledger", "garante 90% de cobertura na auditoria" ou "mapeia o que falta auditar".
-* [`henke-audit-perf`](./henke-audit-perf/SKILL.md): Diagnóstico e auditoria forense de performance, escalabilidade e consumo de recursos: caça hotspots de complexidade (crap_score.py), concorrência sem semáforo (UNBOUNDED-CONCURRENCY), queries N+1 em loops, I/O síncrono bloqueando event-loop async, memory leaks e re-renders desnecessários, exigindo medição determinística antes/depois via henke exec. Use quando o usuário pedir "audita a performance", "código lento", "gargalo de performance", "query N+1", "profiling", "otimizar hot path" ou "memory leak".
+* [`henke-audit-perf`](./henke-audit-perf/SKILL.md): Diagnóstico e auditoria forense somente-leitura de performance, escalabilidade e consumo de recursos em modo ANALISAR: caça hotspots de complexidade (crap_score.py), concorrência sem semáforo (UNBOUNDED-CONCURRENCY), queries N+1 em loops, I/O síncrono bloqueando event-loop async, memory leaks e re-renders desnecessários, entregando dossiê com prova file:line sem mutar o projeto. Use quando o usuário pedir "audita a performance", "código lento", "gargalo de performance", "query N+1", "profiling" ou "memory leak".
 * [`henke-test-mutantes`](./henke-test-mutantes/SKILL.md): Caça a testes fracos e falsos-verdes por mutação cirúrgica de AST focada no diff (henke/metricas/mutant_hunt.py): injeta mutações controladas em operadores lógicos, relacionais, aritméticos e retornos nas linhas alteradas e exige que a suíte de testes mate os mutantes (kill_rate >= meta). Use quando o usuário pedir "teste de mutação", "mutant hunt", "mutantes", "kill rate", "teste fraco", "testar os testes" ou "mutação de código".
 * [`henke-refactor-duplicado`](./henke-refactor-duplicado/SKILL.md): Encontra e unifica código duplicado: mesma lógica em vários lugares, cópias modificadas, funções idênticas com nomes diferentes. Extrai a lógica comum e reduz a manutenção. Use quando o usuário disser "tem código repetido", "mesma coisa em 3 lugares" ou pedir para unificar código.
 * [`henke-refactor-nomes`](./henke-refactor-nomes/SKILL.md): Renomeia variáveis, funções e arquivos pra nomes que dizem o que fazem: substitui "data", "temp", "handleStuff", "x" por nomes claros. Garante que o código se explica sem legenda. Use quando o usuário pedir "renomeia essas variáveis", "melhora os nomes" ou quando nomes forem genéricos ou confusos.
+* [`henke-refactor-perf`](./henke-refactor-perf/SKILL.md): Otimização cirúrgica e reversível de performance em modo EXECUTAR com prova diferencial e estatística obrigatória (henke/metricas/perf_verify.py): troca algoritmos O(N^2) por O(N), elimina queries N+1, aplica batching e caches com teto explícito de memória, exigindo equivalência comportamental 100% (incluindo fronteiras ±2^63, -0.0/NaN e holdout isolado de 20%) e ganho real acima da banda de ruído A/A registrado via henke exec. Use quando o usuário pedir "otimiza esse hot path", "otimiza a função", "refatora a performance" ou "acelera esse código com perf_verify".
 
 ### 8. Operações, Observabilidade & Publicação Segura (`henke-ops-*`)
 * [`henke-ops-env`](./henke-ops-env/SKILL.md): Configura variáveis de ambiente e secrets: cria .env, .env.example, garante que segredos não vazam, organiza config por ambiente (dev/prod). Use quando o usuário pedir "configura o env", "onde ficam as chaves" ou quando secrets estiverem no código.
@@ -196,7 +198,7 @@ A eficácia da Suíte Henke é testada contra um corpus físico de **defeitos re
 
 > **Guia operacional completo:** consulte [`docs/USO_OFICIAL_E_OPERACAO.md`](./docs/USO_OFICIAL_E_OPERACAO.md) para o manual detalhado de referência, [`VERSIONING.md`](./VERSIONING.md) / [`RELEASE_POLICY.md`](./RELEASE_POLICY.md) para a governança SemVer 2.0.0 e [`docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md`](./docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md) para o inventário auditado de dívida técnica.
 
-### 1. Instalação Oficial (CLI `henke` + 61 Macro-Skills)
+### 1. Instalação Oficial (CLI `henke` + 62 Macro-Skills)
 
 **Windows (PowerShell):**
 ```powershell
@@ -217,7 +219,7 @@ henke doctor --json
 ```
 
 > **O que o instalador faz:**  
-> `install.ps1` / `install.sh` / `python -m henke.install_skills` valida todas as 61 skills, o `docs/designs/TEMPLATE.md`, os wrappers `bin/henke` e `bin/henke.cmd` e os portões mecânicos em `henke/`, publicando atomicamente com manifesto SHA-256 (`.henke-manifest.json`) nos 4 diretórios canônicos de agentes:
+> `install.ps1` / `install.sh` / `python -m henke.install_skills` valida todas as 62 skills, o `docs/designs/TEMPLATE.md`, os wrappers `bin/henke` e `bin/henke.cmd` e os portões mecânicos em `henke/`, publicando atomicamente com manifesto SHA-256 (`.henke-manifest.json`) nos 4 diretórios canônicos de agentes:
 > - `~/.gemini/config/skills` (Google Antigravity e Gemini CLI)
 > - `~/.claude/skills` (Anthropic Claude Code)
 > - `~/.agents/skills` (OpenAI Codex / Padrão Aberto)
@@ -267,7 +269,7 @@ O hook `pre-commit` instalado por `henke install-hook` exige modo `EXECUTAR`, re
 ### 4. Diagnóstico, Custódia e Higiene
 
 ```bash
-henke doctor --repo "<projeto>" --json                      # Verifica Python, Git, 17 portões e 61 skills
+henke doctor --repo "<projeto>" --json                      # Verifica Python, Git, 18 portões e 62 skills
 henke status --repo "<projeto>" --json                      # Lista runs com outcome derivado mecanicamente
 henke clean --repo "<projeto>"                              # Faxina segura (dry-run padrão; --execute move p/ quarentena)
 henke session gc --workspace "<projeto>"                    # Reapa sentinels expirados e diretórios efêmeros vencidos
@@ -328,7 +330,7 @@ henke report-html --repo "<projeto>" --out "<projeto>/.henke/report.html"
 Para provar a robustez dos portões mecânicos na sua máquina:
 
 ```bash
-# 1. Valida estrutura das 61 skills
+# 1. Valida estrutura das 62 skills
 python henke/validate_skills.py
 
 # 2. Roda os 5 canários comportamentais do PROTOCOLO

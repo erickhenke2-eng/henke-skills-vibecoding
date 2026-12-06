@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "henke-skills"
-version = "5.1.0rc1"
-description = "Suíte Henke v5.0 — 61 Macro-Skills, Portões Mecânicos Determinísticos e CLI Global henke"
+version = "5.2.0.dev1"
+description = "Suíte Henke v5.0 — 62 Macro-Skills, Portões Mecânicos Determinísticos e CLI Global henke"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
@@ -80,6 +80,7 @@ henke_data = ["PROTOCOLO.md", "LICENSE", "AGENTS.md", "VERSIONING.md", "CHANGELO
 "henke_data/henke-prepara" = ["henke-prepara/SKILL.md"]
 "henke_data/henke-refactor-duplicado" = ["henke-refactor-duplicado/SKILL.md"]
 "henke_data/henke-refactor-nomes" = ["henke-refactor-nomes/SKILL.md"]
+"henke_data/henke-refactor-perf" = ["henke-refactor-perf/SKILL.md"]
 "henke_data/henke-skills" = ["henke-skills/SKILL.md"]
 "henke_data/henke-test-mutantes" = ["henke-test-mutantes/SKILL.md"]
 "henke_data/henke-ui-antislop" = ["henke-ui-antislop/SKILL.md", "henke-ui-antislop/LICENSE.demolab", "henke-ui-antislop/NOTICE.demolab"]
