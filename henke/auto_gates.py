@@ -18,10 +18,12 @@ from henke.auto_kernel import (
     _now_iso,
     _patch_run,
     _record_stage,
+    _repo_root_for_run,
     derive_run_outcome,
     record_gate,
     verify_run_file,
 )
+from henke.winpath import resolve_filesystem_path
 
 
 def _invoke_gates(repo_root: Path, gates: list[str], run_id: str, timeout_sec: float,
@@ -265,7 +267,7 @@ def _execute_project_tests(
     passed = _verdict.passed if _verdict else 0
     _verdict_reason = _verdict.reason if _verdict else "contract_unavailable"
     detail = f"{passed}/{discovered} testes" if discovered else "saída registrada no exec_log"
-    tests_ev_dir = repo_root / ".henke" / "evidence" / run_id
+    tests_ev_dir = resolve_filesystem_path(run_path).parent.parent / "evidence" / run_id
     tests_ev: Path | None = None
     try:
         tests_ev_dir.mkdir(parents=True, exist_ok=True)
@@ -399,7 +401,7 @@ def _finalize_auto_run(
             and not (driver_result.get("files_changed") or []):
         with _file_lock(Path(run_path)):
             data = json.loads(run_path.read_text(encoding="utf-8"))
-            derived, reasons = derive_run_outcome(data)
+            derived, reasons = derive_run_outcome(data, repo_root=_repo_root_for_run(Path(run_path)))
             if derived == "verified":
                 data["outcome"] = "unverified"
                 data["outcome_capped_from"] = "verified"

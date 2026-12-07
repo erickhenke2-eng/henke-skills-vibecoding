@@ -68,15 +68,24 @@ from henke.rs_custody import (  # noqa: E402
     _binding_token,
     _evidence_manifest_path,
     _exec_tip_path,
+    _find_anchor_sidecar_path,
     _load_evidence_manifest,
+    amend_anchor_binding_scope,
     amend_anchor_fields,
+    confine_repo_path,
     human_approval_of,
+    is_exec_tip_unanchored,
     load_anchor_sidecar,
     load_exec_tip,
+    load_v2_seal,
+    manual_scope_sha256,
+    read_spec_digest_and_scope,
     record_exec_tip,
+    remove_v2_seal,
     verify_approval_token,
     write_anchor_sidecar,
     write_approval_token,
+    write_v2_seal,
 )
 from henke.rs_git import (  # noqa: E402
     _GIT_ENV,
@@ -85,6 +94,9 @@ from henke.rs_git import (  # noqa: E402
     _git_ignored,
     _git_ignored_hashes,
     _git_untracked,
+    _hash_dirty_path,
+    _is_dirty_header,
+    _tracked_dirty_snapshot,
 )
 from henke.rs_io import (  # noqa: E402
     _atomic_write_json,
@@ -108,6 +120,75 @@ from henke.rs_verify import (  # noqa: E402
 )
 
 
+def _cmd_approve_cli(args) -> int:
+    """Exibe resumo completo e executa `approve_run` via CLI."""
+    _prev = _load_run(args.run_file)
+    _binding = _prev.get("approval_binding") if isinstance(_prev.get("approval_binding"), dict) else {}
+    _is_manual = _prev.get("flow") == "manual"
+    _drv = _prev.get("driver") or _binding.get("driver")
+    _scope_val = _prev.get("scope_paths")
+    _scope_disp = (
+        f"{len(_scope_val)} caminho(s): {', '.join(str(x) for x in _scope_val[:5])}"
+        + (" …" if len(_scope_val) > 5 else "")
+        if isinstance(_scope_val, list) and _scope_val
+        else ("[]" if isinstance(_scope_val, list) else ("(não informado — fluxo manual)" if _is_manual else "None"))
+    )
+    print("=== RESUMO DA APROVAÇÃO ===")
+    print(f"  run_id          : {_prev.get('run_id')}")
+    print(f"  flow            : {_prev.get('flow') or '(legado / não registrado)'}")
+    print(f"  mode            : {_prev.get('mode')}")
+    print(f"  driver          : {_drv or ('(fluxo manual — sem driver auto)' if _is_manual else '(não registrado)')}")
+    print(f"  prompt          : {str(_prev.get('prompt'))[:200]!r}" if _prev.get("prompt") else f"  prompt          : {'(não informado — fluxo manual)' if _is_manual else '(não registrado)'}")
+    print(f"  scope_paths     : {_scope_disp}")
+    print(f"  binding_scope   : {str(_binding.get('scope_sha256') or '(ausente)')[:16]}…")
+    print(f"  mandatory_gates : {_prev.get('mandatory_gates')}")
+    print(f"  requires_human  : {_prev.get('requires_human_auth')}")
+    print(f"  head_start      : {_prev.get('head_start')}")
+    print(f"  spec_sha256     : {str(_prev.get('spec_sha256'))[:16]}…")
+    print(f"  spec_path       : {_prev.get('spec_path')}")
+    print(f"  test_cmd        : {_prev.get('test_cmd') or '(nenhum)'}")
+    _pol = _prev.get("policy_efetiva") or _prev.get("policy") or {}
+    if isinstance(_pol, dict) and _pol:
+        _pl = {k: _pol.get(k) for k in ("policy", "allowed_cmds", "source") if k in _pol}
+        print(f"  policy_efetiva  : {_pl}")
+    try:
+        _rr = _repo_root_for_run(args.run_file)
+        _live_head = _git_head(_rr) if _rr else "(sem repo)"
+    except Exception:
+        _live_head = "(indisponível)"
+    print(f"  approved_head   : {_live_head}  (HEAD vivo no momento do approve)")
+    if not args.yes:
+        if not sys.stdin.isatty():
+            print(
+                "ERRO: aprovação não-interativa exige --yes explícito "
+                "(releia o resumo acima e aprove conscientemente).",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            resp = input("Aprovar esta run? [yes/NO] ").strip().lower()
+        except EOFError:
+            print("Aprovação abortada pelo operador.")
+            return 2
+        if resp not in ("yes", "y"):
+            print("Aprovação abortada pelo operador.")
+            return 2
+    _eff_head = (
+        args.expected_head
+        if args.expected_head is not None
+        else (_live_head if isinstance(_live_head, str) and "(" not in _live_head else None)
+    )
+    data = approve_run(
+        args.run_file,
+        args.approver,
+        expected=_prev,
+        expected_head=_eff_head,
+        expected_spec_sha256=getattr(args, "expected_spec_sha256", None),
+    )
+    print(f"OK: Run aprovada por '{args.approver}' -> outcome='{data['outcome']}'")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Gerenciador de estado determinístico de runs (.henke/runs/).")
     sub = parser.add_subparsers(dest="subcmd", required=True)
@@ -120,6 +201,10 @@ def main(argv: list[str] | None = None) -> int:
     p_init.add_argument("--spec", default=None, help="Caminho opcional da spec")
     p_init.add_argument("--requires-human-auth", action="store_true")
     p_init.add_argument("--mandatory-gates", nargs="*", default=None, help="Portões obrigatórios declarados")
+    p_init.add_argument("--scope", nargs="*", default=None, help="Caminhos do escopo autorizado (opcional)")
+    p_init.add_argument("--prompt", default=None, help="Descrição do pedido associado (opcional)")
+    p_init.add_argument("--driver", default=None, help="Driver associado se aplicável (opcional)")
+    p_init.add_argument("--test-cmd", dest="test_cmd", default=None, help="Comando de teste da run (opcional)")
 
     p_gate = sub.add_parser("record-gate", help="Registra execução de um portão na run")
     p_gate.add_argument("run_file", type=Path, help="Caminho para .henke/runs/<id>.json")
@@ -139,6 +224,8 @@ def main(argv: list[str] | None = None) -> int:
     p_app = sub.add_parser("approve", help="Aprova manualmente uma run pendente de autorização humana")
     p_app.add_argument("run_file", type=Path, help="Caminho para .henke/runs/<id>.json")
     p_app.add_argument("--approver", default="human", help="Identificador do aprovador humano")
+    p_app.add_argument("--expected-head", dest="expected_head", default=None, help="HEAD esperado da revisão humana")
+    p_app.add_argument("--expected-spec-sha256", dest="expected_spec_sha256", default=None, help="SHA-256 esperado da spec aprovada")
     p_app.add_argument("--yes", "-y", action="store_true",
                        help="Aprova sem confirmação interativa (obrigatório quando stdin não é TTY)")
 
@@ -162,6 +249,10 @@ def main(argv: list[str] | None = None) -> int:
                 spec_path=args.spec,
                 requires_human_auth=args.requires_human_auth,
                 mandatory_gates=args.mandatory_gates,
+                scope_paths=args.scope,
+                prompt=args.prompt,
+                driver=args.driver,
+                test_cmd=args.test_cmd,
             )
             print(f"OK: Run inicializada em {out_path}")
             return 0
@@ -206,64 +297,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.subcmd == "approve":
-            # Aprovação nunca é cega (F-05): mostra exatamente o que está
-            # sendo autorizado — um repo plantado com run "pendente" +
-            # aprovação social transformaria `cmd:evil` em RCE via --resume.
-            _prev = _load_run(args.run_file)
-            _binding = _prev.get("approval_binding") if isinstance(_prev.get("approval_binding"), dict) else {}
-            print("=== RESUMO DA APROVAÇÃO ===")
-            print(f"  run_id          : {_prev.get('run_id')}")
-            print(f"  mode            : {_prev.get('mode')}")
-            print(f"  driver          : {_prev.get('driver') or _binding.get('driver') or '(não registrado)'}")
-            print(f"  prompt          : {str(_prev.get('prompt') or '(não registrado)')[:200]!r}")
-            print(f"  scope_paths     : {_prev.get('scope_paths')}")
-            print(f"  mandatory_gates : {_prev.get('mandatory_gates')}")
-            print(f"  requires_human  : {_prev.get('requires_human_auth')}")
-            # A2 (banca v9): âncoras do diff também entram no resumo — o
-            # humano precisa ver contra qual HEAD/spec a aprovação se vincula.
-            print(f"  head_start      : {_prev.get('head_start')}")
-            print(f"  spec_sha256     : {str(_prev.get('spec_sha256'))[:16]}…")
-            print(f"  spec_path       : {_prev.get('spec_path')}")
-            # A7 (banca v14): test_cmd/policy efetivos alimentam o
-            # scope_sha256 e executam sob o selo da aprovação — o resumo
-            # precisa mostrar O QUE será executado, não só o escopo.
-            print(f"  test_cmd        : {_prev.get('test_cmd') or '(nenhum)'}")
-            _pol = _prev.get("policy_efetiva") or _prev.get("policy") or {}
-            if isinstance(_pol, dict) and _pol:
-                _pl = {k: _pol.get(k) for k in
-                       ("policy", "allowed_cmds", "source") if k in _pol}
-                print(f"  policy_efetiva  : {_pl}")
-            # A3 (banca v12): o HEAD que será vinculado também entra no
-            # resumo — approve_run ancora ao HEAD VIVO, que o driver pode
-            # ter acabado de commitar sem o humano ver.
-            try:
-                _rr = _repo_root_for_run(args.run_file)
-                _live_head = _git_head(_rr) if _rr else "(sem repo)"
-            except Exception:
-                _live_head = "(indisponível)"
-            print(f"  approved_head   : {_live_head}  (HEAD vivo no momento do approve)")
-            if not args.yes:
-                if not sys.stdin.isatty():
-                    print(
-                        "ERRO: aprovação não-interativa exige --yes explícito "
-                        "(releia o resumo acima e aprove conscientemente).",
-                        file=sys.stderr,
-                    )
-                    return 2
-                try:
-                    resp = input("Aprovar esta run? [yes/NO] ").strip().lower()
-                except EOFError:
-                    print("Aprovação abortada pelo operador.")
-                    return 2
-                if resp not in ("yes", "y"):
-                    print("Aprovação abortada pelo operador.")
-                    return 2
-            data = approve_run(
-                args.run_file, args.approver, expected=_prev,
-                # M4 (banca v13): o HEAD exibido é o HEAD vinculado.
-                expected_head=_live_head if isinstance(_live_head, str) and "(" not in _live_head else None)
-            print(f"OK: Run aprovada por '{args.approver}' -> outcome='{data['outcome']}'")
-            return 0
+            return _cmd_approve_cli(args)
 
         if args.subcmd == "verify":
             run_target = args.run_opt or args.run_file

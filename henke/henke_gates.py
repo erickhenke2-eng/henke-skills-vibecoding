@@ -373,7 +373,9 @@ def run_gates(repo_root: str, gates: list[str], run_id: str | None = None,
             except ImportError:
                 load_anchor_sidecar = None  # type: ignore[assignment]
         if load_anchor_sidecar is not None:  # type: ignore[truthy-function]
-            sidecar = load_anchor_sidecar(run_path.stem, repo_root=root)
+            sidecar = load_anchor_sidecar(
+                run_path.stem, repo_root=root, state_root=run_path.parent.parent
+            )
         try:
             run_meta = json.loads(run_path.read_text(encoding="utf-8"))
             anchor = sidecar if isinstance(sidecar, dict) else run_meta

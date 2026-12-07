@@ -76,12 +76,22 @@ SKILL_SCOPE_MAP = {
     "henke-debug-reversao": "destructive",
 }
 
+try:
+    from henke import rs_git as _rs_git
+except Exception:  # pragma: no cover - execução como script solto dentro de henke/
+    import rs_git as _rs_git  # type: ignore
+
+_tracked_dirty_snapshot = _rs_git._tracked_dirty_snapshot
+
 # --- run_state (mesma suíte — import direto; henke_cli.py já faz o mesmo) ---
 try:
     from henke.run_state import (
         _ANCHORED_FIELDS,
         _file_lock,
+        _repo_root_for_run,
+        amend_anchor_binding_scope,
         amend_anchor_fields,
+        confine_repo_path,
         derive_run_outcome,
         human_approval_of,
         init_run,
@@ -95,7 +105,10 @@ except Exception:  # pragma: no cover - execução como script solto dentro de h
     from run_state import (  # type: ignore
         _ANCHORED_FIELDS,
         _file_lock,
+        _repo_root_for_run,
+        amend_anchor_binding_scope,
         amend_anchor_fields,
+        confine_repo_path,
         derive_run_outcome,
         human_approval_of,
         init_run,
@@ -162,7 +175,7 @@ def _patch_run(run_path: Path, mutator) -> dict:
         if not isinstance(data, dict):
             raise ValueError(f"run file não é objeto JSON: {run_path}")
         mutator(data)
-        derived, reasons = derive_run_outcome(data)
+        derived, reasons = derive_run_outcome(data, repo_root=_repo_root_for_run(Path(run_path)))
         data["outcome"] = derived
         data["reasons"] = reasons
         data["updated_at"] = _now_iso()
@@ -202,56 +215,6 @@ def _git_head(repo_root: Path) -> str | None:
     except (OSError, subprocess.TimeoutExpired):
         pass
     return None
-
-
-def _tracked_dirty_snapshot(repo_root: Path) -> dict[str, str]:
-    """{relpath: sha256|DELETED|NONFILE|UNREADABLE} dos arquivos RASTREADOS
-    sujos (DS-2 — aprovação não vinculava o worktree): aprovar, editar um
-    arquivo tracked sem commit e dar --resume mantinha o mesmo HEAD e era
-    aceito — execução sobre conteúdo diferente do aprovado, ou trabalho
-    pré-existente do usuário creditado ao driver."""
-    try:
-        res = subprocess.run(
-            ["git", "-C", str(repo_root),
-             "-c", "core.fsmonitor=false", "-c", "diff.external=",
-             "status", "--porcelain", "-z", "--untracked-files=no"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=30, env=_child_env(repo_root),
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return {}
-    if res.returncode != 0 or not res.stdout:
-        return {}
-    snap: dict[str, str] = {}
-    _VALID_XY = " MADRCUT?!"
-    toks = res.stdout.split("\x00")
-    i = 0
-    while i < len(toks):
-        ent = toks[i]
-        i += 1
-        if len(ent) < 4 or ent[2] != " " or any(
-                c not in _VALID_XY for c in ent[:2]):
-            continue
-        xy = ent[:2]
-        rel = ent[3:].strip()
-        orig = None
-        if ("R" in xy or "C" in xy) and i < len(toks):
-            orig = toks[i].strip()
-            i += 1
-        for path_rel in (rel, orig):
-            if not path_rel:
-                continue
-            p = Path(repo_root) / path_rel
-            try:
-                if p.is_file() and not p.is_symlink():
-                    snap[path_rel] = hashlib.sha256(p.read_bytes()).hexdigest()
-                elif not p.exists():
-                    snap[path_rel] = "DELETED"
-                else:
-                    snap[path_rel] = "NONFILE"
-            except OSError:
-                snap[path_rel] = "UNREADABLE"
-    return snap
 
 
 # --- Redação de segredos (crouton R2): prompt/memória vão para disco em

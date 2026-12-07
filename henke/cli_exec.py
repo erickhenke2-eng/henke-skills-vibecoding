@@ -439,6 +439,7 @@ def _cmd_exec(
             # ponta — história inteira apagada sem vestígio. Se a âncora
             # diz que já existiu execução, gênese nova é forja.
             _ext_state_root = _absolute_state_path(exec_log_path.parent)
+            _origin_unanchored = False
             if log_before is None or not log_before.st_size:
                 if _is_canonical:
                     _tip = _rs.load_exec_tip(repo_root)
@@ -466,10 +467,29 @@ def _cmd_exec(
                     print("ERRO: verify_log_chain indisponível — append no "
                           "log recusado.", file=sys.stderr)
                     return 2
-                _chain_errors, _last = (
-                    _vlc(exec_log_path) if _is_canonical
-                    else _vlc(exec_log_path, repo_root=repo_root, state_root=_ext_state_root)
+                _eff_st = repo_root / ".henke" if _is_canonical else _ext_state_root
+                _chain_errors, _last = _vlc(
+                    exec_log_path,
+                    repo_root=repo_root,
+                    state_root=_eff_st,
+                    allow_unanchored_append=True,
                 )
+                try:
+                    from henke.rs_custody import (
+                        is_exec_tip_unanchored as _is_tip_unanchored,
+                        load_v2_seal as _load_v2_seal,
+                    )
+                    _seal = _load_v2_seal(repo_root, state_root=_eff_st)
+                    _tip_was_unanchored = _is_tip_unanchored(repo_root, state_root=_eff_st)
+                except (ImportError, OSError, ValueError):
+                    _seal = None
+                    _tip_was_unanchored = False
+                if isinstance(_seal, dict) and _seal.get("certified") is False:
+                    print(
+                        "AVISO: [UNVERIFIED] UNANCHORED-HISTORY-EXCEPTION ativo neste estado — "
+                        "o histórico v2 anterior permanece não certificado (audit_ledger reprovará).",
+                        file=sys.stderr,
+                    )
                 if _chain_errors:
                     for _e in _chain_errors[:5]:
                         print(f"ERRO: {_e}", file=sys.stderr)
@@ -489,6 +509,10 @@ def _cmd_exec(
                     if lines:
                         last_obj = json.loads(lines[-1])
                         prev_hash = str(last_obj.get("entry_hash", prev_hash))
+                    _origin_unanchored = bool(lines) and (
+                        (isinstance(_seal, dict) and _seal.get("certified") is False)
+                        or _tip_was_unanchored
+                    )
                     if _last is not None and prev_hash != _last:
                         print("ERRO: exec_log mudou entre a verificação da "
                               "cadeia e o append (ponta divergente) — "
@@ -620,11 +644,14 @@ def _cmd_exec(
                         _write_exec_ledger(ledger_path, filtered + [ledger_item])
                         ledger_written = True
 
+                _tip_kwargs = {"unanchored_origin": True} if _origin_unanchored else {}
                 if _is_canonical:
-                    _rs.record_exec_tip(repo_root, entry_hash)
+                    _rs.record_exec_tip(repo_root, entry_hash, **_tip_kwargs)
                 else:
                     from henke.rs_custody import record_exec_tip as _record_ext_tip
-                    _record_ext_tip(repo_root, entry_hash, state_root=_ext_state_root)
+                    _record_ext_tip(
+                        repo_root, entry_hash, state_root=_ext_state_root, **_tip_kwargs
+                    )
             except (OSError, ValueError) as exc:
                 try:
                     f.truncate(_pre_size)

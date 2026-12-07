@@ -291,6 +291,8 @@ def main(argv: list[str] | None = None) -> int:
     p_app = sub.add_parser("approve", help="Aprova uma run pendente de autorização humana")
     p_app.add_argument("run_file", type=Path, help="Arquivo .henke/runs/<id>.json")
     p_app.add_argument("--approver", default="human", help="Nome do aprovador")
+    p_app.add_argument("--expected-head", dest="expected_head", default=None, help="HEAD esperado da revisão humana")
+    p_app.add_argument("--expected-spec-sha256", dest="expected_spec_sha256", default=None, help="SHA-256 esperado da spec aprovada")
     p_app.add_argument("--yes", "-y", action="store_true",
                        help="Aprova sem confirmação interativa (obrigatório quando stdin não é TTY)")
 
@@ -353,6 +355,27 @@ def main(argv: list[str] | None = None) -> int:
     p_lreset.add_argument("--repo", type=Path, default=Path("."), help="Repositório alvo")
     p_lreset.add_argument("--state-dir", type=Path, default=None, help="Diretório de estado absoluto opcional")
     p_lreset.add_argument("--reason", required=True, help="Justificativa técnica obrigatória (>= 5 caracteres)")
+
+    p_lmig = ledger_sub.add_parser(
+        "migrate-v2",
+        help="Sela externamente (HMAC-SHA256) prefixo histórico v2 do exec_log.jsonl sem alterar bytes",
+    )
+    p_lmig.add_argument("--repo", type=Path, default=Path("."), help="Repositório alvo")
+    p_lmig.add_argument("--exec-log", dest="exec_log", type=Path, default=None, help="Caminho explícito de exec_log.jsonl")
+    p_lmig.add_argument("--state-dir", dest="state_dir", type=Path, default=None, help="Diretório de estado absoluto opcional")
+    p_lmig.add_argument("--reason", required=True, help="Justificativa técnica obrigatória")
+    p_lmig.add_argument("--allow-unanchored", action="store_true", help="Permite exceção humana NÃO VERIFICADA quando exec-tips ausente")
+    p_lmig.add_argument("--human-approved", action="store_true", help="Confirma autorização humana explícita (obrigatória em --allow-unanchored)")
+    p_lmig.add_argument("--approver", default=None, help="Identificador do aprovador humano (obrigatório em --allow-unanchored)")
+    p_lmig.add_argument("--yes", "-y", action="store_true", help="Confirma não-interativamente exceção humana já exibida")
+
+    p_lrb = ledger_sub.add_parser(
+        "rollback-v2",
+        help="Remove o selo externo HMAC v2 sem modificar exec_log.jsonl ou LEDGER.json",
+    )
+    p_lrb.add_argument("--repo", type=Path, default=Path("."), help="Repositório alvo")
+    p_lrb.add_argument("--state-dir", dest="state_dir", type=Path, default=None, help="Diretório de estado absoluto opcional")
+    p_lrb.add_argument("--reason", required=True, help="Justificativa técnica obrigatória (>= 5 caracteres)")
 
     p_session = sub.add_parser("session", help="Sentinel de sessão com rastreamento de artefatos")
     session_sub = p_session.add_subparsers(dest="session_cmd", required=True)
@@ -520,11 +543,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     if args.subcmd == "approve":
-        from henke.run_state import main as run_state_main
-        argv = ["approve", str(args.run_file), "--approver", args.approver]
-        if args.yes:
-            argv.append("--yes")
-        return run_state_main(argv)
+        return _dispatch_approve_cli(args)
 
     if args.subcmd == "scope" and args.scope_cmd == "amend":
         from henke.run_state import main as run_state_main
@@ -608,8 +627,251 @@ def main(argv: list[str] | None = None) -> int:
         }, ensure_ascii=False, indent=2))
         return 0
 
-    
+    if args.subcmd == "ledger" and args.ledger_cmd == "migrate-v2":
+        return _cmd_ledger_migrate_v2(args)
+
+    if args.subcmd == "ledger" and args.ledger_cmd == "rollback-v2":
+        return _cmd_ledger_rollback_v2(args)
+
     return 2
+
+
+def _dispatch_approve_cli(args) -> int:
+    """Encaminha `henke approve` para `henke.run_state` com todos os vínculos."""
+    from henke.run_state import main as run_state_main
+    argv = ["approve", str(args.run_file), "--approver", args.approver]
+    exp_head = getattr(args, "expected_head", None)
+    if exp_head is not None:
+        argv.extend(["--expected-head", exp_head])
+    exp_spec = getattr(args, "expected_spec_sha256", None)
+    if exp_spec is not None:
+        argv.extend(["--expected-spec-sha256", exp_spec])
+    if getattr(args, "yes", False):
+        argv.append("--yes")
+    return run_state_main(argv)
+
+
+def _resolve_ledger_target_state(repo_r: Path, state_dir_arg: Path | None, exec_log_arg: Path | None = None) -> tuple[Path | None, Path | None, str | None]:
+    from henke.state_paths import state_dir as _state_dir
+    from henke.winpath import resolve_filesystem_path
+    if state_dir_arg is not None:
+        if not Path(state_dir_arg).is_absolute():
+            return None, None, "ERRO: --state-dir deve ser caminho absoluto."
+        target_sdir = resolve_filesystem_path(state_dir_arg)
+    elif exec_log_arg is not None:
+        target_sdir = resolve_filesystem_path(exec_log_arg.resolve().parent)
+    else:
+        try:
+            target_sdir = resolve_filesystem_path(_state_dir(repo_r))
+        except ValueError as exc:
+            return None, None, f"ERRO: {exc}"
+    if os.environ.get("HENKE_MODE", "").strip().upper() == "ANALISAR" and (
+        target_sdir == repo_r or repo_r in target_sdir.parents
+    ):
+        return None, None, "ERRO: modo ANALISAR não pode selar/alterar estado dentro do repo auditado."
+    exec_log_p = (
+        resolve_filesystem_path(exec_log_arg.resolve())
+        if exec_log_arg is not None
+        else target_sdir / "exec_log.jsonl"
+    )
+    return target_sdir, exec_log_p, None
+
+
+def _cmd_ledger_migrate_v2(args) -> int:
+    from henke.audit_ledger import inspect_exec_log_for_v2_seal
+    from henke.rs_custody import (
+        is_exec_tip_unanchored,
+        load_exec_tip,
+        load_v2_seal,
+        write_v2_seal,
+    )
+    from henke.winpath import resolve_filesystem_path
+
+    reason = str(args.reason or "").strip()
+    if len(reason) < 5:
+        print("ERRO: --reason deve conter ao menos 5 caracteres.", file=sys.stderr)
+        return 2
+    repo_r = resolve_filesystem_path(args.repo.resolve())
+    target_sdir, exec_log_p, target_err = _resolve_ledger_target_state(
+        repo_r, getattr(args, "state_dir", None), getattr(args, "exec_log", None)
+    )
+    if target_err or target_sdir is None or exec_log_p is None:
+        print(target_err or "ERRO: alvo de estado inválido.", file=sys.stderr)
+        return 2
+    if not exec_log_p.is_file():
+        print(f"ERRO: exec_log não encontrado em '{exec_log_p}'.", file=sys.stderr)
+        return 2
+    info = inspect_exec_log_for_v2_seal(exec_log_p, repo_root=repo_r, state_root=target_sdir)
+    if info["errors"]:
+        for err in info["errors"][:10]:
+            print(f"ERRO: {err}", file=sys.stderr)
+        return 1
+    if not info.get("has_v2_ctx"):
+        print(json.dumps({
+            "migrated": False,
+            "reason": "exec_log já está integralmente em formato v3/legado compatível",
+            "repo": str(repo_r),
+            "state_dir": str(target_sdir),
+            "exec_log": str(exec_log_p),
+        }, ensure_ascii=False, indent=2))
+        return 0
+
+    sealed_tip = str(info["sealed_tip"])
+    tip = load_exec_tip(repo_r, state_root=target_sdir)
+    existing_seal = load_v2_seal(repo_r, state_root=target_sdir)
+    tip_unanchored = is_exec_tip_unanchored(repo_r, state_root=target_sdir)
+    prior_unanchored = bool(
+        tip_unanchored
+        or (
+            isinstance(existing_seal, dict)
+            and (
+                existing_seal.get("certified") is False
+                or existing_seal.get("provenance") == "unanchored_exception_unverified"
+            )
+        )
+    )
+    if tip is not None and tip != sealed_tip:
+        print(
+            "ERRO: âncora local exec-tips diverge da ponta do exec_log — "
+            "histórico truncado/adulterado; migração recusada mesmo com --allow-unanchored.",
+            file=sys.stderr,
+        )
+        return 1
+    if tip is not None and not prior_unanchored:
+        provenance = "anchored_exec_tip"
+        human_approved = bool(getattr(args, "human_approved", False))
+        approver = str(getattr(args, "approver", None) or "").strip() or None
+    else:
+        if not getattr(args, "allow_unanchored", False):
+            if prior_unanchored:
+                print(
+                    "ERRO: histórico anterior registrado como exceção NÃO VERIFICADA "
+                    "(unanchored_exception_unverified) — promoção a 'anchored_exec_tip' / "
+                    "certified=True é proibida. Remova exec_log e exec-tips para iniciar "
+                    "cadeia limpa ou re-sele explicitamente com --allow-unanchored.",
+                    file=sys.stderr,
+                )
+                return 1
+            print(
+                "ERRO: exec-tips ausente — sem prova histórica para certificar prefixo v2. "
+                "Para exceção explícita NÃO VERIFICADA (sem certificação), informe --allow-unanchored "
+                "--human-approved --approver <id> --reason <>=10 chars>.",
+                file=sys.stderr,
+            )
+            return 2
+        approver = str(getattr(args, "approver", None) or "").strip()
+        if not getattr(args, "human_approved", False) or not approver or len(reason) < 10:
+            print(
+                "ERRO: --allow-unanchored exige autorização humana explícita "
+                "(--human-approved, --approver não-vazio e --reason com ao menos 10 caracteres).",
+                file=sys.stderr,
+            )
+            return 2
+        if not getattr(args, "yes", False):
+            if not sys.stdin.isatty():
+                print(
+                    "ERRO: --allow-unanchored não-interativo exige --yes explícito.",
+                    file=sys.stderr,
+                )
+                return 2
+            try:
+                ans = input("Registrar exceção NÃO VERIFICADA (--allow-unanchored)? [yes/NO] ").strip().lower()
+            except EOFError:
+                ans = ""
+            if ans not in ("yes", "y"):
+                print("Migração unanchored abortada pelo operador.", file=sys.stderr)
+                return 2
+        provenance = "unanchored_exception_unverified"
+        human_approved = True
+
+    seal_path = write_v2_seal(
+        repo_r,
+        prefix_bytes=int(info["prefix_bytes"]),
+        prefix_sha256=str(info["prefix_sha256"]),
+        sealed_lines=int(info["sealed_lines"]),
+        sealed_tip=sealed_tip,
+        provenance=provenance,
+        reason=reason,
+        state_root=target_sdir,
+        human_approved=human_approved,
+        approver=approver,
+    )
+    try:
+        from henke.event_store import append_event
+        prev_sd = os.environ.get("HENKE_STATE_DIR")
+        os.environ["HENKE_STATE_DIR"] = str(target_sdir)
+        try:
+            append_event(repo_r, "ledger_v2_migrated", {
+                "provenance": provenance,
+                "certified": provenance == "anchored_exec_tip",
+                "prefix_bytes": int(info["prefix_bytes"]),
+                "prefix_sha256": str(info["prefix_sha256"]),
+                "sealed_lines": int(info["sealed_lines"]),
+                "sealed_tip": sealed_tip,
+                "reason": reason,
+            })
+        finally:
+            if prev_sd is None:
+                os.environ.pop("HENKE_STATE_DIR", None)
+            else:
+                os.environ["HENKE_STATE_DIR"] = prev_sd
+    except Exception:
+        pass
+    is_cert = provenance == "anchored_exec_tip"
+    print(json.dumps({
+        "migrated": True,
+        "provenance": provenance,
+        "certified": is_cert,
+        "unverified": not is_cert,
+        "repo": str(repo_r),
+        "state_dir": str(target_sdir),
+        "exec_log": str(exec_log_p),
+        "seal_path": str(seal_path),
+        "sealed_lines": int(info["sealed_lines"]),
+        "prefix_bytes": int(info["prefix_bytes"]),
+        "prefix_sha256": str(info["prefix_sha256"]),
+        "sealed_tip": sealed_tip,
+        "reason": reason,
+    }, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_ledger_rollback_v2(args) -> int:
+    from henke.rs_custody import remove_v2_seal
+    from henke.winpath import resolve_filesystem_path
+
+    reason = str(args.reason or "").strip()
+    if len(reason) < 5:
+        print("ERRO: --reason deve conter ao menos 5 caracteres.", file=sys.stderr)
+        return 2
+    repo_r = resolve_filesystem_path(args.repo.resolve())
+    target_sdir, _log_p, target_err = _resolve_ledger_target_state(
+        repo_r, getattr(args, "state_dir", None), None
+    )
+    if target_err or target_sdir is None:
+        print(target_err or "ERRO: alvo de estado inválido.", file=sys.stderr)
+        return 2
+    removed = remove_v2_seal(repo_r, state_root=target_sdir)
+    try:
+        from henke.event_store import append_event
+        prev_sd = os.environ.get("HENKE_STATE_DIR")
+        os.environ["HENKE_STATE_DIR"] = str(target_sdir)
+        try:
+            append_event(repo_r, "ledger_v2_rollback", {"removed": removed, "reason": reason})
+        finally:
+            if prev_sd is None:
+                os.environ.pop("HENKE_STATE_DIR", None)
+            else:
+                os.environ["HENKE_STATE_DIR"] = prev_sd
+    except Exception:
+        pass
+    print(json.dumps({
+        "rolled_back": removed,
+        "repo": str(repo_r),
+        "state_dir": str(target_sdir),
+        "reason": reason,
+    }, ensure_ascii=False, indent=2))
+    return 0
 
 
 if __name__ == "__main__":

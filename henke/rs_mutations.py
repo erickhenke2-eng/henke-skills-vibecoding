@@ -11,7 +11,11 @@ import sys
 from henke.rs_custody import (
     _ANCHORED_FIELDS,
     _append_evidence_manifest,
+    _same_repo_path,
+    confine_repo_path,
     load_anchor_sidecar,
+    manual_scope_sha256,
+    read_spec_digest_and_scope,
     write_anchor_sidecar,
     write_approval_token,
 )
@@ -20,6 +24,7 @@ from henke.rs_git import (
     _git_ignored,
     _git_ignored_hashes,
     _git_untracked,
+    _tracked_dirty_snapshot,
 )
 from henke.rs_io import (
     _atomic_write_json,
@@ -76,6 +81,26 @@ def _validate_run_target(run_path: Path, repo_root: Path | None = None) -> Path:
     return resolve_filesystem_path(raw)
 
 
+def _read_project_test_cmd(repo_root: Path) -> str | None:
+    """Lê test_cmd explícito de .henke/PROJECT.json confinado ao repo, sem inventar."""
+    proj, conf_err = confine_repo_path(repo_root, Path(".henke") / "PROJECT.json")
+    if conf_err or proj is None:
+        return None
+    try:
+        doc = json.loads(proj.read_text(encoding="utf-8"))
+        val = doc.get("test_cmd") if isinstance(doc, dict) else None
+        return val.strip() if isinstance(val, str) and val.strip() else None
+    except (OSError, ValueError):
+        return None
+
+
+def _ensure_henke_runs_confined(repo_resolved: Path) -> None:
+    for rel in (".henke", str(Path(".henke") / "runs")):
+        _, err = confine_repo_path(repo_resolved, rel, require_file=False)
+        if err:
+            raise ValueError(f"CUSTODY-UNSAFE: '{rel}' é symlink/junction ou resolve fora do repo")
+
+
 def init_run(
     repo_root: Path,
     run_id: str,
@@ -84,8 +109,13 @@ def init_run(
     spec_path: str | None = None,
     requires_human_auth: bool = False,
     mandatory_gates: list[str] | None = None,
+    *,
+    scope_paths: list[str] | None = None,
+    prompt: str | None = None,
+    driver: str | None = None,
+    test_cmd: str | None = None,
 ) -> Path:
-    """Inicializa `<state_dir>/runs/<run_id>.json` com escrita atômica e confinamento."""
+    """Inicializa `<state_dir>/runs/<run_id>.json` com escrita atômica, confinamento e binding."""
     safe_id = _safe_run_id(run_id)
     if not safe_id:
         raise ValueError("run_id inválido")
@@ -93,6 +123,8 @@ def init_run(
     sd = state_dir(repo_r)
     _assert_not_analisar_internal(repo_r, sd)
     local_mode = os.path.normcase(str(sd)) == os.path.normcase(str(repo_r / ".henke"))
+    if local_mode:
+        _ensure_henke_runs_confined(repo_r)
     raw_sd = (repo_r / ".henke") if local_mode else sd
     raw_run = raw_sd / "runs" / f"{safe_id}.json"
     run_path = _validate_run_target(raw_run, repo_root=repo_r)
@@ -100,34 +132,45 @@ def init_run(
         raise FileExistsError(f"run já existe (não sobrescrevo silenciosamente): {run_path}")
     now = _now_iso()
     head_start = _git_head(repo_r)
-    spec_sha256 = None
-    if spec_path:
-        try:
-            import importlib.util as _ilu
-            _sd_p = Path(__file__).resolve().with_name("spec_drift.py")
-            _spec = _ilu.spec_from_file_location("henke_spec_drift", str(_sd_p))
-            _sd_mod = _ilu.module_from_spec(_spec) if _spec else None
-            if _sd_mod is not None:
-                _spec.loader.exec_module(_sd_mod)  # type: ignore[union-attr]
-            compute_spec_hash = getattr(_sd_mod, "compute_spec_hash", None)
-        except (ImportError, AttributeError, OSError) as _sd_exc:
-            compute_spec_hash = None  # type: ignore[assignment]
-            if spec_path:
-                print(
-                    f"AVISO: spec_drift indisponível ({_sd_exc}) — "
-                    f"spec_sha256 não ancorado para '{spec_path}'.",
-                    file=sys.stderr,
-                )
-        if compute_spec_hash is not None:  # type: ignore[truthy-function]
-            try:
-                _sp = Path(spec_path)
-                _sp = _sp if _sp.is_absolute() else (repo_r / _sp)
-                spec_sha256 = compute_spec_hash(resolve_filesystem_path(_sp))
-            except (OSError, UnicodeDecodeError):
-                spec_sha256 = None
+    spec_sha256, parsed_scope, spec_err = read_spec_digest_and_scope(repo_r, spec_path)
+    if spec_path and spec_err in ("SPEC-OUTSIDE-REPO", "SPEC-SYMLINK"):
+        raise ValueError(
+            f"SPEC-PATH-UNSAFE: '{spec_path}' ({spec_err}) — fora do repositório ou reparse point"
+        )
+    if spec_path and spec_err:
+        print(
+            f"AVISO: spec '{spec_path}' indisponível ({spec_err}) — "
+            "spec_sha256 não ancorado.",
+            file=sys.stderr,
+        )
+    resolved_scope: list[str] | None = None
+    if scope_paths is not None:
+        cleaned = [str(s).replace("\\", "/").strip() for s in scope_paths if str(s).strip()]
+        resolved_scope = cleaned or None
+    elif parsed_scope:
+        resolved_scope = parsed_scope
+    resolved_test_cmd = (
+        test_cmd.strip()
+        if isinstance(test_cmd, str) and test_cmd.strip()
+        else _read_project_test_cmd(repo_r)
+    )
+    gates_list = list(mandatory_gates) if mandatory_gates is not None else None
+    scope_fp = manual_scope_sha256(
+        mode=mode,
+        archetype=archetype,
+        spec_path=spec_path,
+        spec_sha256=spec_sha256,
+        scope_paths=resolved_scope,
+        mandatory_gates=gates_list,
+        requires_human_auth=bool(requires_human_auth),
+        prompt=prompt,
+        driver=driver,
+        test_cmd=resolved_test_cmd,
+    )
     data: dict = {
         "version": 1,
         "run_id": safe_id,
+        "flow": "manual",
         "repo_root": str(repo_r),
         "mode": mode,
         "archetype": archetype,
@@ -144,9 +187,26 @@ def init_run(
         "review_status": "not_required",
         "gates": {},
         "scope_amendments": [],
+        "approval_binding": {
+            "head": head_start,
+            "scope_sha256": scope_fp,
+            "driver": driver,
+            "run_id": safe_id,
+            "repo": str(repo_r),
+            "dirty_start": _tracked_dirty_snapshot(repo_r),
+            "bound_at": now,
+        },
     }
-    if mandatory_gates is not None:
-        data["mandatory_gates"] = list(mandatory_gates)
+    if resolved_scope is not None:
+        data["scope_paths"] = resolved_scope
+    if prompt is not None:
+        data["prompt"] = prompt
+    if driver is not None:
+        data["driver"] = driver
+    if resolved_test_cmd is not None:
+        data["test_cmd"] = resolved_test_cmd
+    if gates_list is not None:
+        data["mandatory_gates"] = gates_list
     derived, reasons = derive_run_outcome(data, repo_root=repo_r)
     data["outcome"] = derived
     data["reasons"] = reasons
@@ -165,6 +225,7 @@ def init_run(
         repo_root=repo_r,
         fields=data,
         state_root=sd,
+        binding_scope_sha256=scope_fp,
     )
     return run_path
 
@@ -344,11 +405,75 @@ def amend_scope(run_path: Path, file_rel: str, reason: str) -> dict:
     return data
 
 
+def _validate_approval_spec_and_binding(
+    data: dict,
+    run_path: Path,
+    repo_root: Path,
+    sidecar: dict,
+    binding: dict,
+    expected_spec_sha256: str | None,
+) -> None:
+    """Valida âncoras de sidecar, integridade da spec em disco e binding."""
+    del run_path
+    for top_field in ("spec_path", "spec_sha256", "head_start"):
+        if top_field in sidecar and data.get(top_field) != sidecar[top_field]:
+            raise ValueError(
+                f"ANCHOR-DRIFT: '{top_field}' diverge do sidecar local — aprovação recusada"
+            )
+    anchored_spec_sha = sidecar.get("spec_sha256") or data.get("spec_sha256")
+    if expected_spec_sha256 is not None and anchored_spec_sha != expected_spec_sha256:
+        raise ValueError(
+            "APPROVE-SPEC-MISMATCH: spec_sha256 da run diverge do esperado — aprovação recusada"
+        )
+    spec_rel = data.get("spec_path") or sidecar.get("spec_path")
+    if spec_rel:
+        if not anchored_spec_sha:
+            raise ValueError(
+                "APPROVE-SPEC-UNANCHORED: spec declarada sem spec_sha256 ancorado — aprovação recusada"
+            )
+        disk_sha, _, spec_err = read_spec_digest_and_scope(repo_root, str(spec_rel))
+        if spec_err or disk_sha != anchored_spec_sha:
+            raise ValueError(
+                f"APPROVE-SPEC-DRIFT: spec '{spec_rel}' ausente ou modificada em disco ({spec_err or 'sha256 diverge'}) — aprovação recusada"
+            )
+    sc_binding_sha = sidecar.get("binding_scope_sha256")
+    if sc_binding_sha and binding.get("scope_sha256") != sc_binding_sha:
+        raise ValueError(
+            "APPROVAL-BINDING-TAMPERED: scope_sha256 do binding diverge do sidecar local — aprovação recusada"
+        )
+    if data.get("flow") == "manual":
+        exp_fp = manual_scope_sha256(
+            mode=str(data.get("mode") or ""),
+            archetype=str(data.get("archetype") or ""),
+            spec_path=data.get("spec_path"),
+            spec_sha256=data.get("spec_sha256"),
+            scope_paths=data.get("scope_paths"),
+            mandatory_gates=data.get("mandatory_gates"),
+            requires_human_auth=bool(data.get("requires_human_auth")),
+            prompt=data.get("prompt"),
+            driver=data.get("driver"),
+            test_cmd=data.get("test_cmd"),
+        )
+        if binding.get("scope_sha256") != exp_fp or binding.get("driver") != data.get("driver"):
+            raise ValueError(
+                "APPROVAL-BINDING-TAMPERED: approval_binding diverge dos parâmetros vinculados da run manual — aprovação recusada"
+            )
+        if (
+            isinstance(data.get("human_approval"), str)
+            and data.get("human_approval") != "approved"
+            and binding.get("head") != sidecar.get("head_start")
+        ):
+            raise ValueError(
+                "APPROVAL-BINDING-TAMPERED: binding.head diverge de head_start pré-aprovação — aprovação recusada"
+            )
+
+
 def approve_run(
     run_path: Path,
     approver: str = "human",
     expected: dict | None = None,
     expected_head: str | None = None,
+    expected_spec_sha256: str | None = None,
 ) -> dict:
     """Registra aprovação humana explícita para destravar runs com requires_human_auth."""
     resolved_run_p = _validate_run_target(run_path)
@@ -400,16 +525,14 @@ def approve_run(
                 "APPROVAL-BINDING-RUN-MISMATCH: binding não pertence a esta "
                 "run — aprovação recusada"
             )
-        if (
-            not isinstance(_b.get("repo"), str)
-            or not _b["repo"].strip()
-            or os.path.normcase(str(resolve_filesystem_path(_rr)))
-            != os.path.normcase(str(resolve_filesystem_path(_b["repo"])))
-        ):
+        if not _same_repo_path(_b.get("repo"), resolve_filesystem_path(_rr)):
             raise ValueError(
                 "APPROVAL-BINDING-REPO-MISMATCH: binding pertence a outro "
                 "repositório — aprovação recusada"
             )
+        _validate_approval_spec_and_binding(
+            data, resolved_run_p, _rr, _sc or {}, _b, expected_spec_sha256,
+        )
         _BINDING_KEYS = {
             "head", "scope_sha256", "driver", "run_id", "repo",
             "bound_at", "dirty_start",

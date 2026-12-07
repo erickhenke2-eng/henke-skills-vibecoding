@@ -381,20 +381,6 @@ def _run_auto_inner(args: argparse.Namespace) -> int:
             _record_stage(run_path, "dispatch", f"ERRO: {drv_err}", exit_code=drv_exit or 2)
             print(drv_err, file=sys.stderr)
             return drv_exit or 2
-        if is_planejar and spec_path is None:
-            new_spec = _discover_spec(repo_root)
-            if new_spec is not None and new_spec.is_file():
-                spec_path = new_spec
-                try:
-                    spec_sha = hashlib.sha256(
-                        new_spec.read_bytes().replace(b"\r\n", b"\n")
-                    ).hexdigest()
-                    _patch_run(run_path, lambda d: d.update({
-                        "spec_path": str(new_spec),
-                        "spec_sha256": spec_sha,
-                    }))
-                except OSError:
-                    pass
         echo_dispatched = (driver == "echo")
         declared_changes = list(driver_result.get("files_changed") or [])
         _patch_run(run_path, lambda d: d.update({

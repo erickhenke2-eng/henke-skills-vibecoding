@@ -1,16 +1,16 @@
 # Roadmap Técnico e Evolutivo (`ROADMAP.md`)
 
-Este documento (`ROADMAP.md`) estabelece o horizonte planejado de evolução da **Suíte Henke** a partir da Release Candidate `5.1.0-rc.1` (PEP 440: `5.1.0rc1`), ancorada sobre `main` (`8f8a35e48dc6bc8047e667aae9e75af8de369ef7`), separando entregas imediatas de estabilização, evoluções compatíveis da série `5.x`, o horizonte arquitetural do **Henke Guard** e mudanças estruturais reservadas à futura série `6.0.0`.
+Este documento (`ROADMAP.md`) estabelece o horizonte planejado de evolução da **Suíte Henke** a partir da Release Candidate `5.1.0-rc.2` (PEP 440: `5.1.0rc2`), ancorada sobre `main` (`7590b632`, hotfix `release/5.1.0-rc.2`), separando entregas imediatas de estabilização, evoluções compatíveis da série `5.x`, o horizonte arquitetural do **Henke Guard** e mudanças estruturais reservadas à futura série `6.0.0`.
 
 ---
 
 ## 1. Curto Prazo — Fechamento `5.1.0` GA (Série Estável Atual)
 
-1. **Fundação Certificada Integrada na `main` (`8f8a35e4`):**
-   - Matriz remota do GitHub Actions aprovada integralmente (`run 47688726289`, `7/7` jobs `success` em `ubuntu-latest` e `windows-latest` × Python `3.10`, `3.11` e `3.12` + `packaging`, `1050/1050` testes exercitados na união Linux ∪ Windows, `install.sh --dry-run` e `install.ps1 -DryRun` verdes) e incorporada na `main`.
+1. **Fundação Certificada Integrada na `main` (`7590b632`) + Hotfix `5.1.0-rc.2`:**
+   - Matriz remota do GitHub Actions aprovada na fundação (`run 47688726289`, `7/7` jobs `success`), seguida pela restauração integral dos contratos Wave 10 / Wave 11 R2 na `release/5.1.0-rc.2` com homologação retrocompatível e migração HMAC v2 -> v3.
 2. **Revisão dos PRs Modulares Pós-Fundação:**
-   - Avaliação independente do PR de governança SemVer / `5.1.0-rc.1` (`release/5.1.0-rc.1`) e do PR isolado de endurecimento de cobertura no workflow `.github/workflows/ci.yml` (`evals/coverage_ci.py`).
-3. **Promoção `5.1.0-rc.1` -> `5.1.0` GA:**
+   - Avaliação independente da `release/5.1.0-rc.2` e manutenção do PR isolado de performance `5.2.0` em linha própria.
+3. **Promoção `5.1.0-rc.2` -> `5.1.0` GA:**
    - Após aprovação humana explícita da Release Candidate e do registro transparente de dívida técnica (`docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md`), atualização única de `version = "5.1.0"` em `pyproject.toml`, tag `v5.1.0` e publicação controlada conforme `RELEASE_POLICY.md`.
 
 ---

@@ -44,9 +44,11 @@ if hasattr(sys.stderr, "reconfigure"):
 
 _HERE = Path(__file__).resolve().parent
 _SCRIPTS = _HERE.parent
-for _p in (str(_HERE), str(_SCRIPTS)):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+_PKG_ROOT = _SCRIPTS.parent
+for _p in reversed((str(_PKG_ROOT), str(_SCRIPTS), str(_HERE))):
+    if _p in sys.path:
+        sys.path.remove(_p)
+    sys.path.insert(0, _p)
 
 import spec_drift as _sd  # noqa: E402
 

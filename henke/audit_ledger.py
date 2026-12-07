@@ -509,32 +509,197 @@ _CTX_FIELDS = ("args", "cwd", "shell", "executavel_resolvido",
                "argv_resolvido", "snapshot")
 
 
+def _verify_ctx_snapshot(rec: dict) -> bool:
+    """Verifica criptograficamente snapshot == sha256(json({argv_resolvido, cwd, executavel_resolvido}))."""
+    snap = rec.get("snapshot")
+    if not isinstance(snap, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", snap):
+        return False
+    expected = hashlib.sha256(
+        json.dumps(
+            {
+                "argv_resolvido": rec.get("argv_resolvido"),
+                "cwd": rec.get("cwd"),
+                "executavel_resolvido": rec.get("executavel_resolvido"),
+            },
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()
+    return snap.lower() == expected.lower()
+
+
+def _load_rs_custody_mod():
+    import importlib.util as _ilu2
+    _pkg_dir = Path(__file__).resolve().parent
+    if str(_pkg_dir.parent) not in sys.path:
+        sys.path.insert(0, str(_pkg_dir.parent))
+    _rs_spec = _ilu2.spec_from_file_location(
+        "henke_rs_custody_anchor", _pkg_dir / "rs_custody.py"
+    )
+    if _rs_spec and _rs_spec.loader:
+        _rs_tip = _ilu2.module_from_spec(_rs_spec)
+        _rs_spec.loader.exec_module(_rs_tip)
+        return _rs_tip
+    return None
+
+
 def verify_log_chain(
     log_p: Path,
     *,
     repo_root: Path | None = None,
     state_root: Path | None = None,
+    allow_unanchored_append: bool = False,
 ) -> tuple[list[str], str | None]:
-    """Verifica a cadeia de hashes do exec_log e a âncora local da ponta."""
+    """Verifica a cadeia de hashes do exec_log, selo v2 e a âncora local da ponta."""
     log_p = Path(log_p)
     if not log_p.is_file():
         return [f"UNVERIFIED_EXECUTION_EVIDENCE: arquivo de log '{log_p}' inexistente."], None
-    raw_lines = _read_log_lines(log_p)
-    if raw_lines is None:
+    raw_info = _read_log_raw_and_indexed(log_p)
+    if raw_info is None:
         return [f"UNVERIFIED_EXECUTION_EVIDENCE: falha ao ler '{log_p}'."], None
-    if not raw_lines:
+    raw_bytes, indexed_lines = raw_info
+    if not indexed_lines:
         return [f"UNVERIFIED_EXECUTION_EVIDENCE: '{log_p}' está vazio."], None
+    raw_lines = [ln for ln, _ in indexed_lines]
+    line_offsets = [off for _, off in indexed_lines]
     errors, last, _recs = _verify_log_chain_core(
-        raw_lines, log_p, repo_root=repo_root, state_root=state_root
+        raw_lines,
+        log_p,
+        repo_root=repo_root,
+        state_root=state_root,
+        raw_bytes=raw_bytes,
+        line_offsets=line_offsets,
+        allow_unanchored_append=allow_unanchored_append,
     )
     return errors, last
 
 
-def _read_log_lines(log_p: Path) -> list[str] | None:
+def _read_log_raw_and_indexed(log_p: Path) -> tuple[bytes, list[tuple[str, int]]] | None:
     try:
-        return [ln.strip() for ln in log_p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        raw_bytes = log_p.read_bytes()
+        indexed: list[tuple[str, int]] = []
+        pos = 0
+        for chunk in raw_bytes.splitlines(keepends=True):
+            pos += len(chunk)
+            text = chunk.decode("utf-8").strip()
+            if text:
+                indexed.append((text, pos))
+        return raw_bytes, indexed
     except Exception:
         return None
+
+
+def _read_log_lines(log_p: Path) -> list[str] | None:
+    res = _read_log_raw_and_indexed(log_p)
+    if res is None:
+        return None
+    return [ln for ln, _ in res[1]]
+
+
+def inspect_exec_log_for_v2_seal(
+    log_p: Path,
+    *,
+    repo_root: Path | None = None,
+    state_root: Path | None = None,
+) -> dict:
+    """Inspeciona um `exec_log.jsonl` para selagem v2 sem modificar bytes nem exigir selo prévio."""
+    log_p = Path(log_p)
+    if not log_p.is_file():
+        return {"errors": [f"exec_log inexistente: '{log_p}'"], "has_v2_ctx": False}
+    raw_info = _read_log_raw_and_indexed(log_p)
+    if raw_info is None:
+        return {"errors": [f"falha ao ler exec_log em '{log_p}'"], "has_v2_ctx": False}
+    raw_bytes, indexed_lines = raw_info
+    if not indexed_lines:
+        return {"errors": [f"exec_log '{log_p}' está vazio"], "has_v2_ctx": False}
+
+    raw_lines = [ln for ln, _ in indexed_lines]
+    line_offsets = [off for _, off in indexed_lines]
+    parsed_meta: list[dict] = []
+    errors: list[str] = []
+    last_ehash: str | None = None
+    has_v2_ctx = False
+
+    for idx, line in enumerate(raw_lines, 1):
+        try:
+            rec = json.loads(line)
+        except Exception:
+            errors.append(f"UNVERIFIED_EXECUTION_EVIDENCE: JSON malformado na linha {idx} de '{log_p.name}'.")
+            continue
+        if not isinstance(rec, dict):
+            errors.append(f"UNVERIFIED_EXECUTION_EVIDENCE: linha {idx} de '{log_p.name}' não é objeto JSON.")
+            continue
+        cmd_r = str(rec.get("cmd", "")).strip()
+        exit_r = rec.get("exit", rec.get("exit_code", 0))
+        tests_r = rec.get("testes_descobertos", 0)
+        sha_r = str(rec.get("stdout_sha256", "")).strip()
+        prev_r = str(rec.get("prev_hash", "")).strip()
+        ehash_r = str(rec.get("entry_hash", "")).strip()
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", sha_r):
+            errors.append(f"UNVERIFIED_EXECUTION_EVIDENCE: stdout_sha256 inválido na linha {idx} de '{log_p.name}'.")
+            continue
+        if not isinstance(exit_r, int) or isinstance(exit_r, bool):
+            errors.append(f"UNVERIFIED_EXECUTION_EVIDENCE: exit não-inteiro na linha {idx} de '{log_p.name}'.")
+            continue
+        if idx == 1 and prev_r != "0" * 64:
+            errors.append(f"UNVERIFIED_EXECUTION_EVIDENCE: prev_hash de gênese inválido na linha 1 de '{log_p.name}'.")
+            continue
+        if idx > 1 and (not prev_r or (last_ehash and prev_r != last_ehash)):
+            errors.append(f"UNVERIFIED_EXECUTION_EVIDENCE: quebra de encadeamento prev_hash na linha {idx} de '{log_p.name}'.")
+            continue
+        if not ehash_r:
+            errors.append(f"UNVERIFIED_EXECUTION_EVIDENCE: entry_hash ausente na linha {idx} de '{log_p.name}'.")
+            continue
+        passed_r = rec.get("testes_passados")
+        reason_r = rec.get("evidence_reason")
+        cand_pipe = hashlib.sha256(f"{prev_r}|{cmd_r}|{exit_r}|{tests_r}|{sha_r}".encode("utf-8")).hexdigest()
+        cand_pipe_v2 = hashlib.sha256(
+            f"{prev_r}|{cmd_r}|{exit_r}|{tests_r}|{passed_r}|{sha_r}|{reason_r}".encode("utf-8")
+        ).hexdigest()
+        body_no_ehash = {k: v for k, v in rec.items() if k != "entry_hash"}
+        cand_json1 = hashlib.sha256(json.dumps(body_no_ehash, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+        cand_json2 = hashlib.sha256(json.dumps(body_no_ehash, sort_keys=True).encode("utf-8")).hexdigest()
+        _has_decision = "testes_passados" in rec or "evidence_reason" in rec
+        _has_ctx = any(k in rec for k in _CTX_FIELDS)
+        _is_json = ehash_r in (cand_json1, cand_json2)
+        _is_v2_ctx = _has_ctx and ehash_r in (cand_pipe, cand_pipe_v2) and not _is_json
+        _covers = _is_json or (_has_decision and not _has_ctx and ehash_r == cand_pipe_v2)
+        _legacy = not _has_decision and not _has_ctx and ehash_r == cand_pipe
+        if not (_covers or _legacy or _is_v2_ctx):
+            errors.append(f"UNVERIFIED_EXECUTION_EVIDENCE: entry_hash inválido na linha {idx} de '{log_p.name}'.")
+            continue
+        if _has_ctx and "snapshot" in rec and not _verify_ctx_snapshot(rec):
+            errors.append(f"UNVERIFIED_EXECUTION_EVIDENCE: snapshot criptográfico inválido na linha {idx} de '{log_p.name}'.")
+            continue
+        if _is_v2_ctx:
+            has_v2_ctx = True
+        last_ehash = ehash_r
+        parsed_meta.append(rec)
+
+    eff_state = Path(state_root).resolve() if state_root is not None else log_p.resolve().parent
+    eff_repo: Path | None = None
+    if repo_root is not None:
+        eff_repo = Path(repo_root).resolve()
+    elif log_p.parent.name == ".henke":
+        eff_repo = log_p.parent.parent.resolve()
+    elif parsed_meta:
+        cwds = {str(r["cwd"]) for r in parsed_meta if isinstance(r.get("cwd"), str) and r["cwd"].strip()}
+        if len(cwds) == 1:
+            cand_repo = Path(next(iter(cwds)))
+            if cand_repo.exists():
+                eff_repo = cand_repo.resolve()
+
+    prefix_bytes = line_offsets[-1]
+    prefix_sha256 = hashlib.sha256(raw_bytes[:prefix_bytes]).hexdigest()
+    return {
+        "errors": errors,
+        "has_v2_ctx": has_v2_ctx,
+        "sealed_lines": len(raw_lines),
+        "prefix_bytes": prefix_bytes,
+        "prefix_sha256": prefix_sha256,
+        "sealed_tip": last_ehash,
+        "eff_repo": eff_repo,
+        "eff_state": eff_state,
+    }
 
 
 def _verify_log_chain_core(
@@ -543,14 +708,15 @@ def _verify_log_chain_core(
     *,
     repo_root: Path | None = None,
     state_root: Path | None = None,
+    raw_bytes: bytes | None = None,
+    line_offsets: list[int] | None = None,
+    allow_unanchored_append: bool = False,
 ) -> tuple[list[str], str | None, list[dict]]:
-    """Núcleo compartilhado: cadeia+âncora+registros válidos sobre UMA leitura.
-    M6 (banca v13): verify_exec_log relia o arquivo depois de verify_log_chain
-    — swap na janela entre as duas leituras casava o ledger com um arquivo
-    nunca validado. Uma leitura, uma verdade."""
+    """Núcleo compartilhado: cadeia+selo_v2+âncora+registros válidos sobre UMA leitura."""
     errors: list[str] = []
     verified_records: list[dict] = []
     last_ehash: str | None = None
+    v2_ctx_candidates: list[tuple[int, int, str, dict, str]] = []
     for idx, line in enumerate(raw_lines, 1):
         try:
             rec = json.loads(line)
@@ -577,8 +743,6 @@ def _verify_log_chain_core(
             continue
 
         if idx == 1 and prev_r != "0" * 64:
-            # Gênese: a primeira entrada deve nascer do hash-zero — um log
-            # reescrito a partir do meio finge continuidade (F-13).
             errors.append(
                 f"UNVERIFIED_EXECUTION_EVIDENCE: prev_hash de gênese inválido na linha 1 de '{log_p.name}'."
             )
@@ -601,10 +765,6 @@ def _verify_log_chain_core(
         cand_pipe = hashlib.sha256(
             f"{prev_r}|{cmd_r}|{exit_r}|{tests_r}|{sha_r}".encode("utf-8")
         ).hexdigest()
-        # banca r5 — P1: registros com campos de decisão (testes_passados /
-        # evidence_reason) só são íntegros sob fórmula que os cubra —
-        # o pipe legado não os hasheava e uma edição de 'passed' sobrevivia
-        # com cadeia válida. Legado só aceita registro SEM esses campos.
         passed_r = rec.get("testes_passados")
         reason_r = rec.get("evidence_reason")
         cand_pipe_v2 = hashlib.sha256(
@@ -618,25 +778,31 @@ def _verify_log_chain_core(
             json.dumps(body_no_ehash, sort_keys=True).encode("utf-8")
         ).hexdigest()
         _has_decision = "testes_passados" in rec or "evidence_reason" in rec
-        # r4-A: pipe v2 não hasheia args/cwd/snapshot — registro que os
-        # carrega só é íntegro sob a fórmula JSON (cobre o corpo inteiro).
         _has_ctx = any(k in rec for k in _CTX_FIELDS)
-        _covers = ehash_r in (cand_json1, cand_json2) or (
+        _is_json = ehash_r in (cand_json1, cand_json2)
+        _covers = _is_json or (
             _has_decision and not _has_ctx and ehash_r == cand_pipe_v2)
         _legacy = not _has_decision and not _has_ctx and ehash_r == cand_pipe
+        _is_v2_ctx = _has_ctx and ehash_r in (cand_pipe, cand_pipe_v2) and not _is_json
+
         if not (_covers or _legacy):
-            if _has_ctx and ehash_r in (cand_pipe, cand_pipe_v2):
-                errors.append(
-                    f"UNVERIFIED_EXECUTION_EVIDENCE: linha {idx} de '{log_p.name}' "
-                    "usa cadeia v2 (args/cwd/snapshot não autenticados) — "
-                    "regenere o exec_log apagando o arquivo e a âncora "
-                    "exec-tips correspondente."
-                )
+            if _is_v2_ctx:
+                line_end = line_offsets[idx - 1] if (line_offsets and idx - 1 < len(line_offsets)) else -1
+                vrec = {
+                    "_seq_idx": len(verified_records),
+                    "entry_hash": ehash_r,
+                    "cmd": cmd_r,
+                    "exit": exit_r,
+                    "testes_descobertos": tests_r,
+                    "testes_passados": passed_r,
+                    "stdout_sha256": sha_r,
+                    **{k: rec[k] for k in _CTX_FIELDS if k in rec},
+                }
+                v2_ctx_candidates.append((idx, line_end, ehash_r, rec, vrec))
+                last_ehash = ehash_r
+                verified_records.append(vrec)
+                continue
             elif _has_decision and ehash_r == cand_pipe:
-                # Registro escrito por produtor v1: campos de decisão
-                # presentes mas fora do hash — indistinguível de forjado.
-                # Recuperação: apagar exec_log + tip em exec-tips/ e
-                # reexecutar os comandos sob produtor v3.
                 errors.append(
                     f"UNVERIFIED_EXECUTION_EVIDENCE: linha {idx} de '{log_p.name}' "
                     "usa cadeia v1 (campos de decisão não autenticados) — "
@@ -674,25 +840,95 @@ def _verify_log_chain_core(
             if cand_repo.exists():
                 eff_repo = cand_repo.resolve()
 
+    _rs_tip = _load_rs_custody_mod()
+    _unanchored_sealed_tail = False
+    if v2_ctx_candidates:
+        seal = (
+            _rs_tip.load_v2_seal(eff_repo, state_root=eff_state)
+            if (_rs_tip is not None and eff_repo is not None)
+            else None
+        )
+        seal_valid_bytes = False
+        if seal is not None and raw_bytes is not None and line_offsets is not None:
+            k_lines = int(seal["sealed_lines"])
+            p_bytes = int(seal["prefix_bytes"])
+            if (
+                1 <= k_lines <= len(line_offsets)
+                and len(raw_bytes) >= p_bytes
+                and line_offsets[k_lines - 1] == p_bytes
+                and hashlib.sha256(raw_bytes[:p_bytes]).hexdigest().lower() == str(seal["prefix_sha256"]).lower()
+            ):
+                seal_valid_bytes = True
+
+        bad_v2_idxs: set[int] = set()
+        if seal is None:
+            for c_idx, _off, _eh, _rec, _vrec in v2_ctx_candidates:
+                errors.append(
+                    f"UNVERIFIED_EXECUTION_EVIDENCE: linha {c_idx} de '{log_p.name}' "
+                    "usa cadeia v2 (args/cwd/snapshot não autenticados) — "
+                    "regenere o exec_log apagando o arquivo e a âncora "
+                    "exec-tips correspondente."
+                )
+                bad_v2_idxs.add(id(_vrec))
+        elif not seal_valid_bytes:
+            errors.append(
+                "UNVERIFIED_EXECUTION_EVIDENCE: selo v2 diverge dos bytes reais ou do prefixo selado de "
+                f"'{log_p.name}' — histórico v2 adulterado ou truncado."
+            )
+            for _c_idx, _off, _eh, _rec, _vrec in v2_ctx_candidates:
+                bad_v2_idxs.add(id(_vrec))
+        else:
+            k_lines = int(seal["sealed_lines"])
+            boundary_ehash: str | None = None
+            for c_idx, _off, c_eh, c_rec, _vrec in v2_ctx_candidates:
+                if c_idx > k_lines:
+                    errors.append(
+                        f"UNVERIFIED_EXECUTION_EVIDENCE: linha {c_idx} após fronteira selada ({k_lines}) "
+                        f"usa cadeia v2 — novas linhas exigem formato v3."
+                    )
+                    bad_v2_idxs.add(id(_vrec))
+                    continue
+                if "snapshot" in c_rec and not _verify_ctx_snapshot(c_rec):
+                    errors.append(
+                        f"UNVERIFIED_EXECUTION_EVIDENCE: snapshot forjado ou divergente na linha {c_idx} de '{log_p.name}'."
+                    )
+                    bad_v2_idxs.add(id(_vrec))
+                    continue
+                if c_idx == k_lines:
+                    boundary_ehash = c_eh
+            # Also handle the boundary if line K happened to be v3/legacy or verify tip when line K is v2
+            if boundary_ehash is None and k_lines <= len(verified_records):
+                # Look up k_lines-th parsed record entry_hash if not rejected
+                if k_lines - 1 < len(verified_records):
+                    boundary_ehash = str(verified_records[k_lines - 1].get("entry_hash") or "")
+            if boundary_ehash != seal["sealed_tip"]:
+                errors.append(
+                    f"UNVERIFIED_EXECUTION_EVIDENCE: ponta do prefixo selado (linha {k_lines}) "
+                    "diverge de sealed_tip no selo HMAC."
+                )
+                for _c_idx, _off, _eh, _rec, _vrec in v2_ctx_candidates:
+                    bad_v2_idxs.add(id(_vrec))
+            if not (seal.get("certified") is True and seal.get("provenance") == "anchored_exec_tip"):
+                if seal.get("provenance") == "unanchored_exception_unverified" and allow_unanchored_append:
+                    _unanchored_sealed_tail = len(raw_lines) == k_lines
+                else:
+                    errors.append(
+                        "UNVERIFIED_EXECUTION_EVIDENCE: UNANCHORED-HISTORY-EXCEPTION [UNVERIFIED] — "
+                        f"prefixo histórico v2 (linhas 1..{k_lines}) selado sem âncora exec-tips "
+                        f"(aprovador={seal.get('approver')!r}); certificação proibida."
+                    )
+
+        if bad_v2_idxs:
+            verified_records = [r for r in verified_records if id(r) not in bad_v2_idxs]
+            if len(verified_records) == 0:
+                last_ehash = None
+
     if eff_repo is None and last_ehash:
         errors.append(
             "UNVERIFIED_EXECUTION_EVIDENCE: exec_log fora de '<repo>/.henke/' "
             "— âncora local da ponta não é resolvível (informe --repo), integridade não provada"
         )
     if eff_repo is not None and last_ehash:
-        _rs_tip = None
-        try:
-            import importlib.util as _ilu2
-            _pkg_dir = Path(__file__).resolve().parent
-            if str(_pkg_dir.parent) not in sys.path:
-                sys.path.insert(0, str(_pkg_dir.parent))
-            _rs_spec = _ilu2.spec_from_file_location(
-                "henke_rs_custody_anchor", _pkg_dir / "rs_custody.py")
-            if _rs_spec and _rs_spec.loader:
-                _rs_tip = _ilu2.module_from_spec(_rs_spec)
-                _rs_spec.loader.exec_module(_rs_tip)
-        except Exception:
-            _rs_tip = None
         if _rs_tip is None:
             errors.append(
                 "UNVERIFIED_EXECUTION_EVIDENCE: módulo rs_custody "
@@ -701,10 +937,11 @@ def _verify_log_chain_core(
         else:
             expected_tip = _rs_tip.load_exec_tip(eff_repo, state_root=eff_state)
             if expected_tip is None:
-                errors.append(
-                    "UNVERIFIED_EXECUTION_EVIDENCE: exec_log sem âncora local de ponta "
-                    "(exec-tips ausente) — log possivelmente plantado."
-                )
+                if not _unanchored_sealed_tail:
+                    errors.append(
+                        "UNVERIFIED_EXECUTION_EVIDENCE: exec_log sem âncora local de ponta "
+                        "(exec-tips ausente) — log possivelmente plantado."
+                    )
             elif expected_tip != last_ehash:
                 errors.append(
                     "UNVERIFIED_EXECUTION_EVIDENCE: ponta do exec_log diverge da "
@@ -726,13 +963,17 @@ def verify_exec_log(
     log_p = Path(exec_log_path)
     if not log_p.is_file():
         return [f"UNVERIFIED_EXECUTION_EVIDENCE: arquivo de log '{log_p}' inexistente."]
-    raw_lines = _read_log_lines(log_p)
-    if raw_lines is None:
+    raw_info = _read_log_raw_and_indexed(log_p)
+    if raw_info is None:
         return [f"UNVERIFIED_EXECUTION_EVIDENCE: falha ao ler '{log_p}'."]
-    if not raw_lines:
+    raw_bytes, indexed_lines = raw_info
+    if not indexed_lines:
         return [f"UNVERIFIED_EXECUTION_EVIDENCE: '{log_p}' está vazio."]
+    raw_lines = [ln for ln, _ in indexed_lines]
+    line_offsets = [off for _, off in indexed_lines]
     errors, _last, verified_records = _verify_log_chain_core(
-        raw_lines, log_p, repo_root=repo_root, state_root=state_root
+        raw_lines, log_p, repo_root=repo_root, state_root=state_root,
+        raw_bytes=raw_bytes, line_offsets=line_offsets,
     )
     all_records = list(verified_records)
 

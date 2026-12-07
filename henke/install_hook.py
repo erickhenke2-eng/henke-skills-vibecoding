@@ -265,6 +265,13 @@ def install_hook(
         except Exception:
             pass
 
-        return (True, f"Pre-commit hook instalado com sucesso em {target_file}")
+        msg = f"Pre-commit hook instalado com sucesso em {target_file}"
+        baseline_file = repo / ".henke" / "gate-baseline.json"
+        if baseline_file.is_file():
+            msg += (
+                "\nAVISO: .henke/gate-baseline.json pré-existente detectado — "
+                "verifique se a linha de base está atualizada ou arquive antes do commit."
+            )
+        return (True, msg)
     except Exception as exc:
         return (False, f"Erro ao instalar hook: {exc}")

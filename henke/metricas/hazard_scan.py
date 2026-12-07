@@ -1816,6 +1816,8 @@ def main() -> None:
     ap.add_argument("--allow-oversize", action="store_true",
                     help="Aceita EXPLICITAMENTE a lacuna de cobertura de arquivos pulados "
                          "por tamanho/legibilidade (oversize). Sem a flag, oversize>0 -> exit 2.")
+    ap.add_argument("--na-on-empty", action="store_true",
+                    help="Emite exit 3 (N/A) quando 0 arquivos elegíveis forem escaneados e oversize=0.")
     ap.add_argument("--exclude", action="append", default=[],
                     help="Padrões adicionais de exclusão")
     ap.add_argument("--json", action="store_true", help="Emite saída em JSON")
@@ -1862,6 +1864,20 @@ def main() -> None:
                 + "0 arquivos efetivamente escaneados.",
                 file=sys.stderr,
             )
+            print("NÃO-VEREDITO: 0 arquivos suportados escaneados.", file=sys.stderr)
+            sys.exit(2)
+        if args.na_on_empty:
+            if args.json:
+                print(json.dumps({
+                    "files_scanned": 0,
+                    "oversize_skipped": 0,
+                    "oversize_blocked": False,
+                    "na": True,
+                    "findings": [],
+                    "suppressed": [],
+                }, ensure_ascii=False, indent=2))
+            print("N/A: 0 arquivos suportados escaneados — portão não aplicável.", file=sys.stderr)
+            sys.exit(3)
         print("NÃO-VEREDITO: 0 arquivos suportados escaneados.", file=sys.stderr)
         sys.exit(2)
 

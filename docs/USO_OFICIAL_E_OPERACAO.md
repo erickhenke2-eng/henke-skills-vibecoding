@@ -1,6 +1,6 @@
 # Guia Oficial de Instalação, Atualização e Operação (`docs/USO_OFICIAL_E_OPERACAO.md`)
 
-Este guia (`docs/USO_OFICIAL_E_OPERACAO.md`) documenta os procedimentos oficiais da **Suíte Henke** (`5.1.0-rc.1` / `5.1.0`) para **Windows (PowerShell)** e **Linux / macOS (Bash)**, cobrindo instalação, atualização, ativação em repositórios Git, diagnóstico/higiene de custódia e utilização cotidiana nos três modos da máquina de estados (`ANALISAR`, `PLANEJAR` e `EXECUTAR`).
+Este guia (`docs/USO_OFICIAL_E_OPERACAO.md`) documenta os procedimentos oficiais da **Suíte Henke** (`5.1.0-rc.2` / `5.1.0`) para **Windows (PowerShell)** e **Linux / macOS (Bash)**, cobrindo instalação, atualização, ativação em repositórios Git, diagnóstico/higiene de custódia (incluindo `migrate-v2` / `rollback-v2`) e utilização cotidiana nos três modos da máquina de estados (`ANALISAR`, `PLANEJAR` e `EXECUTAR`).
 
 ---
 
@@ -151,6 +151,8 @@ henke install-hook --repo "$PROJ"
 | **GC de sessões e efêmeros** | `henke session gc --workspace "<projeto>"` | Reapa exclusivamente sentinels de sessão expirados (`> 1h` sem heartbeat) e workspaces efêmeros vencidos do repositório; nunca toca em sessões vivas nem encerra processos por PID. |
 | **Cópia congelada p/ auditoria** | `henke audit-copy --repo "<projeto>" --out "<dir_novo_externo>"` | Materializa cópia isolada fora do repositório com manifesto criptográfico `tree_sha256` (PROTOCOLO §2/§6), recusando reparse points, symlinks e destinos internos ao repo. |
 | **Reinício auditado do Ledger** | `henke ledger reset --repo "<projeto>" --reason "<motivo>"` | Reinicializa `LEDGER.json`, `exec_log.jsonl` e sidecar `exec-tips` registrando `previous_tip` e justificativa (`>= 5` caracteres) no journal `events.jsonl` (bloqueado em `ANALISAR` sobre o próprio repo). |
+| **Migração HMAC v2 -> v3** | `henke ledger migrate-v2 --repo "<projeto>" --reason "<motivo>"` | Sela prefixo histórico `pipe_v2` byte-a-byte em `_config_dir()/ledger-v2-seals/` + chave em `secret_dir(repo)` (com reversão via `rollback-v2`). Sem âncora `exec-tips`, `--allow-unanchored` exige `--human-approved --approver <id> --reason <>=10 chars> --yes` e mantém `certified=false` (`[UNVERIFIED]`) permanentemente no `audit_ledger`. |
+| **Pré-commit `--staged` escopado** | `henke check --repo "<projeto>" --staged --no-cache --full` | Escaneia apenas arquivos modificados/adicionados do índice staged enquanto verifica `.env`/secrets em 100% do índice (`staged_integrity`) e bloqueia novos achados, duplicações ou agravamentos contra `HEAD`. |
 
 Ciclo completo de sentinels de sessão (opcional para harnesses multi-agente):
 

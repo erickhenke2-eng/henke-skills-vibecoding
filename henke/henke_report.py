@@ -143,7 +143,7 @@ def _derive_outcome(repo_root: Path, run_path: Path, data: dict) -> tuple[str, l
         derive_run_outcome = None
     if derive_run_outcome is not None:
         try:
-            derived, reasons = derive_run_outcome(data)
+            derived, reasons = derive_run_outcome(data, repo_root=repo_root)
             derived, reasons = _cap_by_verifier(
                 run_path, str(derived), [str(r) for r in reasons])
             return derived, reasons, "derivado + henke run verify"

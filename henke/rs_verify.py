@@ -10,8 +10,12 @@ from henke.rs_custody import (
     _ANCHORED_FIELDS,
     _EVIDENCE_MAX_BYTES,
     _load_evidence_manifest,
+    _same_repo_path,
+    confine_repo_path,
     human_approval_of,
     load_anchor_sidecar,
+    manual_scope_sha256,
+    read_spec_digest_and_scope,
     verify_approval_token,
 )
 from henke.rs_io import _repo_root_for_run, _safe_run_id
@@ -50,11 +54,11 @@ def derive_run_outcome(run_data: dict, repo_root: Path | None = None) -> tuple[s
 
     spec_path_str = run_data.get("spec_path")
     if spec_path_str:
-        spec_p = Path(spec_path_str)
-        if not spec_p.is_absolute():
-            spec_p = resolve_filesystem_path(root_dir / spec_p)
-        if not spec_p.is_file():
-            return "blocked", [f"INVALID-SPEC-PATH: spec declarada '{spec_path_str}' não existe fisicamente no disco"]
+        _, spec_conf_err = confine_repo_path(root_dir, str(spec_path_str), require_file=True)
+        if spec_conf_err:
+            return "blocked", [
+                f"INVALID-SPEC-PATH: spec declarada '{spec_path_str}' inválida/ausente ({spec_conf_err})"
+            ]
 
     gates = run_data.get("gates", {})
     if not isinstance(gates, dict):
@@ -192,6 +196,68 @@ def derive_run_outcome(run_data: dict, repo_root: Path | None = None) -> tuple[s
     return "verified", []
 
 
+def _verify_spec_and_manual_binding(
+    data: dict,
+    run_path: Path,
+    repo_root: Path,
+    sidecar: dict | None,
+) -> str | None:
+    """Valida âncora de binding no sidecar, spec em disco e vínculo manual."""
+    if isinstance(sidecar, dict) and sidecar.get("binding_scope_sha256"):
+        binding_sc = data.get("approval_binding")
+        if not isinstance(binding_sc, dict):
+            return "APPROVAL-BINDING-MISSING: approval_binding ausente em run vinculada"
+        if binding_sc.get("scope_sha256") != sidecar["binding_scope_sha256"]:
+            return "APPROVAL-BINDING-TAMPERED: scope_sha256 do binding diverge do sidecar local"
+
+    spec_rel = data.get("spec_path") or (sidecar.get("spec_path") if isinstance(sidecar, dict) else None)
+    exp_spec_sha = (sidecar.get("spec_sha256") if isinstance(sidecar, dict) else None) or data.get("spec_sha256")
+    if spec_rel and isinstance(sidecar, dict):
+        if not exp_spec_sha:
+            return f"SPEC-UNANCHORED: especificação '{spec_rel}' declarada sem spec_sha256 ancorado"
+        disk_sha, _, spec_err = read_spec_digest_and_scope(repo_root, str(spec_rel))
+        if spec_err or disk_sha != exp_spec_sha:
+            return (
+                f"SPEC-MODIFIED: especificação '{spec_rel}' em disco "
+                f"({spec_err or 'sha256 diverge'}) não confere com spec_sha256 ancorado"
+            )
+
+    if data.get("flow") != "manual":
+        return None
+    bm = data.get("approval_binding")
+    if not isinstance(bm, dict):
+        return "APPROVAL-BINDING-MISSING: run manual sem approval_binding"
+    exp_fp = manual_scope_sha256(
+        mode=str(data.get("mode") or ""),
+        archetype=str(data.get("archetype") or ""),
+        spec_path=data.get("spec_path"),
+        spec_sha256=data.get("spec_sha256"),
+        scope_paths=data.get("scope_paths"),
+        mandatory_gates=data.get("mandatory_gates"),
+        requires_human_auth=bool(data.get("requires_human_auth")),
+        prompt=data.get("prompt"),
+        driver=data.get("driver"),
+        test_cmd=data.get("test_cmd"),
+    )
+    if (
+        bm.get("scope_sha256") != exp_fp
+        or bm.get("driver") != data.get("driver")
+        or bm.get("run_id") != _safe_run_id(str(data.get("run_id") or run_path.stem))
+        or not _same_repo_path(bm.get("repo"), resolve_filesystem_path(repo_root))
+    ):
+        return "APPROVAL-BINDING-TAMPERED: approval_binding diverge dos parâmetros vinculados da run manual"
+    is_approved = bool(
+        human_approval_of(data) == "approved"
+        or data.get("approved_head")
+        or data.get("approved_at")
+    )
+    expected_head = data.get("approved_head") if is_approved else data.get("head_start")
+    if bm.get("head") != expected_head:
+        label = "approved_head" if is_approved else "head_start"
+        return f"APPROVAL-BINDING-TAMPERED: approval_binding.head diverge de {label}"
+    return None
+
+
 def verify_run_file(run_path: Path) -> tuple[bool, list[str]]:
     """Verifica um arquivo `<state_dir>/runs/<run_id>.json` contra adulteração, links e falhas."""
     raw_p = Path(run_path)
@@ -258,6 +324,13 @@ def verify_run_file(run_path: Path) -> tuple[bool, list[str]]:
                     f"SIDECAR-FIELD-TAMPERED: '{_af}' da run diverge do "
                     "sidecar de nascimento (âncora adulterada)"
                 ]
+        _bind_err = _verify_spec_and_manual_binding(data, p, repo_root, _sc)
+        if _bind_err:
+            return False, [_bind_err]
+    elif data.get("flow") == "manual":
+        _bind_err = _verify_spec_and_manual_binding(data, p, repo_root, None)
+        if _bind_err:
+            return False, [_bind_err]
 
     known = {"verified", "failed", "blocked", "unverified"}
     if declared is not None and not (isinstance(declared, str) and declared in known):

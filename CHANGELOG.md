@@ -2,7 +2,29 @@
 
 Todas as mudanças relevantes da **Suíte Henke** são documentadas neste arquivo (`CHANGELOG.md`).
 
-O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adere estritamente ao [Semantic Versioning 2.0.0](https://semver.org/lang/pt-BR/) conforme detalhado em `VERSIONING.md` (com correspondência PEP 440 `5.1.0rc1` em `pyproject.toml`).
+O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adere estritamente ao [Semantic Versioning 2.0.0](https://semver.org/lang/pt-BR/) conforme detalhado em `VERSIONING.md` (com correspondência PEP 440 `5.1.0rc2` em `pyproject.toml`).
+
+---
+
+## [5.1.0-rc.2] - 2026-12-07 (PEP 440: `5.1.0rc2`)
+
+Release Candidate de hotfix e retrocompatibilidade sobre `main` (`7590b632`), restaurando contratos legítimos da Wave 10 e Wave 11 R2 validados contra evidências históricas reais mantendo intactas todas as guardas de segurança e custódia da Operação Fênix (`SCC=0`, `ChildSupervisor`, isolamento externo `ANALISAR`, catálogo 61 skills, `winpath`, `coverage_ci`, `mutant_hunt`).
+
+### Added
+- **Migração Selada v2 -> v3 (`henke ledger migrate-v2` / `rollback-v2`):** selagem criptográfica HMAC-SHA256 independente em `_config_dir()/ledger-v2-seals/` + chave secreta dedicada em `secret_dir(repo)`, preservando `exec_log.jsonl` `pipe_v2` byte-a-byte, registrando evento `ledger_v2_migrated`/`ledger_v2_rollback` em `events.jsonl` e permitindo rollbacks reversíveis.
+- **Trava Estrita para `--allow-unanchored`:** exige `--human-approved`, `--approver` não-vazio, `--reason` (`>= 10` chars) e confirmação `--yes`/TTY, gravando `provenance="unanchored_exception_unverified"` e `certified=false`; `audit_ledger` e `verify_exec_log` falham permanentemente com `UNANCHORED-HISTORY-EXCEPTION [UNVERIFIED]` mesmo após appends subsequentes.
+- **Flag `--na-on-empty` em `henke/metricas/hazard_scan.py`:** retorna `exit 3` (`N/A`) quando utilizado em deltas staged sem arquivos suportados (mantendo `exit 2` por padrão fora desse uso).
+- **Aviso Preventivo em `install_hook`:** alerta explicitamente quando `.henke/gate-baseline.json` pré-existe no repositório alvo.
+
+### Changed
+- **Pré-Commit `--staged` Escopado com Comparação Contra `HEAD`:** `cli_check --staged` escaneia arquivos modificados/adicionados em `staged_only` (mantendo `_check_staged_sensitive_paths` em 100% do índice contra `.env`/`*.pem`/`*.key` e `bootstrap`/`spec_drift`/`contract_closure` integrais), bloqueando novos achados, duplicações idênticas, inserções no hunk (`diff -U0`) e agravamentos enquanto isenta apenas dívida pré-existente inalterada de `HEAD` (`[HISTORICAL-DEBT]`); `henke check` não-staged segue integral no repositório.
+- **Paridade Wave 11 em `approve` / `run_state` / `auto_custody`:** suporte completo a `--scope`, `--prompt`, `--driver`, `--test-cmd`, `manual_scope_sha256`, `confine_repo_path`, `_validate_approval_spec_and_binding`, `--expected-head` / `--expected-spec-sha256`, `flow`, `_sync_unstale_anchor`, `--state-dir` em `henke_gates` e `cli_check --record-run` + `auto_gates`.
+- **Sincronização `gate_registry.py` e `AGENTS.md`:** inclusão de `ui-craft` nas matrizes `ANALISAR`, `EXECUTAR` e `EXECUTAR_COMPOUND`, `tornado.takes_repo_positional = False` e partição explícita `AUXILIARY_GATE_KEYS` (17 portões).
+
+### Fixed
+- **P0 `cli_exec_proc.py` e `a11y_scan.py`:** restaurado parser multi-stream tolerante a ANSI/CRLF para Vitest 5 (`_parse_jv_stream`) sem perder `ChildSupervisor`, e restaurado scanner estrutural HTML/Vue/JSX da Wave 11 R2 preservando `SCANNER_VERSION = "wave7.1"`, `_isoboot` e `exit 3`.
+- **Compatibilidade Legada de Sidecars Sem Vazamento Cruzado:** suporte a variantes de caixa de drive Windows (`E:\...` vs `e:\...`) em `_legacy_repo_key_variants`, exigindo simultaneamente `_uses_default_state_dir`, `_same_repo_path`, `repo_identity` e remoção do fallback nu `{safe}.json` quando `repo_root` está presente; alinhamento correspondente de `load_anchor_sidecar`, `load_exec_tip`, `event_store.load_tip` e `_resolve_spec_anchor`.
+- **Execução Isolada `-Es` de `metaconfig_diff.py`:** inserção prioritária do `_PKG_ROOT` local no `sys.path` prevenindo interceptação por instalação paralela.
 
 ---
 

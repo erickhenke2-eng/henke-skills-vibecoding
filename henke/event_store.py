@@ -26,6 +26,7 @@ if str(_PKG_ROOT) not in sys.path:
 
 from henke.rs_custody import (  # noqa: E402
     _legacy_repo_key,
+    _legacy_repo_key_variants,
     _repo_anchor_key,
     repo_identity,
 )
@@ -38,7 +39,10 @@ from henke.winpath import (  # noqa: E402
 )
 
 SCHEMA_VERSION = 2
-_VALID_KINDS = frozenset({"exec", "gate_result", "scan_result", "migrate_marker"})
+_VALID_KINDS = frozenset({
+    "exec", "gate_result", "scan_result", "migrate_marker",
+    "ledger_v2_migrated", "ledger_v2_rollback", "ledger_reset",
+})
 _LEDGER_CTX_FIELDS = (
     "args",
     "cwd",
@@ -151,16 +155,27 @@ def load_tip(repo_root: Path | str) -> str | None:
             except (OSError, json.JSONDecodeError, AttributeError):
                 return None
         if _uses_default_state(repo_r):
-            legacy_candidates = (
-                _tip_path_legacy(repo_r),
+            cur_ident = repo_identity(repo_r)
+            cur_sd = _canonical_state_key(repo_r)
+            legacy_candidates = [
+                _config_dir() / "events-tips" / f"{k}.json"
+                for k in _legacy_repo_key_variants(repo_r)
+            ] + [
                 _config_dir() / "events-tips" / f"{_repo_anchor_key(repo_r)}.json",
-            )
+            ]
             for cand in legacy_candidates:
                 if not cand.is_file():
                     continue
                 try:
                     data = json.loads(cand.read_text(encoding="utf-8"))
-                    if not isinstance(data, dict) or not _same_repo(data.get("repo"), repo_r):
+                    if not isinstance(data, dict):
+                        continue
+                    if data.get("state_dir") and str(data.get("state_dir")) != cur_sd:
+                        continue
+                    sc_ident = data.get("repo_identity")
+                    if sc_ident and cur_ident and sc_ident != cur_ident:
+                        continue
+                    if not _same_repo(data.get("repo"), repo_r):
                         continue
                     tip = str(data.get("tip")) if data.get("tip") else None
                     if tip:

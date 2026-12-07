@@ -278,9 +278,12 @@ def _dispatch_driver(
                 raise ValueError("SKILL-COUNT: envelope divergente")
             for entry, sk in zip(payload, route["skills"]):
                 raw = entry["content"].encode("utf-8")
-                if (any(entry[k] != sk[k] for k in ("name", "path", "sha256"))
-                        or hashlib.sha256(raw).hexdigest() != sk["sha256"]):
-                    raise ValueError(f"SKILL-CONTENT: {sk['name']}")
+                digest = hashlib.sha256(raw).hexdigest()
+                if (entry.get("name") != sk.get("name")
+                        or (sk.get("path") is not None and entry.get("path") != sk.get("path"))
+                        or (sk.get("sha256") is not None and (entry.get("sha256") != sk.get("sha256") or digest != sk.get("sha256")))
+                        or entry.get("sha256") != digest):
+                    raise ValueError(f"SKILL-CONTENT: {sk.get('name', '?')}")
     except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
         return None, str(exc), 2
     if findings is not None:

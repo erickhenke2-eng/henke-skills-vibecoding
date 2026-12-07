@@ -140,6 +140,13 @@ class TestAcyclicKernelAndGateRegistry(unittest.TestCase):
             gate_registry.mode_gates("ANALISAR"),
             gate_registry.MODE_GATES["ANALISAR"],
         )
+        self.assertFalse(gate_registry.GATES["tornado"].takes_repo_positional)
+        for mode_k in ("ANALISAR", "EXECUTAR", "EXECUTAR_COMPOUND"):
+            self.assertIn("ui-craft", gate_registry.MODE_GATE_KEYS[mode_k])
+        all_partition = set(gate_registry.AUXILIARY_GATE_KEYS)
+        for keys in gate_registry.MODE_GATE_KEYS.values():
+            all_partition.update(keys)
+        self.assertEqual(all_partition, set(gate_registry.GATES))
         with self.assertRaises(ValueError):
             gate_registry.mode_gates("MODO_INEXISTENTE")
 

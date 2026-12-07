@@ -75,24 +75,28 @@ GATES: dict[str, GateDefinition] = {
     ),
     "tornado": GateDefinition(
         "tornado", "henke/metricas/tornado_scan.py", METRICAS_DIR / "tornado_scan.py",
-        takes_repo_positional=True,
+        takes_repo_positional=False,
     ),
 }
 
 GATE_MAP: dict[str, Path] = {name: defn.script_path for name, defn in GATES.items()}
 
 MODE_GATE_KEYS: dict[str, tuple[str, ...]] = {
-    "ANALISAR": ("signals", "hazard", "assertless", "coverage", "a11y"),
+    "ANALISAR": ("signals", "hazard", "assertless", "coverage", "a11y", "ui-craft"),
     "PLANEJAR": ("drift", "contracts", "fence"),
     "EXECUTAR": (
         "drift", "ratchet", "hazard", "assertless", "fence",
-        "contracts", "metaconfig", "a11y", "mutant",
+        "contracts", "metaconfig", "a11y", "ui-craft", "mutant",
     ),
     "EXECUTAR_COMPOUND": (
         "signals", "drift", "ratchet", "hazard", "assertless", "fence",
-        "contracts", "metaconfig", "a11y", "mutant",
+        "contracts", "metaconfig", "a11y", "ui-craft", "mutant",
     ),
 }
+
+AUXILIARY_GATE_KEYS: tuple[str, ...] = (
+    "bootstrap", "custody", "ledger", "crap", "tornado",
+)
 
 MODE_GATES: dict[str, tuple[str, ...]] = {
     mode: tuple(GATES[k].rel_path for k in keys)

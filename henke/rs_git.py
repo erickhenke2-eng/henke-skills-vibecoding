@@ -174,3 +174,58 @@ def _git_untracked(repo_root: Path) -> list[str] | None:
         ent[3:].strip() for ent in (res.stdout or "").split("\0")
         if ent.startswith("?? ") and ent[3:].strip()
     )
+
+
+def _hash_dirty_path(p: Path) -> str:
+    """Sha256 do conteúdo no worktree (ou DELETED/NONFILE/UNREADABLE) sem seguir reparse."""
+    try:
+        if p.is_file() and not is_reparse_path(p):
+            return hashlib.sha256(p.read_bytes()).hexdigest()
+        return "DELETED" if not p.exists() else "NONFILE"
+    except OSError:
+        return "UNREADABLE"
+
+
+def _is_dirty_header(ent: str) -> bool:
+    if len(ent) < 4 or ent[2] != " ":
+        return False
+    valid_xy = " MADRCUT?!"
+    return ent[0] in valid_xy and ent[1] in valid_xy
+
+
+def _has_rename_source(ent: str) -> bool:
+    return ent[0] in ("R", "C") or ent[1] in ("R", "C")
+
+
+def _iter_dirty_paths(stdout: str):
+    toks = stdout.split("\x00")
+    i = 0
+    while i < len(toks):
+        ent = toks[i]
+        i += 1
+        if not _is_dirty_header(ent):
+            continue
+        yield ent[3:].strip()
+        if _has_rename_source(ent) and i < len(toks):
+            yield toks[i].strip()
+            i += 1
+
+
+def _tracked_dirty_snapshot(repo_root: Path) -> dict[str, str]:
+    """{relpath: sha256|DELETED|NONFILE|UNREADABLE} dos arquivos RASTREADOS sujos."""
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(repo_root),
+             "-c", "core.fsmonitor=false", "-c", "diff.external=",
+             "status", "--porcelain", "-z", "--untracked-files=no"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=30, env=_git_env_for(repo_root),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    if res.returncode != 0 or not res.stdout:
+        return {}
+    return {
+        path_rel: _hash_dirty_path(Path(repo_root) / path_rel)
+        for path_rel in _iter_dirty_paths(res.stdout) if path_rel
+    }

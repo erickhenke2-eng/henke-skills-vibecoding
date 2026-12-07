@@ -1,5 +1,14 @@
 # DIÁRIO DE BORDO VIVO — SUÍTE HENKE
 
+## [2026-12-07] — Hotfix de Retrocompatibilidade `5.1.0-rc.2` (`hotfix-5-1-0-rc2`)
+
+- **Spec / Run vinculada:** `docs/designs/spec-hotfix-5-1-0-rc2.md` (`hotfix-5-1-0-rc2`, 39 caminhos declarados em `release/5.1.0-rc.2` sobre `7590b632`).
+- **Correções P0/P1/P2:**
+  - `cli_exec_proc.py` + `a11y_scan.py`: parser multi-stream ANSI/CRLF Vitest 5 e scanner estrutural HTML/Vue/JSX da Wave 11 R2 restaurados preservando `ChildSupervisor`, `SCANNER_VERSION = "wave7.1"`, `_isoboot` e `exit 3`.
+  - `rs_git.py` / `rs_custody.py` / `rs_mutations.py` / `rs_verify.py` / `run_state.py` / `auto_custody.py` / `auto_driver.py`: restauração de `manual_scope_sha256`, `confine_repo_path`, `_validate_approval_spec_and_binding`, `--scope`/`--prompt`/`--driver`/`--test-cmd`/`--expected-head`/`--expected-spec-sha256`, `_sync_unstale_anchor` e `derive_run_outcome(data, repo_root=...)`.
+  - `audit_ledger.py` + `cli_exec.py` + `henke_cli.py`: `henke ledger migrate-v2` / `rollback-v2` com selo HMAC-SHA256 externo (`secret_dir` + `ledger-v2-seals`), preservação byte-a-byte de `exec_log.jsonl` `pipe_v2`, autorização humana estrita e falha permanente `[UNVERIFIED] UNANCHORED-HISTORY-EXCEPTION` sob `--allow-unanchored`, e compatibilidade legada Windows drive-case sem vazamento cruzado entre repositórios ou `state_dir`.
+  - `cli_check.py` + `hazard_scan.py` + `gate_registry.py` + `install_hook.py` + `AGENTS.md`: `--staged` escopado no delta com comparação contra `HEAD` e checagem repo-wide de `.env`/secrets no índice (`_check_staged_sensitive_paths`), `hazard_scan --na-on-empty`, `ui-craft` em `MODE_GATE_KEYS`, `tornado.takes_repo_positional=False`, `AUXILIARY_GATE_KEYS` e aviso de `gate-baseline.json` pré-existente.
+
 ## [2026-12-02] — Catálogo 61 e seleção visual proporcional
 
 - Spec: `docs/designs/skills-visuais-selecao-61.md`, escopo autorizado por Erick via Mark; implementação isolada em `fix/ui-routing-20261202` sobre `398046f` + dirty Wave 9 preservado por hash.

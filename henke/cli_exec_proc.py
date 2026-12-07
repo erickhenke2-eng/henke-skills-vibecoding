@@ -22,8 +22,20 @@ _UNITTEST_SKIP_RE = re.compile(r"\bskipped=(\d+)", flags=re.I)
 # unittest conta como FALHA e sai != 0).
 _UNITTEST_XFAIL_RE = re.compile(r"expected\s+failures=(\d+)", flags=re.I)
 _UNITTEST_USUCCESS_RE = re.compile(r"unexpected\s+successes=(\d+)", flags=re.I)
-_JEST_VITEST_RE = re.compile(
-    r"Tests:\s*(?:(\d+)\s+failed\s*[|,]\s*)?(?:(\d+)\s+skipped\s*[|,]\s*)?(\d+)\s+passed",
+_ANSI_RE = re.compile(
+    r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])"
+)
+_JEST_VITEST_LINE_RE = re.compile(
+    r"(?im)^[ \t]*(?:•[ \t]+)?Tests(?::[ \t]*|[ \t]{2,})([^\r\n]+)$"
+)
+_VITEST_EMPTY_RE = re.compile(
+    r"(?m)^[ \t]*Test Files[ \t]+(?:\d+[ \t]+(?:passed|failed|skipped|todo)|no tests)\b"
+    r"|^[ \t]*Tests[ \t]{2,}no tests\b"
+)
+_JV_FAILED_RE = re.compile(r"\b(\d+)\s+(?:failed|errors?)\b", flags=re.I)
+_JV_PASSED_RE = re.compile(r"\b(\d+)\s+passed\b", flags=re.I)
+_JV_COUNT_RE = re.compile(
+    r"\b\d+\s+(?:failed|passed|skipped|todo|total|errors?)\b",
     flags=re.I,
 )
 _CARGO_TEST_RE = re.compile(
@@ -35,9 +47,28 @@ _GO_TEST_FAIL_RE = re.compile(r"(?m)^FAIL\s+\S+")
 _CANARY_RE = re.compile(r"(\d+)/(\d+)\s+can[aá]rios\s+aprovados", flags=re.I)
 
 
+def _parse_jv_stream(stream_text: str) -> tuple[int, int] | None:
+    """Extrai (descobertos, passados) da última linha de sumário Jest/Vitest."""
+    matches = [
+        m for m in _JEST_VITEST_LINE_RE.finditer(stream_text)
+        if _JV_COUNT_RE.search(m.group(1))
+    ]
+    if not matches:
+        return None
+    tail = matches[-1].group(1)
+    failed = sum(int(m.group(1)) for m in _JV_FAILED_RE.finditer(tail))
+    m_pass = _JV_PASSED_RE.search(tail)
+    passed = int(m_pass.group(1)) if m_pass else 0
+    if failed == 0 and passed == 0:
+        return 0, 0
+    return passed + failed, passed
+
+
 def parse_test_runner_output(stdout: str, stderr: str) -> tuple[int, int]:
     """Extrai deterministicamente (testes_descobertos, testes_passados) da saída de um test runner."""
-    combined = (stdout or "") + "\n" + (stderr or "")
+    out_clean = _ANSI_RE.sub("", (stdout or "").replace("\r\n", "\n").replace("\r", "\n"))
+    err_clean = _ANSI_RE.sub("", (stderr or "").replace("\r\n", "\n").replace("\r", "\n"))
+    combined = out_clean + "\n" + err_clean
 
     # 1. Python unittest ("Ran N tests in X.XXXs" — usa a última ocorrência).
     # banca r4 — H12: verificado ANTES do Jest. Um teste pode IMPRIMIR
@@ -64,15 +95,16 @@ def parse_test_runner_output(stdout: str, stderr: str) -> tuple[int, int]:
         passed = max(0, discovered - failed_count - usucc)
         return discovered, passed
 
-    # 2. Jest / Vitest ("Tests: 1 failed, 4 passed, 5 total" ou "Tests: 5 passed")
-    # ÚLTIMO match (mesma regra do unittest acima): o sumário real fecha a
-    # saída — primeiro-match casava um "Tests: 999 passed" plantado no início
-    # e inflava discovered/passed.
-    m_jv = list(_JEST_VITEST_RE.finditer(combined))
-    if m_jv:
-        failed = int(m_jv[-1].group(1) or 0)
-        passed = int(m_jv[-1].group(3) or 0)
-        return passed + failed, passed
+    # 2. Jest / Vitest ("Tests: 1 failed, 4 passed, 5 total" ou Vitest 5
+    # "Tests  53 failed | 5006 passed | 138 skipped (5197)").
+    # Analisa ambos stdout e stderr de forma independente e escolhe fail-closed
+    # se ambos emitirem linhas sumário (evita isca em qualquer dos streams).
+    jv_cands = [res for res in (_parse_jv_stream(out_clean), _parse_jv_stream(err_clean)) if res is not None]
+    if jv_cands:
+        # Fail-closed: mais falhas (disc - pass) vence; empate prioriza (0, 0) / menor passed.
+        return max(jv_cands, key=lambda pair: (pair[0] - pair[1], 1 if pair == (0, 0) else 0, -pair[1]))
+    if _VITEST_EMPTY_RE.search(combined):
+        return 0, 0
 
     # 3. Cargo test ("test result: ok. 12 passed; 0 failed")
     m_cargo = list(_CARGO_TEST_RE.finditer(combined))

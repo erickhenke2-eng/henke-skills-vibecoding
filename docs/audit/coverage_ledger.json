@@ -1,9 +1,9 @@
 {
   "schema_version": "1.0",
   "metadata": {
-    "root": ".",
+    "root": "E:/Repositorios/ACTIVE/henke-skills-fenix-rc2",
     "profile": "standard",
-    "tree_hash": "019c00c0d4254c1b759ebdbc837fdf859ddfa1ccf9b33d171a9ab205f0bc50fe",
+    "tree_hash": "b991e441159f3729302373e9fe5e856aab7698d706186aa3c5803a231b24ac95",
     "total_units": 81,
     "run_status": "completed"
   },
@@ -31,20 +31,122 @@
   "findings": [],
   "units": [
     {
-      "unit_id": "unit:henke/henke_cli.py",
-      "path": "henke/henke_cli.py",
-      "sha256": "c96c9fe2956c921da1c93052c7b391511518e7b098da608ad6a187f42b895a54",
-      "lines": 631,
+      "unit_id": "unit:henke/cli_check.py",
+      "path": "henke/cli_check.py",
+      "sha256": "3da154d60398f156231e9bbb3bd456c5d965fb02faf6640d7b72eabb4d81560e",
+      "lines": 1602,
       "priority": "high",
       "risk_score": 30,
       "risk_signals": {
         "hazard_hits": 0,
-        "fan_in": 6,
-        "max_complexity": 87,
+        "fan_in": 5,
+        "max_complexity": 171,
         "entry_surface": true
       },
       "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/cli_check.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/cli_check.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/cli_check.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/cli_exec_proc.py",
+      "path": "henke/cli_exec_proc.py",
+      "sha256": "944fb6dfd54a9a3bf3c7cb1a62238e8d70c08db5cbf0c691696e794ff2e21896",
+      "lines": 273,
+      "priority": "high",
+      "risk_score": 30,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 5,
+        "max_complexity": 22,
+        "entry_surface": true
+      },
+      "status": "covered",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/cli_exec_proc.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/cli_exec_proc.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/cli_exec_proc.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/henke_cli.py",
+      "path": "henke/henke_cli.py",
+      "sha256": "6ab2ab81b2944af6251e9b88835d1eec90a0da052058c40bddb347d761af4060",
+      "lines": 893,
+      "priority": "high",
+      "risk_score": 30,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 8,
+        "max_complexity": 90,
+        "entry_surface": true
+      },
+      "status": "covered",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
       "checks": [
         {
           "agent_id": "kernel",
@@ -64,6 +166,18 @@
           "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/henke_cli.py.",
           "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
           "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/henke_cli.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
         }
       ],
       "attempts": [],
@@ -109,132 +223,15 @@
       "prior_status": null
     },
     {
-      "unit_id": "unit:henke/cli_check.py",
-      "path": "henke/cli_check.py",
-      "sha256": "cb3e8ec091d09bc537fae8bfb98ee0abf65a14b37f73b83888bca1243d02a5e2",
-      "lines": 1076,
-      "priority": "high",
-      "risk_score": 28,
-      "risk_signals": {
-        "hazard_hits": 0,
-        "fan_in": 4,
-        "max_complexity": 158,
-        "entry_surface": true
-      },
-      "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
-      "checks": [
-        {
-          "agent_id": "kernel",
-          "method": "source",
-          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/cli_check.py.",
-          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
-          "assumptions": [
-            {
-              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
-              "status": "enforced"
-            }
-          ]
-        },
-        {
-          "agent_id": "qualidade",
-          "method": "local",
-          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/cli_check.py.",
-          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
-          "assumptions": []
-        }
-      ],
-      "attempts": [],
-      "prior_status": null
-    },
-    {
-      "unit_id": "unit:henke/cli_exec.py",
-      "path": "henke/cli_exec.py",
-      "sha256": "cffabcf19a04a877e238c6c1635827e5c2ee191756dc9b1df646840725b94b0f",
-      "lines": 693,
-      "priority": "high",
-      "risk_score": 28,
-      "risk_signals": {
-        "hazard_hits": 0,
-        "fan_in": 4,
-        "max_complexity": 116,
-        "entry_surface": true
-      },
-      "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
-      "checks": [
-        {
-          "agent_id": "kernel",
-          "method": "source",
-          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/cli_exec.py.",
-          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
-          "assumptions": [
-            {
-              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
-              "status": "enforced"
-            }
-          ]
-        },
-        {
-          "agent_id": "qualidade",
-          "method": "local",
-          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/cli_exec.py.",
-          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
-          "assumptions": []
-        }
-      ],
-      "attempts": [],
-      "prior_status": null
-    },
-    {
-      "unit_id": "unit:henke/cli_exec_proc.py",
-      "path": "henke/cli_exec_proc.py",
-      "sha256": "467bc293c0815440605b3a98cf8435dc84a95d58d982061aa96abe15fa685105",
-      "lines": 241,
-      "priority": "high",
-      "risk_score": 28,
-      "risk_signals": {
-        "hazard_hits": 0,
-        "fan_in": 4,
-        "max_complexity": 20,
-        "entry_surface": true
-      },
-      "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
-      "checks": [
-        {
-          "agent_id": "kernel",
-          "method": "source",
-          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/cli_exec_proc.py.",
-          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
-          "assumptions": [
-            {
-              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
-              "status": "enforced"
-            }
-          ]
-        },
-        {
-          "agent_id": "qualidade",
-          "method": "local",
-          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/cli_exec_proc.py.",
-          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
-          "assumptions": []
-        }
-      ],
-      "attempts": [],
-      "prior_status": null
-    },
-    {
       "unit_id": "unit:henke/cli_runs.py",
       "path": "henke/cli_runs.py",
       "sha256": "4d7baa65d98c4f07b36674b0abdaf4b5c697d2455a086adf114cd9a4de2876db",
       "lines": 276,
       "priority": "high",
-      "risk_score": 27,
+      "risk_score": 29,
       "risk_signals": {
         "hazard_hits": 0,
-        "fan_in": 4,
+        "fan_in": 5,
         "max_complexity": 14,
         "entry_surface": true
       },
@@ -259,6 +256,57 @@
           "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/cli_runs.py.",
           "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
           "assumptions": []
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/cli_exec.py",
+      "path": "henke/cli_exec.py",
+      "sha256": "b73afa2c61da1a952e4625251e9e1fdb070c927f522aca5884905a875ea6bbcf",
+      "lines": 720,
+      "priority": "high",
+      "risk_score": 28,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 4,
+        "max_complexity": 123,
+        "entry_surface": true
+      },
+      "status": "covered",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/cli_exec.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/cli_exec.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/cli_exec.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
         }
       ],
       "attempts": [],
@@ -306,18 +354,18 @@
     {
       "unit_id": "unit:henke/audit_ledger.py",
       "path": "henke/audit_ledger.py",
-      "sha256": "6919f200536d1f0961170041edb71c4ee1a09e1814684bc4f795d7ca09707669",
-      "lines": 1076,
+      "sha256": "c38f6726c21a5fe157b79b211f97eaa95247f44777fc1537ccc442b4c87b04d7",
+      "lines": 1317,
       "priority": "high",
       "risk_score": 25,
       "risk_signals": {
         "hazard_hits": 0,
-        "fan_in": 8,
-        "max_complexity": 53,
+        "fan_in": 11,
+        "max_complexity": 88,
         "entry_surface": false
       },
       "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
       "checks": [
         {
           "agent_id": "kernel",
@@ -337,6 +385,18 @@
           "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/audit_ledger.py.",
           "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
           "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/audit_ledger.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
         }
       ],
       "attempts": [],
@@ -345,18 +405,18 @@
     {
       "unit_id": "unit:henke/auto_driver.py",
       "path": "henke/auto_driver.py",
-      "sha256": "f6e9ef7256ce9fb8ecc322804b56aa3181af621522247010fc14b5dcce3af910",
-      "lines": 334,
+      "sha256": "3038afef94013d8220ecf92f8a0c8b6ee3ad203fc619a2fd1543e9e54ec3b44c",
+      "lines": 337,
       "priority": "high",
       "risk_score": 25,
       "risk_signals": {
         "hazard_hits": 0,
         "fan_in": 5,
-        "max_complexity": 26,
+        "max_complexity": 30,
         "entry_surface": false
       },
       "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
       "checks": [
         {
           "agent_id": "kernel",
@@ -376,22 +436,34 @@
           "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/auto_driver.py.",
           "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
           "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/auto_driver.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
         }
       ],
       "attempts": [],
       "prior_status": null
     },
     {
-      "unit_id": "unit:henke/auto_kernel.py",
-      "path": "henke/auto_kernel.py",
-      "sha256": "0d46d45f351ac20f7ca4a777194c28c53e86d82482e04774af46cba50043fc92",
-      "lines": 320,
+      "unit_id": "unit:henke/auto_policy.py",
+      "path": "henke/auto_policy.py",
+      "sha256": "44cc4569015aeba5499f63af40bc9f72ade259d7fe22d4db847059b688549ba3",
+      "lines": 288,
       "priority": "high",
       "risk_score": 25,
       "risk_signals": {
         "hazard_hits": 0,
-        "fan_in": 7,
-        "max_complexity": 18,
+        "fan_in": 5,
+        "max_complexity": 17,
         "entry_surface": false
       },
       "status": "covered",
@@ -400,7 +472,7 @@
         {
           "agent_id": "kernel",
           "method": "source",
-          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/auto_kernel.py.",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/auto_policy.py.",
           "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
           "assumptions": [
             {
@@ -412,7 +484,7 @@
         {
           "agent_id": "qualidade",
           "method": "local",
-          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/auto_kernel.py.",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/auto_policy.py.",
           "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
           "assumptions": []
         }
@@ -423,18 +495,18 @@
     {
       "unit_id": "unit:henke/event_store.py",
       "path": "henke/event_store.py",
-      "sha256": "d3da40ef6d8440541ec7e155300baff9f2fa1112b77c3017c763137285c60673",
-      "lines": 535,
+      "sha256": "7d9dd71be326411bd7390fa4dd985a98bf879cb71e4d4678a29f8e29fbe1f1c3",
+      "lines": 550,
       "priority": "high",
       "risk_score": 25,
       "risk_signals": {
         "hazard_hits": 0,
-        "fan_in": 8,
+        "fan_in": 9,
         "max_complexity": 26,
         "entry_surface": false
       },
       "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
       "checks": [
         {
           "agent_id": "custodia",
@@ -454,6 +526,18 @@
           "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/event_store.py.",
           "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
           "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/event_store.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
         }
       ],
       "attempts": [],
@@ -499,20 +583,71 @@
       "prior_status": null
     },
     {
-      "unit_id": "unit:henke/install_hook.py",
-      "path": "henke/install_hook.py",
-      "sha256": "b0bab687c4bdd6cacef8f229cc25413c8772ad8f6e36e6653fbcb0180f948e1e",
-      "lines": 270,
+      "unit_id": "unit:henke/henke_auto.py",
+      "path": "henke/henke_auto.py",
+      "sha256": "57d2687eb2c1cf8dc1553e200873b6a5ec55421245178e2a6fc4c23444ac834d",
+      "lines": 472,
       "priority": "high",
       "risk_score": 25,
       "risk_signals": {
         "hazard_hits": 0,
         "fan_in": 5,
-        "max_complexity": 17,
+        "max_complexity": 61,
         "entry_surface": false
       },
       "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/henke_auto.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/henke_auto.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/henke_auto.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/install_hook.py",
+      "path": "henke/install_hook.py",
+      "sha256": "6964abe64989a4bb291f0bddbf19533a267098788f687c6dd4f5d208919a567d",
+      "lines": 277,
+      "priority": "high",
+      "risk_score": 25,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 6,
+        "max_complexity": 18,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
       "checks": [
         {
           "agent_id": "kernel",
@@ -532,6 +667,18 @@
           "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/install_hook.py.",
           "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
           "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/install_hook.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
         }
       ],
       "attempts": [],
@@ -540,8 +687,8 @@
     {
       "unit_id": "unit:henke/metricas/hazard_scan.py",
       "path": "henke/metricas/hazard_scan.py",
-      "sha256": "ad1a8995e4c46abb55cb8241012aae6ea9b0c4c951247b47989553d5f59be148",
-      "lines": 1935,
+      "sha256": "4b3037a2b51430c645374317fcd73977ff366061462132e09417cb2decf7117b",
+      "lines": 1951,
       "priority": "high",
       "risk_score": 25,
       "risk_signals": {
@@ -551,7 +698,7 @@
         "entry_surface": false
       },
       "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
       "checks": [
         {
           "agent_id": "kernel",
@@ -571,6 +718,69 @@
           "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/metricas/hazard_scan.py.",
           "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
           "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/metricas/hazard_scan.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/metricas/metaconfig_diff.py",
+      "path": "henke/metricas/metaconfig_diff.py",
+      "sha256": "46414dd2262676ff9a95c6ee81cf5cab657871b16b8df5cfc0f2feabbb69f2f9",
+      "lines": 619,
+      "priority": "high",
+      "risk_score": 25,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 6,
+        "max_complexity": 23,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Determinismo de varredura estática, códigos de saída padronizados (0/1/2/3) e proteção de fronteiras verificados em henke/metricas/metaconfig_diff.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/metricas/metaconfig_diff.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/metricas/metaconfig_diff.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
         }
       ],
       "attempts": [],
@@ -700,18 +910,18 @@
     {
       "unit_id": "unit:henke/rs_custody.py",
       "path": "henke/rs_custody.py",
-      "sha256": "c2e5d9ee072adbada543e2e959321a5fc42b905a57fdf177e8afe0bc1eadbf77",
-      "lines": 602,
+      "sha256": "1ea0767494674ba837e56178cadc5eb5089fd786bd276d6e183367fc1df7bb1b",
+      "lines": 1075,
       "priority": "high",
       "risk_score": 25,
       "risk_signals": {
         "hazard_hits": 0,
-        "fan_in": 13,
-        "max_complexity": 32,
+        "fan_in": 15,
+        "max_complexity": 31,
         "entry_surface": false
       },
       "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
       "checks": [
         {
           "agent_id": "custodia",
@@ -731,6 +941,18 @@
           "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/rs_custody.py.",
           "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
           "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/rs_custody.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
         }
       ],
       "attempts": [],
@@ -776,20 +998,71 @@
       "prior_status": null
     },
     {
-      "unit_id": "unit:henke/rs_verify.py",
-      "path": "henke/rs_verify.py",
-      "sha256": "4e3259565d407ac00f1ed792dda20a2150f03d68fd61ca255cebf38ac8dfe593",
-      "lines": 445,
+      "unit_id": "unit:henke/rs_mutations.py",
+      "path": "henke/rs_mutations.py",
+      "sha256": "34af8959b450470925e8665ceac041504027624658f220e97b4f41c551cc61a1",
+      "lines": 563,
       "priority": "high",
       "risk_score": 25,
       "risk_signals": {
         "hazard_hits": 0,
-        "fan_in": 6,
-        "max_complexity": 87,
+        "fan_in": 5,
+        "max_complexity": 45,
         "entry_surface": false
       },
       "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
+      "checks": [
+        {
+          "agent_id": "custodia",
+          "method": "source",
+          "invariant": "Confinamento de estado, normalização Win32 8.3/\\\\?\\, bloqueio de reparse/hardlink e escrita atômica verificados em henke/rs_mutations.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/rs_mutations.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/rs_mutations.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/rs_verify.py",
+      "path": "henke/rs_verify.py",
+      "sha256": "fb620afa85b5509014d275a0bf79fef0b12a48b02be37657892c97904d6dae9c",
+      "lines": 518,
+      "priority": "high",
+      "risk_score": 25,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 7,
+        "max_complexity": 90,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
       "checks": [
         {
           "agent_id": "custodia",
@@ -809,6 +1082,18 @@
           "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/rs_verify.py.",
           "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
           "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/rs_verify.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
         }
       ],
       "attempts": [],
@@ -817,18 +1102,18 @@
     {
       "unit_id": "unit:henke/run_state.py",
       "path": "henke/run_state.py",
-      "sha256": "164437cfcfd076dfe4211a693280132ba53d488ae84e07e34decc05c836633b6",
-      "lines": 326,
+      "sha256": "d3fe840f4aa2726b99d5a9f697c9cc10cdac8563c72e57d56cf7a7d71c450e0e",
+      "lines": 360,
       "priority": "high",
       "risk_score": 25,
       "risk_signals": {
         "hazard_hits": 0,
-        "fan_in": 19,
-        "max_complexity": 45,
+        "fan_in": 20,
+        "max_complexity": 31,
         "entry_surface": false
       },
       "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
       "checks": [
         {
           "agent_id": "kernel",
@@ -848,6 +1133,18 @@
           "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/run_state.py.",
           "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
           "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/run_state.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
         }
       ],
       "attempts": [],
@@ -862,7 +1159,7 @@
       "risk_score": 25,
       "risk_signals": {
         "hazard_hits": 0,
-        "fan_in": 10,
+        "fan_in": 11,
         "max_complexity": 30,
         "entry_surface": false
       },
@@ -940,7 +1237,7 @@
       "risk_score": 25,
       "risk_signals": {
         "hazard_hits": 0,
-        "fan_in": 36,
+        "fan_in": 38,
         "max_complexity": 27,
         "entry_surface": false
       },
@@ -1010,6 +1307,57 @@
       "prior_status": null
     },
     {
+      "unit_id": "unit:henke/cli_pipeline.py",
+      "path": "henke/cli_pipeline.py",
+      "sha256": "15fe93139f2843184fb03df6537d5f2997d8220a8c140e2f92b19d50be5e147f",
+      "lines": 338,
+      "priority": "high",
+      "risk_score": 24,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 2,
+        "max_complexity": 22,
+        "entry_surface": true
+      },
+      "status": "covered",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/cli_pipeline.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/cli_pipeline.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/cli_pipeline.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
       "unit_id": "unit:evals/coverage_ci.py",
       "path": "evals/coverage_ci.py",
       "sha256": "a79e3357a42ee29a424253f1803fbfffc37e2127873898be4070b73aeb9f8a40",
@@ -1045,45 +1393,6 @@
           "agent_id": "qualidade",
           "method": "local",
           "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre evals/coverage_ci.py.",
-          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
-          "assumptions": []
-        }
-      ],
-      "attempts": [],
-      "prior_status": null
-    },
-    {
-      "unit_id": "unit:henke/auto_policy.py",
-      "path": "henke/auto_policy.py",
-      "sha256": "44cc4569015aeba5499f63af40bc9f72ade259d7fe22d4db847059b688549ba3",
-      "lines": 288,
-      "priority": "high",
-      "risk_score": 23,
-      "risk_signals": {
-        "hazard_hits": 0,
-        "fan_in": 4,
-        "max_complexity": 17,
-        "entry_surface": false
-      },
-      "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
-      "checks": [
-        {
-          "agent_id": "kernel",
-          "method": "source",
-          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/auto_policy.py.",
-          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
-          "assumptions": [
-            {
-              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
-              "status": "enforced"
-            }
-          ]
-        },
-        {
-          "agent_id": "qualidade",
-          "method": "local",
-          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/auto_policy.py.",
           "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
           "assumptions": []
         }
@@ -1131,45 +1440,6 @@
       "prior_status": null
     },
     {
-      "unit_id": "unit:henke/henke_auto.py",
-      "path": "henke/henke_auto.py",
-      "sha256": "087660f4a0ff36a246a07e4b2c8dadd4c56860f45e9c3d1ff5484fd110385a93",
-      "lines": 486,
-      "priority": "high",
-      "risk_score": 23,
-      "risk_signals": {
-        "hazard_hits": 0,
-        "fan_in": 4,
-        "max_complexity": 66,
-        "entry_surface": false
-      },
-      "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
-      "checks": [
-        {
-          "agent_id": "kernel",
-          "method": "source",
-          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/henke_auto.py.",
-          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
-          "assumptions": [
-            {
-              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
-              "status": "enforced"
-            }
-          ]
-        },
-        {
-          "agent_id": "qualidade",
-          "method": "local",
-          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/henke_auto.py.",
-          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
-          "assumptions": []
-        }
-      ],
-      "attempts": [],
-      "prior_status": null
-    },
-    {
       "unit_id": "unit:henke/henke_clean.py",
       "path": "henke/henke_clean.py",
       "sha256": "468696515b825e442940c3df186058147f917d4b2906f2106c4b04558ea6f3bf",
@@ -1209,6 +1479,57 @@
       "prior_status": null
     },
     {
+      "unit_id": "unit:henke/metricas/a11y_scan.py",
+      "path": "henke/metricas/a11y_scan.py",
+      "sha256": "bcf63876a28391d74cbe46702745a3bd89dadadc63ad375699173ac196e36158",
+      "lines": 870,
+      "priority": "high",
+      "risk_score": 23,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 4,
+        "max_complexity": 43,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Determinismo de varredura estática, códigos de saída padronizados (0/1/2/3) e proteção de fronteiras verificados em henke/metricas/a11y_scan.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/metricas/a11y_scan.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/metricas/a11y_scan.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
       "unit_id": "unit:henke/metricas/assertless_scan.py",
       "path": "henke/metricas/assertless_scan.py",
       "sha256": "82ec45840d63228749d8a839b322f3d88c7ea1be19a68354bcf0b5a392a667cd",
@@ -1240,45 +1561,6 @@
           "agent_id": "qualidade",
           "method": "local",
           "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/metricas/assertless_scan.py.",
-          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
-          "assumptions": []
-        }
-      ],
-      "attempts": [],
-      "prior_status": null
-    },
-    {
-      "unit_id": "unit:henke/metricas/metaconfig_diff.py",
-      "path": "henke/metricas/metaconfig_diff.py",
-      "sha256": "c35bc93ef2c64b1a36e77c5f006f876a369b8fe00de93364aa65c356d0e63126",
-      "lines": 617,
-      "priority": "high",
-      "risk_score": 23,
-      "risk_signals": {
-        "hazard_hits": 0,
-        "fan_in": 4,
-        "max_complexity": 23,
-        "entry_surface": false
-      },
-      "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
-      "checks": [
-        {
-          "agent_id": "kernel",
-          "method": "source",
-          "invariant": "Determinismo de varredura estática, códigos de saída padronizados (0/1/2/3) e proteção de fronteiras verificados em henke/metricas/metaconfig_diff.py.",
-          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
-          "assumptions": [
-            {
-              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
-              "status": "enforced"
-            }
-          ]
-        },
-        {
-          "agent_id": "qualidade",
-          "method": "local",
-          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/metricas/metaconfig_diff.py.",
           "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
           "assumptions": []
         }
@@ -1365,84 +1647,6 @@
       "prior_status": null
     },
     {
-      "unit_id": "unit:henke/rs_mutations.py",
-      "path": "henke/rs_mutations.py",
-      "sha256": "0d4e7fbccedecec5f946a0e97e3fc97054dd84129c3f6941140bb606b72db28c",
-      "lines": 440,
-      "priority": "high",
-      "risk_score": 23,
-      "risk_signals": {
-        "hazard_hits": 0,
-        "fan_in": 4,
-        "max_complexity": 45,
-        "entry_surface": false
-      },
-      "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
-      "checks": [
-        {
-          "agent_id": "custodia",
-          "method": "source",
-          "invariant": "Confinamento de estado, normalização Win32 8.3/\\\\?\\, bloqueio de reparse/hardlink e escrita atômica verificados em henke/rs_mutations.py.",
-          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
-          "assumptions": [
-            {
-              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
-              "status": "enforced"
-            }
-          ]
-        },
-        {
-          "agent_id": "qualidade",
-          "method": "local",
-          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/rs_mutations.py.",
-          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
-          "assumptions": []
-        }
-      ],
-      "attempts": [],
-      "prior_status": null
-    },
-    {
-      "unit_id": "unit:henke/cli_pipeline.py",
-      "path": "henke/cli_pipeline.py",
-      "sha256": "f7626488f209886aa24fbce0c6a268b2fec918943a09f07159bf3edadf66e6e9",
-      "lines": 338,
-      "priority": "high",
-      "risk_score": 22,
-      "risk_signals": {
-        "hazard_hits": 0,
-        "fan_in": 1,
-        "max_complexity": 22,
-        "entry_surface": true
-      },
-      "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
-      "checks": [
-        {
-          "agent_id": "kernel",
-          "method": "source",
-          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/cli_pipeline.py.",
-          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
-          "assumptions": [
-            {
-              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
-              "status": "enforced"
-            }
-          ]
-        },
-        {
-          "agent_id": "qualidade",
-          "method": "local",
-          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/cli_pipeline.py.",
-          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
-          "assumptions": []
-        }
-      ],
-      "attempts": [],
-      "prior_status": null
-    },
-    {
       "unit_id": "unit:henke/henke_driver_agent.py",
       "path": "henke/henke_driver_agent.py",
       "sha256": "ea41b59b24adc186d0b9dbee172609fd945083582dcf3a2d6264320bf0b29919",
@@ -1482,6 +1686,108 @@
       "prior_status": null
     },
     {
+      "unit_id": "unit:henke/henke_gates.py",
+      "path": "henke/henke_gates.py",
+      "sha256": "77dc61e9b51207d232401356acca2aae81e490d6010297ec309e91227afb4daa",
+      "lines": 624,
+      "priority": "high",
+      "risk_score": 21,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 3,
+        "max_complexity": 53,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/henke_gates.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/henke_gates.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/henke_gates.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/henke_report.py",
+      "path": "henke/henke_report.py",
+      "sha256": "1bafae41a12d1709f0476e46fd3bc5d3ef7b3da8d2ccc50d9ae9a4f1512395f7",
+      "lines": 443,
+      "priority": "high",
+      "risk_score": 21,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 3,
+        "max_complexity": 82,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/henke_report.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/henke_report.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/henke_report.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
       "unit_id": "unit:henke/henke_watch.py",
       "path": "henke/henke_watch.py",
       "sha256": "fe602d0e63aba94be0bc830ba19cee4e5613243e7373af31e85ef648fd648d3c",
@@ -1513,45 +1819,6 @@
           "agent_id": "qualidade",
           "method": "local",
           "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/henke_watch.py.",
-          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
-          "assumptions": []
-        }
-      ],
-      "attempts": [],
-      "prior_status": null
-    },
-    {
-      "unit_id": "unit:henke/metricas/a11y_scan.py",
-      "path": "henke/metricas/a11y_scan.py",
-      "sha256": "a21f71d73afee697db9a4c22e84d24d3569c2e0c47e0dc6be029c3795c8aac9f",
-      "lines": 343,
-      "priority": "high",
-      "risk_score": 21,
-      "risk_signals": {
-        "hazard_hits": 0,
-        "fan_in": 3,
-        "max_complexity": 22,
-        "entry_surface": false
-      },
-      "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
-      "checks": [
-        {
-          "agent_id": "kernel",
-          "method": "source",
-          "invariant": "Determinismo de varredura estática, códigos de saída padronizados (0/1/2/3) e proteção de fronteiras verificados em henke/metricas/a11y_scan.py.",
-          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
-          "assumptions": [
-            {
-              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
-              "status": "enforced"
-            }
-          ]
-        },
-        {
-          "agent_id": "qualidade",
-          "method": "local",
-          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/metricas/a11y_scan.py.",
           "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
           "assumptions": []
         }
@@ -1911,6 +2178,108 @@
       "prior_status": null
     },
     {
+      "unit_id": "unit:henke/auto_custody.py",
+      "path": "henke/auto_custody.py",
+      "sha256": "393d7a079e4f8101bd4d7e730acadda3ef4c22c2b64a62c5a23c8588560a79dd",
+      "lines": 402,
+      "priority": "high",
+      "risk_score": 19,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 2,
+        "max_complexity": 38,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
+      "checks": [
+        {
+          "agent_id": "custodia",
+          "method": "source",
+          "invariant": "Confinamento de estado, normalização Win32 8.3/\\\\?\\, bloqueio de reparse/hardlink e escrita atômica verificados em henke/auto_custody.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/auto_custody.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/auto_custody.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
+      "unit_id": "unit:henke/auto_gates.py",
+      "path": "henke/auto_gates.py",
+      "sha256": "b4d995f7f0bdb84e776cab41e4a8a93b194967805cd0248b810f3a4e4fa99b87",
+      "lines": 426,
+      "priority": "high",
+      "risk_score": 19,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 2,
+        "max_complexity": 24,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/auto_gates.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/auto_gates.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/auto_gates.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
       "unit_id": "unit:henke/cli_kernel.py",
       "path": "henke/cli_kernel.py",
       "sha256": "6b8154ac16c8b9811cab76695550f5dd8225476201e5cb7272f21c47c5b3223e",
@@ -1997,7 +2366,7 @@
       "risk_score": 19,
       "risk_signals": {
         "hazard_hits": 0,
-        "fan_in": 5,
+        "fan_in": 6,
         "max_complexity": 9,
         "entry_surface": false
       },
@@ -2059,84 +2428,6 @@
           "agent_id": "qualidade",
           "method": "local",
           "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/henke_gate.py.",
-          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
-          "assumptions": []
-        }
-      ],
-      "attempts": [],
-      "prior_status": null
-    },
-    {
-      "unit_id": "unit:henke/henke_gates.py",
-      "path": "henke/henke_gates.py",
-      "sha256": "a3e606698657b4384ce7d2a8a7267335ca636234f95ed203ca147fae769a07cb",
-      "lines": 622,
-      "priority": "high",
-      "risk_score": 19,
-      "risk_signals": {
-        "hazard_hits": 0,
-        "fan_in": 2,
-        "max_complexity": 53,
-        "entry_surface": false
-      },
-      "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
-      "checks": [
-        {
-          "agent_id": "kernel",
-          "method": "source",
-          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/henke_gates.py.",
-          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
-          "assumptions": [
-            {
-              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
-              "status": "enforced"
-            }
-          ]
-        },
-        {
-          "agent_id": "qualidade",
-          "method": "local",
-          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/henke_gates.py.",
-          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
-          "assumptions": []
-        }
-      ],
-      "attempts": [],
-      "prior_status": null
-    },
-    {
-      "unit_id": "unit:henke/henke_report.py",
-      "path": "henke/henke_report.py",
-      "sha256": "7ca46bf78c289ed6aaceb34d6a083bf3fbf8661d36ba3ff912d11edb1a7c5648",
-      "lines": 443,
-      "priority": "high",
-      "risk_score": 19,
-      "risk_signals": {
-        "hazard_hits": 0,
-        "fan_in": 2,
-        "max_complexity": 82,
-        "entry_surface": false
-      },
-      "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
-      "checks": [
-        {
-          "agent_id": "kernel",
-          "method": "source",
-          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/henke_report.py.",
-          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
-          "assumptions": [
-            {
-              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
-              "status": "enforced"
-            }
-          ]
-        },
-        {
-          "agent_id": "qualidade",
-          "method": "local",
-          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/henke_report.py.",
           "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
           "assumptions": []
         }
@@ -2303,18 +2594,18 @@
     {
       "unit_id": "unit:henke/rs_git.py",
       "path": "henke/rs_git.py",
-      "sha256": "a6f26f68a8287d1e95ef02bc216af9e1d66f59a89a2b7607ca0649805cf8ef7a",
-      "lines": 176,
+      "sha256": "477d83cc00132ab9839b3c731dd05dd4eb8fa07bbe53b5fe08613025904f40a8",
+      "lines": 231,
       "priority": "high",
       "risk_score": 18,
       "risk_signals": {
         "hazard_hits": 0,
-        "fan_in": 8,
+        "fan_in": 10,
         "max_complexity": 8,
         "entry_surface": false
       },
       "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
       "checks": [
         {
           "agent_id": "kernel",
@@ -2334,6 +2625,18 @@
           "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/rs_git.py.",
           "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
           "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/rs_git.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
         }
       ],
       "attempts": [],
@@ -2488,84 +2791,6 @@
           "agent_id": "qualidade",
           "method": "local",
           "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/auto_audit.py.",
-          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
-          "assumptions": []
-        }
-      ],
-      "attempts": [],
-      "prior_status": null
-    },
-    {
-      "unit_id": "unit:henke/auto_custody.py",
-      "path": "henke/auto_custody.py",
-      "sha256": "8f9bcad2757d9f672cf045b3c00b96fa46fa1b1a893ee10cbbe3d6a06d74c11b",
-      "lines": 345,
-      "priority": "high",
-      "risk_score": 17,
-      "risk_signals": {
-        "hazard_hits": 0,
-        "fan_in": 1,
-        "max_complexity": 37,
-        "entry_surface": false
-      },
-      "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
-      "checks": [
-        {
-          "agent_id": "custodia",
-          "method": "source",
-          "invariant": "Confinamento de estado, normalização Win32 8.3/\\\\?\\, bloqueio de reparse/hardlink e escrita atômica verificados em henke/auto_custody.py.",
-          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
-          "assumptions": [
-            {
-              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
-              "status": "enforced"
-            }
-          ]
-        },
-        {
-          "agent_id": "qualidade",
-          "method": "local",
-          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/auto_custody.py.",
-          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
-          "assumptions": []
-        }
-      ],
-      "attempts": [],
-      "prior_status": null
-    },
-    {
-      "unit_id": "unit:henke/auto_gates.py",
-      "path": "henke/auto_gates.py",
-      "sha256": "5f6de898e3fee1987ee18901c298bfed11c105a32e28c2dabbd00351b6852588",
-      "lines": 424,
-      "priority": "high",
-      "risk_score": 17,
-      "risk_signals": {
-        "hazard_hits": 0,
-        "fan_in": 1,
-        "max_complexity": 24,
-        "entry_surface": false
-      },
-      "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
-      "checks": [
-        {
-          "agent_id": "kernel",
-          "method": "source",
-          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/auto_gates.py.",
-          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
-          "assumptions": [
-            {
-              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
-              "status": "enforced"
-            }
-          ]
-        },
-        {
-          "agent_id": "qualidade",
-          "method": "local",
-          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/auto_gates.py.",
           "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
           "assumptions": []
         }
@@ -2808,6 +3033,57 @@
       "prior_status": null
     },
     {
+      "unit_id": "unit:henke/auto_kernel.py",
+      "path": "henke/auto_kernel.py",
+      "sha256": "627130c642eb7a06fa395d5c43113f1f7d73fbb12db4a538b1ce424f095c7383",
+      "lines": 283,
+      "priority": "high",
+      "risk_score": 15,
+      "risk_signals": {
+        "hazard_hits": 0,
+        "fan_in": 8,
+        "max_complexity": 5,
+        "entry_surface": false
+      },
+      "status": "covered",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
+      "checks": [
+        {
+          "agent_id": "kernel",
+          "method": "source",
+          "invariant": "Desacoplamento acíclico de módulos, contratos CLI/orquestração e supervisão de processos verificados em henke/auto_kernel.py.",
+          "result": "verified — contrato inspecionado na fonte e validado na suíte automatizada Python 3.10/3.11/3.12",
+          "assumptions": [
+            {
+              "text": "Subprocessos e entrypoints operam sob respawn -Es (henke/_isoboot.py) e ambiente higienizado (sanitized_child_env).",
+              "status": "enforced"
+            }
+          ]
+        },
+        {
+          "agent_id": "qualidade",
+          "method": "local",
+          "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/auto_kernel.py.",
+          "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
+          "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/auto_kernel.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
+        }
+      ],
+      "attempts": [],
+      "prior_status": null
+    },
+    {
       "unit_id": "unit:henke/metricas/fence_check.py",
       "path": "henke/metricas/fence_check.py",
       "sha256": "645cae56c86c90cb6c5b1ab4e88cfae60fd26aac4e8eb6917167d22f3731e2fb",
@@ -3044,8 +3320,8 @@
     {
       "unit_id": "unit:henke/gate_registry.py",
       "path": "henke/gate_registry.py",
-      "sha256": "1ab2384236e64a37541f18e4a726e56db2ef419512216d01c86bc221e20edea2",
-      "lines": 108,
+      "sha256": "5053a5848293181d6fd7191135349f2c116a72092595bbee77ad6dba13f30175",
+      "lines": 112,
       "priority": "medium",
       "risk_score": 9,
       "risk_signals": {
@@ -3055,7 +3331,7 @@
         "entry_surface": false
       },
       "status": "covered",
-      "reason": "Inspecionada estaticamente e exercitada na suíte de regressão Lotes 1-3.",
+      "reason": "Auditada e exercitada na suíte e regressões bilaterais da Hotfix 5.1.0-rc.2.",
       "checks": [
         {
           "agent_id": "kernel",
@@ -3075,6 +3351,18 @@
           "invariant": "Compatibilidade multi-versão Python 3.10/3.11/3.12 e regressão hermética sobre henke/gate_registry.py.",
           "result": "verified — bateria unitária, canários e portões aprovados em sandbox isolado",
           "assumptions": []
+        },
+        {
+          "agent_id": "coordenador-fenix",
+          "method": "source",
+          "invariant": "Contratos P0/P1/P2 e Garantias 1-6 preservados e verificados em henke/gate_registry.py.",
+          "result": "verified — inspecionada estaticamente e validada com testes unitários, canários e portões da 5.1.0-rc.2",
+          "assumptions": [
+            {
+              "text": "Isolamento de subprocessos -Es e custódia HMAC/sidecars externos aplicados.",
+              "status": "enforced"
+            }
+          ]
         }
       ],
       "attempts": [],

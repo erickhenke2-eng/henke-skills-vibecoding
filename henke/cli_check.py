@@ -1,12 +1,16 @@
 """cli_check.py — `henke check`/`gate`: bateria de portões com cache, manifesto e agregação."""
 from __future__ import annotations
 
+import ast
+from collections import Counter
+import fnmatch
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -51,7 +55,7 @@ def _cmd_gate(gate_name: str, extra_args: list[str], repo_root: Path = Path(".")
         else:
             args.append(a)
 
-    if not args and gate_name in ("hazard", "a11y", "assertless", "ui-craft", "tornado", "bootstrap"):
+    if not args and gate_name in ("hazard", "a11y", "assertless", "ui-craft", "bootstrap"):
         if gate_name == "assertless" and (repo_root / "tests").is_dir():
             args = [str(repo_root / "tests")]
         elif gate_name == "bootstrap":
@@ -214,7 +218,9 @@ def _resolve_spec_anchor(repo_root: Path, spec_path: str) -> tuple[str | None, s
         sc: dict | None = None
         try:
             from henke.run_state import load_anchor_sidecar
-            sc = load_anchor_sidecar(rp.stem, repo_root=repo_root)
+            sc = load_anchor_sidecar(
+                rp.stem, repo_root=repo_root, state_root=state_dir(repo_root)
+            )
         except Exception:
             sc = None
         sc_fields = sc.get("fields") if isinstance(sc, dict) and isinstance(sc.get("fields"), dict) else {}
@@ -227,20 +233,26 @@ def _resolve_spec_anchor(repo_root: Path, spec_path: str) -> tuple[str | None, s
 
     # Defesa contra deleção do run file: inspeciona sidecars locais fora do repo.
     try:
-        import hashlib
+        from henke.rs_custody import _anchor_prefix_candidates
         from henke.rs_io import _config_dir
         from henke.run_state import load_anchor_sidecar
-        tag = hashlib.sha256(str(repo_root.resolve()).encode("utf-8")).hexdigest()[:12]
         anchors_d = _config_dir() / "anchors"
         if anchors_d.is_dir():
-            sidecars = sorted(
-                anchors_d.glob(f"{tag}-*.json"),
-                key=lambda p: p.stat().st_mtime if p.exists() else 0.0,
+            sdir = state_dir(repo_root)
+            sidecars: list[tuple[str, Path]] = []
+            seen_paths: set[Path] = set()
+            for tag in _anchor_prefix_candidates(repo_root, sdir):
+                for ap in anchors_d.glob(f"{tag}-*.json"):
+                    if ap not in seen_paths:
+                        seen_paths.add(ap)
+                        sidecars.append((tag, ap))
+            sidecars.sort(
+                key=lambda item: item[1].stat().st_mtime if item[1].exists() else 0.0,
                 reverse=True,
             )
-            for ap in sidecars:
+            for tag, ap in sidecars:
                 run_id = ap.stem[len(tag) + 1:]
-                sc = load_anchor_sidecar(run_id, repo_root=repo_root)
+                sc = load_anchor_sidecar(run_id, repo_root=repo_root, state_root=sdir)
                 if not isinstance(sc, dict):
                     continue
                 sc_fields = sc.get("fields") if isinstance(sc.get("fields"), dict) else {}
@@ -310,10 +322,9 @@ def _record_check_evidence(repo_root: Path, run_path: Path, results: list[dict])
     from henke.winpath import is_reparse_path
 
     _validate_check_run_path(repo_root, run_path)
-    repo_res = resolve_filesystem_path(repo_root)
     run_res = resolve_filesystem_path(run_path)
     run_id = run_res.stem
-    state_root = repo_res / ".henke"
+    state_root = run_res.parent.parent
     ev_root = state_root / "evidence" / run_id
     for directory in (ev_root.parent, ev_root):
         directory.mkdir(exist_ok=True)
@@ -351,18 +362,23 @@ def _record_check_evidence(repo_root: Path, run_path: Path, results: list[dict])
 
 
 def _validate_check_run_path(repo_root: Path, run_path: Path) -> None:
+    from henke.state_paths import state_dir
     from henke.winpath import is_reparse_path
 
     raw_repo = Path(repo_root)
-    raw_state = raw_repo / ".henke"
+    raw_state = state_dir(raw_repo)
     if any(is_reparse_path(path) for path in (raw_repo, raw_state, run_path.parent, run_path)):
-        raise ValueError("run inexistente ou fora do layout seguro .henke/runs")
+        raise ValueError("run inexistente ou fora do layout seguro de estado")
     repo_res = resolve_filesystem_path(raw_repo)
-    state_root = repo_res / ".henke"
+    state_root = resolve_filesystem_path(state_dir(repo_res))
+    if os.environ.get("HENKE_MODE", "").strip().upper() == "ANALISAR" and (
+        state_root == repo_res or repo_res in state_root.parents
+    ):
+        raise ValueError("modo ANALISAR não pode gravar evidência dentro do repo auditado")
     run_abs = resolve_filesystem_path(Path(os.path.abspath(run_path)))
     if (run_abs.parent != state_root / "runs" or not run_abs.is_file()
             or resolve_filesystem_path(run_path.resolve()) != run_abs):
-        raise ValueError("run inexistente ou fora do layout seguro .henke/runs")
+        raise ValueError("run inexistente ou fora do layout seguro de runs")
 
 
 def _load_bootstrap_index_files(
@@ -447,6 +463,460 @@ def _prepare_staged_hazard_manifest(
         return None
 
 
+_STAGED_DEBT_SCANNERS = frozenset({
+    "hazard_scan", "assertless_scan", "a11y_scan", "ui_craft_scan",
+})
+_DIFF_HUNK_FULL_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+_DIFF_HUNK_NEW_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+def _check_staged_sensitive_paths(
+    listed_paths: set[str], extract_dir: Path,
+) -> list[tuple[str, str, str, str]]:
+    """Detecta arquivos secretos em todo o índice staged sem depender de `.git` em extract_dir."""
+    hits: list[tuple[str, str, str, str]] = []
+    for rel in sorted(listed_paths):
+        rel_clean = rel.strip().strip('"').replace("\\", "/")
+        while rel_clean.startswith("./"):
+            rel_clean = rel_clean[2:]
+        if not rel_clean:
+            continue
+        name = Path(rel_clean).name.lower()
+        if (
+            name.startswith(".env") or name.endswith(".env")
+            or name in ("id_rsa", "id_ed25519", "id_dsa", "id_ecdsa", "credentials.json")
+            or name.startswith(("id_rsa", "id_ed25519", "id_dsa", "id_ecdsa"))
+            or name.endswith((".pem", ".key", ".p12", ".pfx", ".kubeconfig", ".env"))
+            or fnmatch.fnmatch(name, "*service*account*.json")
+        ):
+            hits.append((
+                "ENV-COMMITTED",
+                rel_clean,
+                "git-index",
+                f"sensitive file '{rel_clean}' is tracked by git",
+            ))
+    return hits
+
+
+def _materialize_staged_delta(
+    repo_root: Path,
+    extract_dir: Path,
+    temp_root: Path,
+    index_env: dict[str, str],
+    git_env: dict[str, str],
+) -> tuple[Path, dict[str, str], bool]:
+    """Extrai apenas arquivos staged alterados/adicionados + metadata de exclude e status."""
+    staged_only = temp_root / "staged_only"
+    staged_only.mkdir(parents=True, exist_ok=True)
+    ns_res = subprocess.run(
+        ["git", "-c", "core.fsmonitor=false", "diff", "--cached",
+         "--no-renames", "--diff-filter=ACMRTUXB", "--name-status", "-z"],
+        cwd=str(repo_root), capture_output=True, env=index_env,
+    )
+    if ns_res.returncode != 0:
+        raise RuntimeError("falha ao consultar git diff --cached --name-status")
+    tokens = ns_res.stdout.decode("utf-8").split("\0")
+    statuses: dict[str, str] = {}
+    i = 0
+    while i + 1 < len(tokens):
+        code = tokens[i].strip()
+        rel = tokens[i + 1].replace("\\", "/")
+        while rel.startswith("./"):
+            rel = rel[2:]
+        i += 2
+        if code and rel:
+            statuses[rel] = code[0]
+            src = extract_dir / rel
+            if src.is_file() and not src.is_symlink():
+                dst = staged_only / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, dst)
+    excludes_src = extract_dir / ".henke" / "scan-excludes"
+    if excludes_src.is_file() and not excludes_src.is_symlink():
+        excl_dst = staged_only / ".henke" / "scan-excludes"
+        excl_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(excludes_src, excl_dst)
+    has_head = subprocess.run(
+        ["git", "rev-parse", "--verify", "-q", "HEAD"],
+        cwd=str(repo_root), capture_output=True, env=git_env,
+    ).returncode == 0
+    return staged_only, statuses, has_head
+
+
+def _split_finding_location(raw_loc: str, root_dir: Path) -> tuple[str | None, int | None]:
+    """Normaliza localização '<caminho>[:linha]' para (rel_posix, linha_1_based)."""
+    text = str(raw_loc or "").strip()
+    lineno: int | None = None
+    if ":" in text:
+        head, tail = text.rsplit(":", 1)
+        if tail.isdigit():
+            lineno = int(tail)
+            text = head
+    cand = Path(text)
+    root_res = root_dir.resolve()
+    try:
+        resolved = cand.resolve() if cand.is_absolute() else (root_res / cand).resolve()
+        rel = resolved.relative_to(root_res).as_posix()
+        return rel, lineno
+    except (OSError, ValueError):
+        return None, lineno
+
+
+def _read_code_line(root_dir: Path, rel_path: str, lineno: int | None) -> str:
+    if lineno is None or lineno <= 0:
+        return ""
+    try:
+        lines = (root_dir / rel_path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    return lines[lineno - 1].strip() if lineno <= len(lines) else ""
+
+
+def _normalize_finding_detail(raw_detail: object, root_dir: Path) -> str:
+    text = str(raw_detail or "").strip()
+    if not text:
+        return ""
+    for prefix in {str(root_dir), str(root_dir.resolve())}:
+        for variant in (prefix, prefix.replace("\\", "/")):
+            if variant:
+                text = text.replace(variant, "<ROOT>")
+    return text
+
+
+def _parse_scanner_findings(
+    gate_name: str,
+    script_path: Path,
+    scan_root: Path,
+    base_args: list[str],
+    child_env: dict[str, str],
+    timeout_sec: float,
+) -> tuple[int, list[tuple[str, str, int | None, str, str]] | None]:
+    """Executa scanner em root alvo e devolve (exit_code, [(rel, rule, lineno, line_strip, detail)])."""
+    cmd_args = [str(scan_root)]
+    for tok in base_args[1:]:
+        cmd_args.append(tok)
+    use_json = gate_name in ("hazard_scan", "a11y_scan", "ui_craft_scan")
+    if use_json and "--json" not in cmd_args:
+        cmd_args.append("--json")
+    proc = run_process(
+        [sys.executable, "-Es", str(script_path), *cmd_args],
+        cwd=scan_root, timeout_sec=timeout_sec, env=child_env,
+    )
+    if proc.timed_out or proc.returncode not in (0, 1, 3):
+        return proc.returncode, None
+    if proc.returncode == 0 or proc.returncode == 3:
+        return proc.returncode, []
+    records: list[tuple[str, str, int | None, str, str]] = []
+    if use_json:
+        try:
+            data = json.loads(proc.stdout or "{}")
+        except ValueError:
+            return proc.returncode, None
+        raw_findings = data.get("findings")
+        if not isinstance(raw_findings, list) or not raw_findings:
+            return proc.returncode, None
+        for entry in raw_findings:
+            if not isinstance(entry, dict):
+                return proc.returncode, None
+            rule = str(entry.get("rule") or "")
+            rel, lineno = _split_finding_location(str(entry.get("location") or ""), scan_root)
+            if not rel or not rule:
+                return proc.returncode, None
+            detail = _normalize_finding_detail(entry.get("message"), scan_root)
+            records.append((rel, rule, lineno, _read_code_line(scan_root, rel, lineno), detail))
+        return proc.returncode, records
+    for line in (proc.stdout or "").splitlines():
+        stripped = line.rstrip()
+        m4 = re.match(r"^(\S+)\s+(.+?:\d+)\s{2,}(.+?)\s{2,}(.+)$", stripped)
+        if m4:
+            verdict, raw_loc = m4.group(1), m4.group(2)
+            detail = _normalize_finding_detail(f"{m4.group(3).strip()} | {m4.group(4).strip()}", scan_root)
+        else:
+            m3 = re.match(r"^(\S+)\s+(.+?)\s{2,}(.+)$", stripped)
+            if not m3:
+                continue
+            verdict, raw_loc = m3.group(1), m3.group(2)
+            detail = _normalize_finding_detail(m3.group(3), scan_root)
+        rel, lineno = _split_finding_location(raw_loc, scan_root)
+        if not rel:
+            return proc.returncode, None
+        records.append((rel, verdict, lineno, _read_code_line(scan_root, rel, lineno), detail))
+    return (proc.returncode, records) if records else (proc.returncode, None)
+
+
+def _staged_diff_hunks(
+    repo_root: Path, rel_path: str, index_env: dict[str, str],
+) -> list[tuple[int, int, int, int]] | None:
+    """Lista hunks `(old_start, old_count, new_start, new_count)` em `git diff --cached -U0`."""
+    res = subprocess.run(
+        ["git", "-c", "core.fsmonitor=false", "diff", "--cached", "-U0", "--", rel_path],
+        cwd=str(repo_root), capture_output=True, text=True,
+        encoding="utf-8", errors="replace", env=index_env,
+    )
+    if res.returncode != 0:
+        return None
+    hunks: list[tuple[int, int, int, int]] = []
+    for line in res.stdout.splitlines():
+        m = _DIFF_HUNK_FULL_RE.match(line)
+        if not m:
+            continue
+        old_s = int(m.group(1))
+        old_c = 1 if m.group(2) is None else int(m.group(2))
+        new_s = int(m.group(3))
+        new_c = 1 if m.group(4) is None else int(m.group(4))
+        hunks.append((old_s, old_c, new_s, new_c))
+    return hunks
+
+
+def _staged_added_hunk_lines(repo_root: Path, rel_path: str, index_env: dict[str, str]) -> set[int] | None:
+    """Linhas 1-based adicionadas/modificadas no índice contra HEAD para `rel_path`."""
+    hunks = _staged_diff_hunks(repo_root, rel_path, index_env)
+    if hunks is None:
+        return None
+    touched: set[int] = set()
+    for _old_s, _old_c, new_s, new_c in hunks:
+        if new_c > 0:
+            touched.update(range(new_s, new_s + new_c))
+    return touched
+
+
+def _map_staged_to_head_line(
+    hunks: list[tuple[int, int, int, int]], staged_ln: int,
+) -> int | None:
+    """Mapeia linha staged para sua linha original em HEAD; retorna None se estiver dentro de hunk."""
+    offset = 0
+    for _old_s, old_c, new_s, new_c in hunks:
+        if new_c == 0:
+            if staged_ln <= new_s:
+                return staged_ln - offset
+            offset -= old_c
+            continue
+        if staged_ln < new_s:
+            return staged_ln - offset
+        if staged_ln < new_s + new_c:
+            return None
+        offset += new_c - old_c
+    return staged_ln - offset
+
+
+def _finding_span(
+    scan_root: Path,
+    rel_path: str,
+    lineno: int,
+    gate_name: str,
+    ast_cache: dict[str, ast.AST | None],
+    lines_cache: dict[str, list[str]],
+) -> tuple[int, int]:
+    """Calcula extensão sintática `(start, end)` 1-based do achado para detectar edições multilinha."""
+    if rel_path not in lines_cache:
+        try:
+            lines_cache[rel_path] = (scan_root / rel_path).read_text(
+                encoding="utf-8", errors="replace",
+            ).splitlines()
+        except OSError:
+            lines_cache[rel_path] = []
+    lines = lines_cache[rel_path]
+    if not lines or lineno < 1 or lineno > len(lines):
+        return (lineno, lineno)
+    end_ln = lineno
+    if rel_path.lower().endswith(".py"):
+        if rel_path not in ast_cache:
+            try:
+                ast_cache[rel_path] = ast.parse("\n".join(lines), filename=rel_path)
+            except SyntaxError:
+                ast_cache[rel_path] = None
+        tree = ast_cache[rel_path]
+        if tree is not None:
+            if gate_name == "assertless_scan":
+                best: tuple[int, int] | None = None
+                for node in ast.walk(tree):
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        n_end = getattr(node, "end_lineno", node.lineno) or node.lineno
+                        if node.lineno <= lineno <= n_end:
+                            if best is None or (n_end - node.lineno) < (best[1] - best[0]):
+                                best = (node.lineno, n_end)
+                if best is not None:
+                    return best
+            else:
+                stmt_types = (
+                    ast.Call, ast.Expr, ast.Assign, ast.AnnAssign, ast.AugAssign,
+                    ast.Return, ast.Raise, ast.Assert, ast.Delete, ast.Import, ast.ImportFrom,
+                )
+                for node in ast.walk(tree):
+                    if isinstance(node, stmt_types):
+                        n_start = getattr(node, "lineno", 0) or 0
+                        n_end = getattr(node, "end_lineno", n_start) or n_start
+                        if n_start == lineno or (isinstance(node, ast.Call) and n_start <= lineno <= n_end):
+                            end_ln = max(end_ln, n_end)
+                if end_ln > lineno:
+                    return (lineno, end_ln)
+    depth = 0
+    in_quote: str | None = None
+    max_idx = min(len(lines), lineno + 120)
+    for idx in range(lineno - 1, max_idx):
+        ln_txt = lines[idx]
+        esc = False
+        for ch in ln_txt:
+            if esc:
+                esc = False
+                continue
+            if ch == "\\" and in_quote is not None:
+                esc = True
+                continue
+            if in_quote is not None:
+                if ch == in_quote:
+                    in_quote = None
+                continue
+            if ch in ("'", '"', "`"):
+                in_quote = ch
+            elif ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth = max(0, depth - 1)
+        end_ln = idx + 1
+        if depth == 0 and in_quote is None:
+            break
+    return (lineno, end_ln)
+
+
+def _span_touched_by_hunks(
+    hunks: list[tuple[int, int, int, int]], span_start: int, span_end: int,
+) -> bool:
+    for _old_s, _old_c, new_s, new_c in hunks:
+        if new_c > 0:
+            if not (new_s + new_c - 1 < span_start or new_s > span_end):
+                return True
+        elif span_start <= new_s < span_end:
+            return True
+    return False
+
+
+def _materialize_head_subset(
+    repo_root: Path,
+    head_dir: Path,
+    rel_paths: set[str],
+    git_env: dict[str, str],
+    use_suite_manifest: bool,
+) -> Path | None:
+    """Extrai de HEAD apenas os arquivos modificados que apresentaram achados."""
+    head_dir.mkdir(parents=True, exist_ok=True)
+    for rel in sorted(rel_paths):
+        blob = subprocess.run(
+            ["git", "-c", "core.fsmonitor=false", "cat-file", "blob", f"HEAD:{rel}"],
+            cwd=str(repo_root), capture_output=True, env=git_env,
+        )
+        if blob.returncode != 0:
+            return None
+        dst = head_dir / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(blob.stdout)
+    excl = subprocess.run(
+        ["git", "-c", "core.fsmonitor=false", "cat-file", "blob", "HEAD:.henke/scan-excludes"],
+        cwd=str(repo_root), capture_output=True, env=git_env,
+    )
+    if excl.returncode == 0:
+        excl_dst = head_dir / ".henke" / "scan-excludes"
+        excl_dst.parent.mkdir(parents=True, exist_ok=True)
+        excl_dst.write_bytes(excl.stdout)
+    manifest_path: Path | None = None
+    if use_suite_manifest:
+        head_tree = subprocess.run(
+            ["git", "rev-parse", "--verify", "HEAD^{tree}"],
+            cwd=str(repo_root), capture_output=True, text=True, env=git_env,
+        )
+        if head_tree.returncode == 0 and head_tree.stdout.strip():
+            (head_dir / "evals").mkdir(parents=True, exist_ok=True)
+            manifest_path = _prepare_staged_hazard_manifest(
+                repo_root, head_dir, head_tree.stdout.strip(), git_env,
+            )
+    return manifest_path
+
+
+def _evaluate_historical_debt(
+    repo_root: Path,
+    gate_name: str,
+    script_path: Path,
+    staged_only_root: Path,
+    staged_args: list[str],
+    staged_statuses: dict[str, str],
+    has_head: bool,
+    temp_root: Path,
+    index_env: dict[str, str],
+    git_env: dict[str, str],
+    timeout_sec: float,
+) -> str | None:
+    """Verifica se 100% dos achados do scanner vêm inalterados de HEAD (nunca aprova regressões)."""
+    if not has_head or gate_name not in _STAGED_DEBT_SCANNERS:
+        return None
+    staged_rc, staged_records = _parse_scanner_findings(
+        gate_name, script_path, staged_only_root, staged_args, git_env, timeout_sec,
+    )
+    if staged_rc != 1 or not staged_records:
+        return None
+    affected_rels = {rel for rel, _rule, _ln, _txt, _det in staged_records}
+    if any(staged_statuses.get(rel) != "M" for rel in affected_rels):
+        return None
+    hunks_by_rel: dict[str, list[tuple[int, int, int, int]]] = {}
+    for rel in affected_rels:
+        hunks = _staged_diff_hunks(repo_root, rel, index_env)
+        if hunks is None:
+            return None
+        hunks_by_rel[rel] = hunks
+
+    ast_cache: dict[str, ast.AST | None] = {}
+    lines_cache: dict[str, list[str]] = {}
+    mapped_staged: list[tuple[str, str, int, str, str]] = []
+    for rel, rule, ln, txt, det in staged_records:
+        if ln is None:
+            return None
+        head_ln = _map_staged_to_head_line(hunks_by_rel[rel], ln)
+        if head_ln is None:
+            return None
+        s_start, s_end = _finding_span(staged_only_root, rel, ln, gate_name, ast_cache, lines_cache)
+        if _span_touched_by_hunks(hunks_by_rel[rel], s_start, s_end):
+            return None
+        mapped_staged.append((rel, rule, head_ln, txt, det))
+
+    head_dir = temp_root / f"head_{gate_name}"
+    use_suite_manifest = (
+        gate_name == "hazard_scan"
+        and "--fixtures-manifest" in staged_args
+        and repo_root.resolve() == SUITE_ROOT.resolve()
+    )
+    try:
+        head_manifest = _materialize_head_subset(
+            repo_root, head_dir, affected_rels, git_env, use_suite_manifest,
+        )
+    except OSError:
+        return None
+    if not all((head_dir / rel).is_file() for rel in affected_rels):
+        return None
+
+    head_args = [str(head_dir)]
+    if gate_name == "hazard_scan":
+        head_args.append("--na-on-empty")
+        if head_manifest is not None:
+            head_args += ["--fixtures-manifest", str(head_manifest)]
+    head_rc, head_records = _parse_scanner_findings(
+        gate_name, script_path, head_dir, head_args, git_env, timeout_sec,
+    )
+    if head_records is None or head_rc not in (0, 1, 3):
+        return None
+
+    st_exact = Counter(mapped_staged)
+    hd_exact = Counter(
+        (rel, rule, ln, txt, det)
+        for rel, rule, ln, txt, det in head_records
+        if ln is not None
+    )
+    if any(cnt > hd_exact[key] for key, cnt in st_exact.items()):
+        return None
+    return (
+        f"[HISTORICAL-DEBT] {len(staged_records)} achado(s) pré-existente(s) inalterado(s) "
+        "em arquivo(s) modificado(s); 0 novos achados, duplicações ou agravamentos."
+    )
+
+
 def _capture_staged_index(repo_root: Path, snapshot: Path) -> tuple[Path, bool, bytes | None]:
     from henke.spec_drift import canonical_index_path, read_staged_index
     from henke.winpath import is_reparse_path
@@ -504,15 +974,17 @@ def _cmd_check(
     if record_run is not None:
         from henke.rs_custody import load_anchor_sidecar
         from henke.rs_io import _safe_run_id
+        from henke.state_paths import state_dir
 
         safe_run = _safe_run_id(record_run)
         if not safe_run or safe_run != record_run:
             print("ERRO: --record-run inválido (use apenas alfanumérico, '-' e '_').", file=sys.stderr)
             return 2
-        record_run_path = repo_root / ".henke" / "runs" / f"{safe_run}.json"
+        sdir = state_dir(repo_root)
+        record_run_path = sdir / "runs" / f"{safe_run}.json"
         try:
             _validate_check_run_path(repo_root, record_run_path)
-            anchor = load_anchor_sidecar(safe_run, repo_root=repo_root)
+            anchor = load_anchor_sidecar(safe_run, repo_root=repo_root, state_root=sdir)
             if not anchor:
                 raise ValueError("run sem âncora de custódia")
             bound_spec = anchor.get("spec_path")
@@ -536,6 +1008,12 @@ def _cmd_check(
 
     staged_temp_ctx = None
     target_root = repo_root
+    scan_target_root = repo_root
+    staged_statuses: dict[str, str] = {}
+    has_head = False
+    staged_index_env: dict[str, str] = {}
+    staged_git_env: dict[str, str] = {}
+    staged_env_hits: list[tuple[str, str, str, str]] = []
 
     if staged:
         # --staged implica --no-cache --full: manifestos, watch e cache desligados.
@@ -726,6 +1204,12 @@ def _cmd_check(
                                   file=sys.stderr)
                             return 2
                         target_root = extract_dir
+                        scan_target_root, staged_statuses, has_head = _materialize_staged_delta(
+                            repo_root, extract_dir, Path(staged_temp_ctx.name), index_env, _wt_env,
+                        )
+                        staged_index_env = index_env
+                        staged_git_env = _wt_env
+                        staged_env_hits = _check_staged_sensitive_paths(listed, extract_dir)
                     else:
                         co_res = ar_res
                 if co_res.returncode == 0 and target_root == repo_root:
@@ -775,13 +1259,16 @@ def _cmd_check(
             checks_to_run.append(("bootstrap", GATE_MAP["bootstrap"], bootstrap_args))
 
         # 1. Universal baseline gate: hazard_scan
-        hazard_args = [str(target_root)]
+        hazard_args = [str(scan_target_root)]
         if staged:
+            hazard_args.append("--na-on-empty")
             # Trust only the exact regular manifest blob from this suite's
             # index. External staged repositories retain the scanner's
             # default behavior: their manifests are not auto-trusted.
+            if (target_root / "evals" / "hazard_fixtures_manifest.json").is_file():
+                (scan_target_root / "evals").mkdir(parents=True, exist_ok=True)
             staged_fixtures = _prepare_staged_hazard_manifest(
-                repo_root, target_root, tree, _wt_env,
+                repo_root, scan_target_root, tree, _wt_env,
             )
             if staged_fixtures is not None:
                 hazard_args += ["--fixtures-manifest", str(staged_fixtures)]
@@ -791,16 +1278,16 @@ def _cmd_check(
         # 2. Universal assertless scan: PT-7 — rodava só se `tests/`
         # existia; test_*.py na raiz ou em spec/ passavam sem auditoria.
         # O scanner decide elegibilidade (TEST_FILE) e sai n/a quando vazio.
-        checks_to_run.append(("assertless_scan", GATE_MAP["assertless"], [str(target_root)]))
+        checks_to_run.append(("assertless_scan", GATE_MAP["assertless"], [str(scan_target_root)]))
         manifest_scanners.append("assertless")
 
         # 3. Universal a11y scan: executado incondicionalmente para evitar regressões
-        checks_to_run.append(("a11y_scan", GATE_MAP["a11y"], [str(target_root)]))
+        checks_to_run.append(("a11y_scan", GATE_MAP["a11y"], [str(scan_target_root)]))
         manifest_scanners.append("a11y")
 
         # 4. Universal ui-craft scan: sem adapter incremental nesta Wave — roda
         # como processo supervisionado e declara exit 3 (n/a) quando não há UI.
-        checks_to_run.append(("ui_craft_scan", GATE_MAP["ui-craft"], [str(target_root)]))
+        checks_to_run.append(("ui_craft_scan", GATE_MAP["ui-craft"], [str(scan_target_root)]))
 
         if spec_path:
             # PT-5: `--spec` sem spec_drift aprovava mutação fora do escopo —
@@ -950,8 +1437,12 @@ def _cmd_check(
                 else:
                     uncached.append((idx, name, script_path, gate_args))
             specs = [
-                GateSpec(name, (sys.executable, "-Es", str(script_path), *gate_args),
-                         target_root, timeout_sec=float(gate_timeout))
+                GateSpec(
+                    name,
+                    (sys.executable, "-Es", str(script_path), *gate_args),
+                    scan_target_root if (staged and name in _STAGED_DEBT_SCANNERS) else target_root,
+                    timeout_sec=float(gate_timeout),
+                )
                 for _idx, name, script_path, gate_args in uncached
             ]
             command_by_idx = {
@@ -1004,11 +1495,46 @@ def _cmd_check(
                     "raw_stdout": gres.stdout or "",
                     "raw_stderr": gres.stderr or "",
                 }
-            for idx, (name, _p, _a) in enumerate(script_gates):
-                results.append(cached_results[idx])
+            for idx, (name, script_path, gate_args) in enumerate(script_gates):
+                item = cached_results[idx]
+                if staged and item["exit_code"] == 1 and name in _STAGED_DEBT_SCANNERS:
+                    debt_note = _evaluate_historical_debt(
+                        repo_root, name, script_path, scan_target_root, gate_args,
+                        staged_statuses, has_head, Path(staged_temp_ctx.name),
+                        staged_index_env, staged_git_env, float(gate_timeout),
+                    )
+                    if debt_note is not None:
+                        item["exit_code"] = 3
+                        item["passed"] = True
+                        item["historical_debt_waived"] = True
+                        item["output"] = debt_note + ("\n" + item["output"] if item["output"] else "")
+                results.append(item)
 
         if staged and not _verify_native_index_lock(index_path, locked_index, index_data):
             return 1
+
+        if staged:
+            _ext_prefix = str(target_root).replace("\\", "/")
+            _norm_hits = [
+                (r, loc.replace("\\", "/").replace(_ext_prefix + "/", ""), sc, msg)
+                for r, loc, sc, msg in staged_env_hits
+            ]
+            results.append({
+                "gate": "staged_integrity",
+                "exit_code": 1 if _norm_hits else 0,
+                "passed": not _norm_hits,
+                "output": (
+                    "\n".join(f"{r:<26} {loc}  [{sc}]  {msg}" for r, loc, sc, msg in _norm_hits)
+                    if _norm_hits
+                    else f"staged index OK ({len(staged_statuses)} arquivo(s) no commit; 0 arquivos secretos no índice)"
+                ),
+                "cached": False,
+                "timed_out": False,
+                "output_error": False,
+                "command": "git-index:staged-integrity",
+                "raw_stdout": "",
+                "raw_stderr": "",
+            })
 
         # Agregação integral sobre results = manifest_results + script_gates (VETO-02 / AGENTS.md §4):
         has_infra_err = any(

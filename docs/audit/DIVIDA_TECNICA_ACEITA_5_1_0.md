@@ -1,7 +1,7 @@
 # Dívida Técnica Residual Aceita — Série `5.1.0` (`docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md`)
 
-- **Versão Alvo:** `5.1.0-rc.1` (PEP 440: `5.1.0rc1`) -> `5.1.0` GA
-- **Commit Base na `main`:** `8f8a35e48dc6bc8047e667aae9e75af8de369ef7` (merge integral do PR #14 `433df7e48b2205a3a87748efed985ff9d0c9f4cd`, `run 47688726289` `7/7 SUCCESS`)
+- **Versão Alvo:** `5.1.0-rc.2` (PEP 440: `5.1.0rc2`) -> `5.1.0` GA
+- **Commit Base na `main`:** `7590b632` (integração controlada Fênix RC1 + PR #15 + PR #17; origem `release/5.1.0-rc.2`)
 - **Decisão Vinculada:** `ADR-007` em `.henke/DECISOES.md` e política normativa em `RELEASE_POLICY.md`
 - **Fonte Primária das Medições:** relatório forense `RELATORIO_RATCHET_CRAP_DIVIDA_TECNICA.md` e `ratchet_crap_metrics.json` (comparando `main` `5.0.0` `b54bb6d9`, `PR #13` `b2f8f649` e a árvore certificada da Operação Fênix)
 
@@ -64,6 +64,26 @@ A auditoria diferencial das mudanças introduzidas pela Operação Fênix compro
    - **Canários e Benchmarks:** **`93/93`** canários métricos bilaterais + **`17/17`** Wave 7 + **`5/5`** comportamentais, e **`23/23`** defeitos detectados + **`4/4`** controles aprovados em `bench_corpus.py --strict`.
    - **Mutação AST focada no diff:** **`80%–100%`** de *kill rate* comprovado nos módulos reabilitados.
    - **Matriz CI Multi-SO real (`run 47688726289`):** **`7/7` jobs `success`** (`ubuntu-latest` e `windows-latest` × Python `3.10`, `3.11`, `3.12` + `packaging`), exercitando **`1050/1050` testes (`100,00%`)** na união Linux ∪ Windows.
+
+---
+
+### 2.3 Hotfix `5.1.0-rc.2` (`7590b632..release/5.1.0-rc.2`)
+
+O hotfix `5.1.0-rc.2` manteve integralmente os thresholds originais (`ratchet --ceiling 6.0 --budget 5.0`, `crap_score --threshold 6.0` / `30.0` e pisos de cobertura) sem relaxar portões (Garantia 6):
+
+| Métrica Medida em `henke/` (`5.1.0-rc.2`) | Valor Observado | Escopo / Fórmula |
+|---|---:|---|
+| Funções coletadas (`repo_signals.py metrics --root henke`) | **`1067`** (`1142` no repo total) | AST / lexer poliglota |
+| Complexidade mediana (`p50`) / média | **`5,0`** / **`9,40`** | `649/1067 (60,82%) <= 6`; `418/1067 (39,18%) > 6` |
+| `crap_score.py` a `cov = 0%` (pior caso sem `--coverage`) | **`808/1067 > 6`** · **`485/1067 > 30`** | Repo total: `848/1142 > 6` · `510/1142 > 30` |
+| `ratchet.py --ceiling 6.0 --budget 5.0` vs `7590b632` | **`74` tocados · `10` regressões · `0` novos > teto** | `72/74` arquivos acima de `6,0` (`97,3% > 5,0%`) |
+| Cobertura física real (`evals/coverage_ci.py`) | **`81%`** (`21.260` stmts, `4.105` misses, `1085` testes) | `agent_bootstrap 90,89%`, `skills_manifest 100,00%`, `ui_craft_scan 92,42%` |
+
+1. **Regressões pontuais de `ratchet` vs `7590b632` (todas em módulos já pré-existentes acima do teto, zero módulos novos violando `6,0`):**
+   - `henke/cli_check.py` (complexidade max `158 -> 171`, `crap 25122 -> 29412`), `henke/audit_ledger.py` (`53 -> 88`, `2862 -> 7832` — selo HMAC v2 e classificação `anchored_exec_tip` vs `unanchored_exception_unverified`), `henke/metricas/a11y_scan.py` (`22 -> 43`, `506 -> 1892` — detecção Vue/SFC/JSX restaurada), `henke/auto_driver.py` (`26 -> 30`, `702 -> 930`), `henke/henke_cli.py` (`87 -> 90`, `7656 -> 8190`), `henke/rs_verify.py` (`87 -> 90`, `7656 -> 8190`), `henke/cli_exec.py` (`116 -> 123`, `13572 -> 15252`), `henke/cli_exec_proc.py` (`20 -> 22`, `420 -> 506`), `henke/auto_custody.py` (`37 -> 38`, `1406 -> 1482`) e `henke/install_hook.py` (`17 -> 18`, `306 -> 342`).
+2. **Reduções simultâneas obtidas no mesmo hotfix (`cov = 0%` no `ratchet`):**
+   - `henke/run_state.py`: `crap 2070,00 -> 992,00`; `henke/rs_custody.py`: `1056,00 -> 992,00`; `henke/henke_auto.py`: `4422,00 -> 3782,00`; `henke/auto_kernel.py`: `342,00 -> 30,00`.
+3. **Justificativa aceita:** os acréscimos de ramos são 100% atribuíveis à restauração de retrocompatibilidade e custódia criptográfica do Hotfix `5.1.0-rc.2` (selo HMAC v2 com chave isolada, recusa fail-closed de exceções não-ancoradas, delta `--staged` com `-U0`, varredura Vue no `a11y_scan` e reexportações bilaterais), ficando a decomposição orgânica de `cli_check.py`, `audit_ledger.py` e `a11y_scan.py` endereçada no horizonte `5.2.0+`.
 
 ---
 

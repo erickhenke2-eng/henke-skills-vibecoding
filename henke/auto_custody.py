@@ -18,6 +18,7 @@ from henke.auto_kernel import (
     _patch_run,
     _record_stage,
     _tracked_dirty_snapshot,
+    amend_anchor_binding_scope,
     amend_anchor_fields,
     human_approval_of,
     init_run,
@@ -27,6 +28,55 @@ from henke.auto_kernel import (
 )
 from henke.state_paths import state_dir
 from henke.winpath import is_reparse_path, resolve_filesystem_path
+
+_KEEP_TEST_CMD = object()
+
+
+def _sync_unstale_anchor(
+    cand: Path,
+    repo_root: Path,
+    resumed: dict,
+    fp_now: str | None,
+    live_test_cmd: object = _KEEP_TEST_CMD,
+) -> None:
+    """Atualiza binding_scope_sha256/test_cmd no sidecar apenas quando âncoras estão íntegras."""
+    if not fp_now:
+        return
+    state_r = cand.parent.parent
+    sc = load_anchor_sidecar(cand.stem, repo_root=repo_root, state_root=state_r)
+    sc_f = (sc or {}).get("fields") or {}
+    if (isinstance(sc, dict)
+            and sc_f.get("prompt") == resumed.get("prompt")
+            and sc_f.get("route_snapshot") == resumed.get("route_snapshot")
+            and sc_f.get("driver") == resumed.get("driver")
+            and sc_f.get("test_cmd") == resumed.get("test_cmd")
+            and sc_f.get("flow") == resumed.get("flow")):
+        amend_anchor_binding_scope(cand.stem, repo_root, fp_now, state_root=state_r)
+        if live_test_cmd is not _KEEP_TEST_CMD:
+            amend_anchor_fields(cand.stem, repo_root, {"test_cmd": live_test_cmd}, state_root=state_r)
+
+
+def _load_resumed_auto_run(cand: Path) -> dict | None:
+    """Carrega JSON da run retomada e garante compatibilidade com fluxo auto."""
+    if not cand.is_file():
+        print(f"ERRO: run inexistente: {cand}", file=sys.stderr)
+        return None
+    try:
+        resumed = json.loads(cand.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        print("ERRO: run ilegível/corrompida.", file=sys.stderr)
+        return None
+    if not isinstance(resumed, dict):
+        print("ERRO: run ilegível/corrompida.", file=sys.stderr)
+        return None
+    if resumed.get("flow") not in (None, "auto"):
+        print(
+            f"ERRO: --resume é exclusivo de runs `henke auto` (flow={resumed.get('flow')!r}) — "
+            "run manual preservada sem alteração.",
+            file=sys.stderr,
+        )
+        return None
+    return resumed
 
 
 def _validate_resume(
@@ -85,10 +135,8 @@ def _validate_resume(
     except OSError:
         print("ERRO: run ilegível/inacessível.", file=sys.stderr)
         return None, None, 2
-    try:
-        resumed = json.loads(cand.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        print("ERRO: run ilegível/corrompida.", file=sys.stderr)
+    resumed = _load_resumed_auto_run(cand)
+    if resumed is None:
         return None, None, 2
     if human_approval_of(resumed) != "approved":
         print("ERRO: run não aprovada. Rode primeiro:", file=sys.stderr)
@@ -140,8 +188,12 @@ def _validate_resume(
     if stale:
         _record_stage(cand, "resume_bind", "RETOMADA RECUSADA: " + "; ".join(stale))
 
+        live_test_cmd = project.get("test_cmd") if isinstance(project, dict) else None
+
         def _unstale(d: dict) -> None:
             d["human_approval"] = "pending"
+            d["test_cmd"] = live_test_cmd
+            d["policy_efetiva"] = policy_efetiva
             # MÉDIO-3 (banca v13): drift de test_cmd/policy entre init e
             # approve virava wedge — approve re-ancorava só head, e o
             # escopo divergido recusava para sempre. O fingerprint do
@@ -151,6 +203,7 @@ def _validate_resume(
                 _b["scope_sha256"] = fp_now
 
         _patch_run(cand, _unstale)
+        _sync_unstale_anchor(cand, repo_root, resumed, fp_now, live_test_cmd=live_test_cmd)
         print("RETOMADA RECUSADA — HEAD/escopo divergiu desde a aprovação:", file=sys.stderr)
         for r in stale:
             print(f"  - {r}", file=sys.stderr)
@@ -249,7 +302,9 @@ def _init_or_bind_run(
         # MÉDIO-1 (banca v13): a run sensível nasce SEM mandatory_gates —
         # patchada no resume ela ficava fora da âncora e o driver a deletava
         # do JSON (portões da matriz deixavam de ser exigidos).
-        amend_anchor_fields(run_id, repo_root, {"mandatory_gates": _mg})
+        amend_anchor_fields(
+            run_id, repo_root, {"mandatory_gates": _mg}, state_root=run_path.parent.parent
+        )
         _record_stage(run_path, "authorize", "RETOMADA pós-approve humana — escopo vinculado à run aprovada")
     else:
         run_id = f"auto-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:6]}"
@@ -273,6 +328,7 @@ def _init_or_bind_run(
         "requires_human_auth": route.get("requires_human_auth"),
     }
     run_patch: dict = {
+        "flow": "auto",
         "prompt": prompt,
         "scope_paths": list(route.get("scope_paths") or []),
         "policy_efetiva": policy_efetiva,
@@ -315,6 +371,7 @@ def _init_or_bind_run(
                 repo_root=repo_root,
                 fields=_run_now,
                 state_root=run_path.parent.parent,
+                binding_scope_sha256=(_run_now.get("approval_binding") or {}).get("scope_sha256"),
             )
         else:
             _sc = load_anchor_sidecar(

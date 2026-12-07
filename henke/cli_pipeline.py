@@ -54,7 +54,7 @@ def _cmd_goldfish(
                     data["review_status"] = "goldfish_unavailable"
                     data["updated_at"] = _now_iso()
                     try:
-                        derived, reasons = derive_run_outcome(data)
+                        derived, reasons = derive_run_outcome(data, repo_root=repo_root)
                         data["outcome"] = derived
                         data["reasons"] = reasons
                     except (ImportError, ValueError, OSError, TypeError,
