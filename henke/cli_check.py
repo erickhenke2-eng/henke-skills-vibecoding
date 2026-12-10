@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from henke.cli_kernel import (
     GATE_MAP,
     SCRIPTS_DIR,
@@ -236,7 +237,8 @@ def _resolve_spec_anchor(repo_root: Path, spec_path: str) -> tuple[str | None, s
         from henke.rs_custody import _anchor_prefix_candidates
         from henke.rs_io import _config_dir
         from henke.run_state import load_anchor_sidecar
-        anchors_d = _config_dir() / "anchors"
+        # F-03/§2.4: a custódia é validada contra o repo AUDITADO (não o CWD).
+        anchors_d = _config_dir(repo_root) / "anchors"
         if anchors_d.is_dir():
             sdir = state_dir(repo_root)
             sidecars: list[tuple[str, Path]] = []
@@ -316,19 +318,68 @@ def _drop_repo_syspath(repo_root: Path) -> None:
     sys.path[:] = kept
 
 
+def _command_tokens(command: str) -> list[str]:
+    """Tokens do comando gravados no `exec_log.jsonl` (verbatim, sem display)."""
+    try:
+        tokens = shlex.split(str(command))
+    except ValueError:
+        tokens = []
+    return tokens or [str(command)]
+
+
+def _write_check_evidence(ev_root: Path, gate: str, data: bytes) -> Path:
+    """Grava a evidência do portão sem seguir reparse (F-02 / §2.12).
+
+    Nome exclusivo (equivalente ao `tempfile.NamedTemporaryFile` antigo) e
+    escrita pelo handle: `O_NOFOLLOW` no POSIX, verificação de reparse no
+    HANDLE no Windows. Um destino reparse é recusado ANTES de escrever —
+    a validação tardia do `record_gate` não impediria o overwrite externo.
+    """
+    from henke.winpath import write_bytes_confined
+
+    safe_gate = "".join(
+        c if c.isalnum() or c in ("-", "_", ".") else "_" for c in str(gate)
+    ).strip("._") or "gate"
+    for _ in range(64):
+        candidate = ev_root / (
+            f"{safe_gate}.{os.getpid()}.{time.monotonic_ns()}.check.out"
+        )
+        try:
+            return write_bytes_confined(candidate, data, exclusive=True)
+        except FileExistsError:
+            continue
+    raise ValueError(
+        f"não foi possível criar arquivo de evidência exclusivo em {ev_root}"
+    )
+
+
 def _record_check_evidence(repo_root: Path, run_path: Path, results: list[dict]) -> None:
-    """Grava stdout/stderr/exit de cada portão executado e registra a tríade."""
+    """Grava stdout/stderr/exit de cada portão executado e registra a tríade.
+
+    E2 §2.14.2: `henke check` é quem EXECUTOU o portão, então é quem produz o
+    vínculo de execução — a linha canônica do `exec_log.jsonl` nasce aqui
+    (escritor canônico), nunca dentro de `record_gate` (seria prova circular).
+    A linha carrega os cinco campos (`run_id`, `gate`, `command`, `exit_code`,
+    `stdout_sha256`) e `record_gate` os confere; divergência/ausência →
+    `GATE-EXEC-UNLINKED` (fail-closed, nunca verde).
+    """
+    from henke.cli_exec import ExecLogError, append_exec_log_entry
     from henke.rs_mutations import record_gate as internal_record_gate
-    from henke.winpath import is_reparse_path
+    from henke.winpath import ensure_confined_dir
 
     _validate_check_run_path(repo_root, run_path)
     run_res = resolve_filesystem_path(run_path)
     run_id = run_res.stem
     state_root = run_res.parent.parent
+    # `record_gate` resolve o log a partir do caminho CRU da run — mesma raiz.
+    exec_root = Path(run_path).parent.parent
     ev_root = state_root / "evidence" / run_id
     for directory in (ev_root.parent, ev_root):
-        directory.mkdir(exist_ok=True)
-        if is_reparse_path(directory) or resolve_filesystem_path(directory) != directory:
+        # F-02 (§2.12.1): valida o diretório de evidência ANTES do `mkdir`.
+        # Symlink/junction/reparse ou diretório ilegível é recusado SEM
+        # criar nada — `mkdir` antes da checagem já criava o caminho hostil.
+        ensure_confined_dir(directory)
+        if resolve_filesystem_path(directory) != directory:
             raise ValueError(f"diretório de evidência fora do confinamento: {directory}")
     for item in results:
         gate = item["gate"]
@@ -344,12 +395,31 @@ def _record_check_evidence(repo_root: Path, run_path: Path, results: list[dict])
             "--- stderr ---\n" + stderr_text +
             ("\n" if stderr_text and not stderr_text.endswith("\n") else "")
         )
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", newline="\n", dir=ev_root,
-            prefix=f"{gate}.", suffix=".check.out", delete=False,
-        ) as stream:
-            stream.write(payload)
-            evidence = Path(stream.name)
+        # Evidência = BYTES: o hash confere com `stdout_sha256` da linha
+        # canônica (e com `evidence_sha256` calculado por `record_gate`).
+        evidence_bytes = payload.encode("utf-8")
+        evidence_sha = hashlib.sha256(evidence_bytes).hexdigest()
+        # F-02 (§2.12.2): escrita confinada — nome exclusivo + handle, sem
+        # seguir reparse. Um destino reparse é recusado ANTES de escrever.
+        evidence = _write_check_evidence(ev_root, gate, evidence_bytes)
+        try:
+            seq, _entry_hash, _entry = append_exec_log_entry(
+                repo_root,
+                cmd=command,
+                cmd_tokens=_command_tokens(command),
+                argv_resolvido=_command_tokens(command),
+                exit_code=int(item.get("exit_code", 2)),
+                stdout_sha256=evidence_sha,
+                run_id=run_id,
+                gate=gate,
+                exec_log_path=exec_root / "exec_log.jsonl",
+                ledger_path=exec_root / "LEDGER.json",
+            )
+        except ExecLogError as exc:
+            # Sem vínculo o portão NÃO vira verde: `henke check` falha com
+            # diagnóstico explícito (exit 2) em vez de atestar sem prova.
+            raise ValueError(f"EXEC-LOG-UNLINKED: {exc}") from exc
+        _waiver = item.get("waiver_evidence")
         internal_record_gate(
             run_res,
             gate,
@@ -358,6 +428,8 @@ def _record_check_evidence(repo_root: Path, run_path: Path, results: list[dict])
             command=command,
             evidence_file=evidence,
             manual=False,
+            exec_log_seq=seq,
+            waiver_evidence=_waiver if isinstance(_waiver, dict) and _waiver else None,
         )
 
 
@@ -844,8 +916,12 @@ def _evaluate_historical_debt(
     index_env: dict[str, str],
     git_env: dict[str, str],
     timeout_sec: float,
-) -> str | None:
-    """Verifica se 100% dos achados do scanner vêm inalterados de HEAD (nunca aprova regressões)."""
+) -> tuple[str, dict] | None:
+    """Verifica se 100% dos achados do scanner vêm inalterados de HEAD (nunca aprova regressões).
+
+    Devolve ``(nota, waiver_evidence)``: a evidência é o que ``rs_verify._exit_ok``
+    exige para aceitar o ``exit 3`` da dispensa (um booleano não é prova).
+    """
     if not has_head or gate_name not in _STAGED_DEBT_SCANNERS:
         return None
     staged_rc, staged_records = _parse_scanner_findings(
@@ -911,10 +987,43 @@ def _evaluate_historical_debt(
     )
     if any(cnt > hd_exact[key] for key, cnt in st_exact.items()):
         return None
-    return (
+
+    head_res = subprocess.run(
+        ["git", "-c", "core.fsmonitor=false", "rev-parse", "--verify", "HEAD"],
+        cwd=str(repo_root), capture_output=True, text=True, env=git_env,
+    )
+    head_sha = head_res.stdout.strip() if head_res.returncode == 0 else ""
+    if not head_sha:
+        return None
+
+    note = (
         f"[HISTORICAL-DEBT] {len(staged_records)} achado(s) pré-existente(s) inalterado(s) "
         "em arquivo(s) modificado(s); 0 novos achados, duplicações ou agravamentos."
     )
+
+    def _serial(records) -> list[dict]:
+        return [
+            {"path": rel, "rule": rule, "line": ln, "text": txt, "detail": det}
+            for rel, rule, ln, txt, det in sorted(records, key=repr)
+        ]
+
+    from henke.rs_verify import _canonical_sha256
+
+    findings = _serial(mapped_staged)
+    baseline = {"head": head_sha, "records": _serial(head_records)}
+    evidence = {
+        "gate": gate_name,
+        "staged_rc": staged_rc,
+        "findings": findings,
+        "findings_count": len(findings),
+        "findings_sha256": _canonical_sha256(findings),
+        "baseline": baseline,
+        "baseline_sha256": _canonical_sha256(baseline),
+        "waiver_proof": note,
+        "waiver_proof_sha256": hashlib.sha256(note.encode("utf-8")).hexdigest(),
+        "head": head_sha,
+    }
+    return note, evidence
 
 
 def _capture_staged_index(repo_root: Path, snapshot: Path) -> tuple[Path, bool, bytes | None]:
@@ -1498,14 +1607,19 @@ def _cmd_check(
             for idx, (name, script_path, gate_args) in enumerate(script_gates):
                 item = cached_results[idx]
                 if staged and item["exit_code"] == 1 and name in _STAGED_DEBT_SCANNERS:
-                    debt_note = _evaluate_historical_debt(
+                    debt = _evaluate_historical_debt(
                         repo_root, name, script_path, scan_target_root, gate_args,
                         staged_statuses, has_head, Path(staged_temp_ctx.name),
                         staged_index_env, staged_git_env, float(gate_timeout),
                     )
-                    if debt_note is not None:
+                    if debt is not None:
+                        from henke.rs_verify import _exit_ok
+                        debt_note, debt_evidence = debt
                         item["exit_code"] = 3
-                        item["passed"] = True
+                        item["waiver_evidence"] = debt_evidence
+                        # §2.5: exit 3 só é verde por n/a-capable OU evidência
+                        # de dispensa — a decisão é ÚNICA, em `_exit_ok`.
+                        item["passed"] = _exit_ok(name, item, repo_root=repo_root)
                         item["historical_debt_waived"] = True
                         item["output"] = debt_note + ("\n" + item["output"] if item["output"] else "")
                 results.append(item)

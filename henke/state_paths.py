@@ -71,6 +71,21 @@ def cache_root(repo_root: Path) -> Path:
     base = secret_dir(repo_root).parent  # <profile>/henke/
     return resolve_filesystem_path(base / "cache" / digest)
 
+
+def custody_dir(repo_root: Path | str | None = None) -> Path:
+    """Localização canônica da custódia local do repo auditado.
+
+    Fonte única do LUGAR da custódia: delega para ``rs_io._config_dir``, que
+    aplica a precedência (HENKE_CONFIG_DIR > HENKE_SECRET_DIR.parent > perfil
+    do SO) e RECUSA custódia dentro do repositório auditado. ``repo_root`` é o
+    repo AUDITADO, nunca o CWD. Import tardio: ``state_paths`` é a base de
+    caminhos e não deve puxar a camada de I/O de run no import.
+    """
+    from henke.rs_io import _config_dir
+
+    return _config_dir(repo_root)
+
+
 # Banca-Adversarial 2: helper único de env para TODOS os subprocessos.
 # Combina a escova de loader-hooks do process_runner com o filtro de PATH
 # do run_state._git_env_for — um `git`/shim plantado no repo (ou PATH com

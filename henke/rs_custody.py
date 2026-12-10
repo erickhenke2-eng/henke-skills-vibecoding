@@ -20,7 +20,7 @@ from henke.rs_io import (
     _safe_run_id,
     atomic_write_bytes,
 )
-from henke.state_paths import secret_dir, state_dir
+from henke.state_paths import custody_dir, secret_dir, state_dir
 from henke.winpath import resolve_filesystem_path
 
 _EVIDENCE_MAX_BYTES = 64 * 1024 * 1024
@@ -33,7 +33,25 @@ _ANCHORED_FIELDS = (
     "flow",
 )
 
+# C-01 §3.3: campos de VEREDITO — ancorados em sidecar PRÓPRIO, evolutivo e
+# reescrito atomicamente. Deliberadamente SEPARADO de `_ANCHORED_FIELDS`
+# (snapshot de nascimento): outcome/human_approval/gates mudam ao longo da
+# run, e `gates` continua mutável na run — quem congela é o sidecar.
+_VERDICT_ANCHORED_FIELDS = ("outcome", "human_approval", "gates", "run_id")
+
 _APPROVAL_VOCAB = frozenset({"pending", "approved", "not_required"})
+
+# C-13: mensagem ÚNICA de divergência de custódia entre sessões.
+_CUSTODY_MISMATCH_TEMPLATE = (
+    "CUSTODY-LOCATION-MISMATCH: custódia desta run está em {recorded}, "
+    "sessão atual usa {current}. Não é evidência de adulteração. "
+    "Verifique HENKE_CONFIG_DIR/APPDATA."
+)
+_CUSTODY_MARKER_NAME = "custody.marker"
+
+# Campos de custódia ancorados no sidecar de NASCIMENTO: removê-los da run
+# para escapar do sidecar de veredito é adulteração, não migração.
+_CUSTODY_ANCHORED_FIELDS = ("custody_location", "custody_identity")
 
 
 def human_approval_of(run_data: dict) -> str:
@@ -48,19 +66,114 @@ def human_approval_of(run_data: dict) -> str:
     return "not_required"
 
 
+# C-02 §2.7: níveis de revisão. `goldfish_certified` CONTINUA VÁLIDO na
+# leitura — runs RC2 não quebram. O que muda é a ROTULAGEM: revisão
+# registrada ≠ revisão aprovada ≠ independência com evidência externa.
+_REVIEW_LEVELS = frozenset({"none", "recorded", "approved", "external-evidence"})
+
+
+def review_level_of(run_data: dict) -> str:
+    """Nível de revisão derivado — compatível com `goldfish_certified` legado."""
+    if not isinstance(run_data, dict):
+        return "none"
+    rl = run_data.get("review_level")
+    if isinstance(rl, str) and rl in _REVIEW_LEVELS:
+        return rl
+    rs = run_data.get("review_status")
+    if isinstance(rs, str):
+        if rs == "goldfish_certified":
+            return "recorded"
+        if rs in ("goldfish_unavailable", "not_required", "pending", "approved"):
+            return "none"
+    return "none"
+
+
+def review_approved_of(run_data: dict) -> bool:
+    """Eixo 5 — aprovação da revisão (campo PRÓPRIO, distinto do registro)."""
+    if not isinstance(run_data, dict):
+        return False
+    return run_data.get("review_approved") is True
+
+
+def _approval_purpose(data: dict) -> str:
+    """RÓTULO honesto do que foi aprovado (derivado da run; NÃO é prova)."""
+    bits: list[str] = []
+    mode = str((data or {}).get("mode") or "").strip()
+    if mode:
+        bits.append(mode)
+    archetype = str((data or {}).get("archetype") or "").strip()
+    if archetype:
+        bits.append(archetype)
+    spec = str((data or {}).get("spec_path") or "").strip()
+    if spec:
+        bits.append(spec)
+    driver = str((data or {}).get("driver") or "").strip()
+    if driver:
+        bits.append(f"driver={driver}")
+    prompt = str((data or {}).get("prompt") or "").strip()
+    if prompt:
+        bits.append(f"prompt={prompt[:120]}")
+    return " | ".join(bits) or "aprovação manual de run"
+
+
 def _binding_token(binding: dict) -> str:
-    canon = json.dumps(
-        {
-            "head": binding.get("head"),
-            "scope_sha256": binding.get("scope_sha256"),
-            "driver": binding.get("driver"),
-            "run_id": binding.get("run_id"),
-            "repo": binding.get("repo"),
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-    )
+    """Endereço local do token de aprovação.
+
+    Bindings LEGADOS (sem `approved_by`/`purpose`) mantêm o endereço
+    histórico de 5 campos — é o que permite verificar runs RC2 já aprovadas
+    cujo token local já existe. Bindings NOVOS endereçam o token pelo
+    binding COMPLETO (`approved_by`/`purpose`/`spec_sha256`): a prova local
+    não é transferível entre identidades.
+    """
+    payload = {
+        "head": binding.get("head"),
+        "scope_sha256": binding.get("scope_sha256"),
+        "driver": binding.get("driver"),
+        "run_id": binding.get("run_id"),
+        "repo": binding.get("repo"),
+    }
+    if binding.get("approved_by") or binding.get("purpose"):
+        payload["approved_by"] = binding.get("approved_by")
+        payload["purpose"] = binding.get("purpose")
+        payload["spec_sha256"] = binding.get("spec_sha256")
+    canon = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canon.encode("utf-8")).hexdigest()
+
+
+# Campos canônicos do binding tal como são gravados/comparados no token
+# local. LEGADO = 5 campos (runs RC2 já aprovadas). ESTENDIDO = + identidade
+# (`approved_by`), rótulo (`purpose`) e digest da spec.
+_APPROVAL_BINDING_LEGACY_FIELDS = (
+    "head", "scope_sha256", "driver", "run_id", "repo",
+)
+_APPROVAL_BINDING_EXTENDED_FIELDS = _APPROVAL_BINDING_LEGACY_FIELDS + (
+    "spec_sha256", "approved_by", "purpose",
+)
+
+
+def _binding_is_extended(binding: dict) -> bool:
+    """Binding NOVO (com identidade/rótulo) ou LEGADO (5 campos)?"""
+    if not isinstance(binding, dict):
+        return False
+    return bool(
+        str(binding.get("approved_by") or "").strip()
+        or str(binding.get("purpose") or "").strip()
+    )
+
+
+def _binding_fields(binding: dict) -> dict:
+    """Projeção canônica do binding — a MESMA na escrita e na leitura.
+
+    Escrita e verificação precisam concordar EXATAMENTE no conjunto de chaves:
+    um `spec_sha256` ausente no token mas presente no `want` (ou vice-versa)
+    seria divergência estrutural, não divergência de conteúdo.
+    """
+    fields = (
+        _APPROVAL_BINDING_EXTENDED_FIELDS
+        if _binding_is_extended(binding)
+        else _APPROVAL_BINDING_LEGACY_FIELDS
+    )
+    return {k: binding.get(k) for k in fields}
 
 
 def manual_scope_sha256(
@@ -232,19 +345,14 @@ def read_spec_digest_and_scope(
 def write_approval_token(binding: dict, approver: str, run_path: Path) -> Path | None:
     """Grava o comprovante LOCAL de que um humano aprovou este binding nesta máquina."""
     try:
-        d = _config_dir() / "approvals"
+        d = _config_dir(binding.get("repo")) / "approvals"
         d.mkdir(parents=True, exist_ok=True)
         token = _binding_token(binding)
         p = d / f"{token}.json"
+        stored_binding = _binding_fields(binding)
         with _file_lock(p):
             _atomic_write_json(p, {
-                "binding": {
-                    "head": binding.get("head"),
-                    "scope_sha256": binding.get("scope_sha256"),
-                    "driver": binding.get("driver"),
-                    "run_id": binding.get("run_id"),
-                    "repo": binding.get("repo"),
-                },
+                "binding": stored_binding,
                 "approved_by": approver,
                 "approved_at": _now_iso(),
                 "run_file": str(resolve_filesystem_path(run_path)),
@@ -378,13 +486,173 @@ def _same_repo_path(stored_repo: object, repo_r: Path) -> bool:
         return False
 
 
+# ---------------------------------------------------------------------------
+# C-13 — custódia: IDENTIDADE entre sessões (não é confineamento)
+# ---------------------------------------------------------------------------
+
+def custody_identity(
+    repo_root: Path | str,
+    state_root: Path | str | None = None,
+) -> str:
+    """SHA-256 canônico do par `(repo, state_dir)` — identidade de custódia."""
+    repo_r = resolve_filesystem_path(repo_root)
+    sd_r = _canonical_state_dir_for(repo_r, state_root)
+    payload = json.dumps(
+        [
+            os.path.normcase(str(repo_r)),
+            os.path.normcase(str(sd_r)) if sd_r is not None else None,
+        ],
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def custody_location(repo_root: Path | str | None = None) -> str:
+    """Caminho canônico do diretório de custódia local (`custody_dir`)."""
+    return str(custody_dir(repo_root))
+
+
+def _custody_dir_marker_path(repo_root: Path | str) -> Path:
+    """Marcador de custódia no PRÓPRIO diretório de custódia (chave por caminho)."""
+    repo_r = resolve_filesystem_path(repo_root)
+    return _config_dir(repo_r) / "custody" / f"{_legacy_repo_key(repo_r)}.json"
+
+
+def _custody_marker_payload(
+    repo_root: Path | str,
+    state_root: Path | str | None = None,
+) -> dict:
+    repo_r = resolve_filesystem_path(repo_root)
+    sd_r = _canonical_state_dir_for(repo_r, state_root)
+    return {
+        "repo": str(repo_r),
+        "repo_identity": repo_identity(repo_r),
+        "state_dir": os.path.normcase(str(sd_r)) if sd_r is not None else None,
+        "custody_location": custody_location(repo_r),
+        "custody_identity": custody_identity(repo_r, sd_r),
+        "updated_at": _now_iso(),
+    }
+
+
+def _custody_state_marker_path(state_root: Path | str) -> Path:
+    """Marcador do eixo state_dir — DENTRO de `<state_dir>/runs/`.
+
+    `.henke/runs/` já é ignorado pelo `.gitignore` e já é estado mutável
+    declarado em `auto_audit._HENKE_MUTABLE`. Gravar o marcador no topo do
+    state_dir (`<state_dir>/custody.json`) o tornaria um untracked dentro do
+    repo auditado — quebrando `git status` limpo e o rework audit.
+
+    O sufixo NÃO é `.json`: todo enumerador de runs (`cli_runs`,
+    `cli_check`, `report_generator`, testes) faz `runs/*.json` e contaria o
+    marcador como se fosse uma run. `custody.marker` é invisível a eles.
+    """
+    return Path(state_root) / "runs" / _CUSTODY_MARKER_NAME
+
+
+def write_custody_marker(
+    repo_root: Path | str,
+    state_root: Path | str | None = None,
+) -> Path | None:
+    """Grava o PONTEIRO de custódia nos DOIS eixos (state_dir e config_dir).
+
+    Não é âncora de evidência: é um ponteiro que permite dizer "a custódia
+    desta run está em X, a sessão atual usa Y" em vez de acusar adulteração.
+    Nunca é lido como prova de verde.
+    """
+    repo_r = resolve_filesystem_path(repo_root)
+    sd_r = _canonical_state_dir_for(repo_r, state_root)
+    if sd_r is None:
+        return None
+    if os.environ.get("HENKE_MODE", "").strip().upper() == "ANALISAR":
+        if sd_r == repo_r or repo_r in sd_r.parents:
+            return None
+    payload = _custody_marker_payload(repo_r, sd_r)
+    written: Path | None = None
+    try:
+        p = _custody_state_marker_path(sd_r)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with _file_lock(p):
+            _atomic_write_json(p, payload)
+        written = p
+    except (OSError, ValueError):
+        written = None
+    try:
+        p2 = _custody_dir_marker_path(repo_r)
+        p2.parent.mkdir(parents=True, exist_ok=True)
+        with _file_lock(p2):
+            _atomic_write_json(p2, payload)
+        if written is None:
+            written = p2
+    except (OSError, ValueError):
+        pass
+    return written
+
+
+def read_custody_marker(state_root: Path | str | None) -> dict | None:
+    """Lê o ponteiro de custódia gravado no `state_dir` (None se ausente)."""
+    if state_root is None:
+        return None
+    try:
+        p = _custody_state_marker_path(state_root)
+        if not p.is_file():
+            return None
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def custody_divergence(
+    repo_root: Path | str,
+    state_root: Path | str | None = None,
+) -> str | None:
+    """Mensagem `CUSTODY-LOCATION-MISMATCH` quando a sessão usa outra custódia.
+
+    Devolve `None` quando não há divergência (ou quando nada é conhecido).
+    Nunca recria âncora, nunca procura alternativa para obter verde.
+    """
+    repo_r = resolve_filesystem_path(repo_root)
+    sd_r = _canonical_state_dir_for(repo_r, state_root)
+    try:
+        current_location = str(_config_dir(repo_r))
+    except (OSError, ValueError):
+        current_location = None
+
+    marker = read_custody_marker(sd_r) if sd_r is not None else None
+    recorded_location = marker.get("custody_location") if isinstance(marker, dict) else None
+    recorded_state = marker.get("state_dir") if isinstance(marker, dict) else None
+    if not recorded_location and not recorded_state:
+        try:
+            alt_p = _custody_dir_marker_path(repo_r)
+            if alt_p.is_file():
+                alt = json.loads(alt_p.read_text(encoding="utf-8"))
+                if isinstance(alt, dict):
+                    recorded_location = alt.get("custody_location")
+                    recorded_state = alt.get("state_dir") or recorded_state
+        except (OSError, ValueError):
+            pass
+    if isinstance(recorded_location, str) and recorded_location.strip() and current_location:
+        if os.path.normcase(recorded_location) != os.path.normcase(current_location):
+            return _CUSTODY_MISMATCH_TEMPLATE.format(
+                recorded=recorded_location, current=current_location,
+            )
+    if isinstance(recorded_state, str) and recorded_state.strip() and sd_r is not None:
+        current_state = os.path.normcase(str(sd_r))
+        if os.path.normcase(recorded_state) != current_state:
+            return _CUSTODY_MISMATCH_TEMPLATE.format(
+                recorded=recorded_state, current=current_state,
+            )
+    return None
+
+
 def _exec_tip_path(repo_root: Path | str, state_root: Path | None = None) -> Path:
     """Âncora LOCAL da ponta do exec_log chaveada por `(repo_anchor_key, state_dir)`."""
-    return _config_dir() / "exec-tips" / f"{_composite_sidecar_key(repo_root, state_root)}.json"
+    return _config_dir(repo_root) / "exec-tips" / f"{_composite_sidecar_key(repo_root, state_root)}.json"
 
 
 def _exec_tip_path_legacy(repo_root: Path | str) -> Path:
-    return _config_dir() / "exec-tips" / f"{_legacy_repo_key(repo_root)}.json"
+    return _config_dir(repo_root) / "exec-tips" / f"{_legacy_repo_key(repo_root)}.json"
 
 
 def record_exec_tip(
@@ -454,10 +722,10 @@ def _load_exec_tip_record(
                 return None
         if _uses_default_state_dir(repo_r, sd_r):
             legacy_candidates = [
-                _config_dir() / "exec-tips" / f"{k}.json"
+                _config_dir(repo_r) / "exec-tips" / f"{k}.json"
                 for k in _legacy_repo_key_variants(repo_r)
             ] + [
-                _config_dir() / "exec-tips" / f"{_repo_anchor_key(repo_r)}.json",
+                _config_dir(repo_r) / "exec-tips" / f"{_repo_anchor_key(repo_r)}.json",
             ]
             for cand in legacy_candidates:
                 if not cand.is_file():
@@ -496,10 +764,25 @@ def is_exec_tip_unanchored(
     return bool(isinstance(rec, dict) and rec.get("unanchored_origin") is True)
 
 
-def verify_approval_token(run_data: dict, repo_root: Path | str | None = None) -> tuple[bool, str]:
+def _approval_proof(
+    run_data: dict,
+    repo_root: Path | str | None = None,
+) -> tuple[bool, str, str]:
+    """Verifica o token local de aprovação.
+
+    Devolve `(ok, motivo, tipo_de_prova)` onde `tipo_de_prova` ∈
+    `{"none", "legacy-with-token-proof", "bound"}`.
+
+    C-01 §3.4: `want` = {head, scope_sha256, driver, run_id, repo, spec_sha256,
+    approved_by, purpose}. Bindings LEGADOS (sem `approved_by`/`purpose`) só
+    são aceitos quando o token LOCAL registra um `approved_by` não-vazio —
+    prova local de que um humano aprovou, ainda que o binding antigo não
+    carregue a identidade. Sem identidade em binding NEM em token: recusa
+    (`APPROVAL-BINDING-...`), nunca verde silencioso.
+    """
     binding = run_data.get("approval_binding")
     if not isinstance(binding, dict):
-        return True, ""
+        return True, "", "none"
     if repo_root is not None:
         _b_repo = binding.get("repo")
         try:
@@ -510,27 +793,32 @@ def verify_approval_token(run_data: dict, repo_root: Path | str | None = None) -
             return False, (
                 "APPROVAL-BINDING-REPO-MISMATCH: binding pertence a outro "
                 "repositório — aprovação não é transferível"
-            )
+            ), "none"
     _carrier = _safe_run_id(str(run_data.get("run_id") or ""))
     if binding.get("run_id") != _carrier or not _carrier:
         return False, (
             "APPROVAL-BINDING-RUN-MISMATCH: binding pertence a outra run — "
             "aprovação não é transferível"
-        )
+        ), "none"
     token = _binding_token(binding)
-    p = _config_dir() / "approvals" / f"{token}.json"
+    try:
+        cfg_d = _config_dir(binding.get("repo") or repo_root)
+    except (OSError, ValueError) as exc:
+        return False, f"APPROVAL-TOKEN-MISSING: custódia local indisponível ({exc})", "none"
+    p = cfg_d / "approvals" / f"{token}.json"
     with _file_lock(p):
         if not p.is_file():
             return False, (
                 "APPROVAL-TOKEN-MISSING: nenhuma aprovação local para este binding — "
                 "a run pode ter sido plantada/forjada; rode `henke approve` nesta máquina"
-            )
+            ), "none"
         try:
             _raw = json.loads(p.read_text(encoding="utf-8"))
             stored = _raw.get("binding") if isinstance(_raw, dict) else None
             stored = stored if isinstance(stored, dict) else {}
         except (OSError, ValueError):
-            return False, "APPROVAL-TOKEN-CORRUPT: token local ilegível"
+            return False, "APPROVAL-TOKEN-CORRUPT: token local ilegível", "none"
+        token_approver = _raw.get("approved_by") if isinstance(_raw, dict) else None
     want = {
         "head": binding.get("head"),
         "scope_sha256": binding.get("scope_sha256"),
@@ -538,9 +826,49 @@ def verify_approval_token(run_data: dict, repo_root: Path | str | None = None) -
         "run_id": binding.get("run_id"),
         "repo": binding.get("repo"),
     }
-    if stored != want:
-        return False, "APPROVAL-TOKEN-MISMATCH: token local pertence a outro binding"
-    return True, ""
+    has_identity = bool(str(binding.get("approved_by") or "").strip())
+    has_purpose = bool(str(binding.get("purpose") or "").strip())
+    if not has_identity and not has_purpose:
+        # Binding legado: aceito SÓ com prova local de aprovador.
+        if stored != want:
+            return False, "APPROVAL-TOKEN-MISMATCH: token local pertence a outro binding", "none"
+        if not (isinstance(token_approver, str) and token_approver.strip()):
+            return False, (
+                "APPROVAL-BINDING-IDENTITY-MISSING: binding legado sem 'approved_by' "
+                "e token local sem aprovador registrado — aprovação sem identidade "
+                "verificável; reemita a aprovação nesta máquina"
+            ), "none"
+        return True, "", "legacy-with-token-proof"
+    want_full = _binding_fields(binding)
+    if stored != want_full:
+        return False, "APPROVAL-TOKEN-MISMATCH: token local pertence a outro binding", "none"
+    if not has_identity:
+        return False, (
+            "APPROVAL-BINDING-IDENTITY-MISSING: binding sem 'approved_by' não-vazio — "
+            "aprovação sem identidade verificável"
+        ), "none"
+    if not has_purpose:
+        return False, (
+            "APPROVAL-BINDING-PURPOSE-MISSING: binding sem 'purpose' — o rótulo do "
+            "que foi aprovado é obrigatório no binding novo"
+        ), "none"
+    if not (isinstance(token_approver, str) and token_approver.strip()):
+        return False, (
+            "APPROVAL-BINDING-IDENTITY-MISSING: token local sem 'approved_by' — "
+            "aprovação sem identidade verificável"
+        ), "none"
+    if token_approver.strip() != str(binding.get("approved_by")).strip():
+        return False, (
+            "APPROVAL-BINDING-IDENTITY-MISMATCH: 'approved_by' do token local "
+            "diverge do binding da run"
+        ), "none"
+    return True, "", "bound"
+
+
+def verify_approval_token(run_data: dict, repo_root: Path | str | None = None) -> tuple[bool, str]:
+    """Verifica o comprovante LOCAL de aprovação (binding + token na máquina)."""
+    ok, msg, _kind = _approval_proof(run_data, repo_root=repo_root)
+    return ok, msg
 
 
 def _evidence_manifest_path(
@@ -568,7 +896,7 @@ def _evidence_manifest_path(
     elif repo_root is not None:
         tag = _composite_sidecar_key(repo_root)[:16]
         safe = f"{tag}-{safe}"
-    return _config_dir() / "evidence-manifest" / f"{safe}.json"
+    return _config_dir(repo_root) / "evidence-manifest" / f"{safe}.json"
 
 
 def _legacy_evidence_manifest_candidates(run_id: str, run_path: Path) -> list[Path]:
@@ -578,7 +906,7 @@ def _legacy_evidence_manifest_candidates(run_id: str, run_path: Path) -> list[Pa
     if rp.parent.name == "runs" and len(rp.parents) >= 3 and rp.parent.parent.name == ".henke":
         repo = rp.parents[2]
         for k in _legacy_repo_key_variants(repo):
-            p = _config_dir() / "evidence-manifest" / f"{k[:12]}-{safe}.json"
+            p = _config_dir(repo) / "evidence-manifest" / f"{k[:12]}-{safe}.json"
             if p not in out:
                 out.append(p)
     return out
@@ -711,7 +1039,7 @@ def _find_anchor_sidecar_path(
     state_root: Path | str | None = None,
 ) -> Path:
     safe = _safe_run_id(run_id) or "run"
-    anchors_d = _config_dir() / "anchors"
+    anchors_d = _config_dir(repo_root) / "anchors"
     cands = _anchor_filename_candidates(safe, repo_root, state_root)
     for n in cands:
         cand = anchors_d / n
@@ -735,7 +1063,7 @@ def write_anchor_sidecar(
     if not safe:
         return None
     try:
-        d = _config_dir() / "anchors"
+        d = _config_dir(repo_root) / "anchors"
         d.mkdir(parents=True, exist_ok=True)
         repo_r = resolve_filesystem_path(repo_root) if repo_root is not None else None
         sd_r = _canonical_state_dir_for(repo_r, state_root)
@@ -758,9 +1086,13 @@ def write_anchor_sidecar(
         if eff_binding_sha is not None:
             payload["binding_scope_sha256"] = eff_binding_sha
         if isinstance(fields, dict):
-            payload["fields"] = {
+            anchored = {
                 k: fields.get(k) for k in _ANCHORED_FIELDS if k in fields
             }
+            for k in _CUSTODY_ANCHORED_FIELDS:
+                if k in fields:
+                    anchored[k] = fields.get(k)
+            payload["fields"] = anchored
         with _file_lock(p):
             _atomic_write_json(p, payload)
         return p
@@ -778,7 +1110,7 @@ def amend_anchor_fields(
     safe = _safe_run_id(run_id)
     if not safe or not isinstance(patch, dict):
         return False
-    anchors_d = _config_dir() / "anchors"
+    anchors_d = _config_dir(repo_root) / "anchors"
     cands = _anchor_filename_candidates(safe, repo_root, state_root)
     primary = anchors_d / cands[0]
     with _file_lock(primary):
@@ -815,7 +1147,7 @@ def amend_anchor_binding_scope(
     safe = _safe_run_id(run_id)
     if not safe or not isinstance(scope_sha256, str) or not scope_sha256:
         return False
-    anchors_d = _config_dir() / "anchors"
+    anchors_d = _config_dir(repo_root) / "anchors"
     cands = _anchor_filename_candidates(safe, repo_root, state_root)
     primary = anchors_d / cands[0]
     with _file_lock(primary):
@@ -851,7 +1183,7 @@ def load_anchor_sidecar(
     safe = _safe_run_id(run_id)
     if not safe:
         return None
-    anchors_d = _config_dir() / "anchors"
+    anchors_d = _config_dir(repo_root) / "anchors"
     repo_r = resolve_filesystem_path(repo_root) if repo_root is not None else None
     sd_r = _canonical_state_dir_for(repo_r, state_root)
     cands = _anchor_filename_candidates(safe, repo_r, sd_r)
@@ -908,6 +1240,123 @@ def load_anchor_sidecar(
     return data
 
 
+# ---------------------------------------------------------------------------
+# C-01 — sidecar de VEREDITO (separado, evolutivo, reescrito atomicamente)
+# ---------------------------------------------------------------------------
+
+def _verdict_sidecar_candidates(
+    run_id: str,
+    repo_root: Path | str | None = None,
+    state_root: Path | str | None = None,
+) -> list[Path]:
+    safe = _safe_run_id(run_id) or "run"
+    try:
+        d = _config_dir(repo_root) / "verdicts"
+    except (OSError, ValueError):
+        return []
+    names: list[str] = []
+    if repo_root is not None:
+        try:
+            names.append(f"{_composite_sidecar_key(repo_root, state_root)[:16]}-{safe}.json")
+        except (OSError, ValueError):
+            pass
+    names.append(f"{safe}.json")
+    out: list[Path] = []
+    for n in names:
+        p = d / n
+        if p not in out:
+            out.append(p)
+    return out
+
+
+def _verdict_sidecar_path(
+    run_id: str,
+    repo_root: Path | str | None = None,
+    state_root: Path | str | None = None,
+) -> Path | None:
+    cands = _verdict_sidecar_candidates(run_id, repo_root, state_root)
+    return cands[0] if cands else None
+
+
+def write_verdict_sidecar(
+    run_data: dict,
+    run_path: Path | None = None,
+    repo_root: Path | str | None = None,
+    state_root: Path | str | None = None,
+) -> Path | None:
+    """Sidecar local de VEREDITO — âncora de `outcome`/`human_approval`/`gates`.
+
+    É SEPARADO do sidecar de nascimento (`fields`): o veredito evolui durante
+    a run e é reescrito atomicamente a cada transição sancionada. `gates`
+    continua mutável na run — quem congela o snapshot é este arquivo.
+    """
+    if not isinstance(run_data, dict):
+        return None
+    run_id = str(run_data.get("run_id") or (run_path.stem if run_path else ""))
+    safe = _safe_run_id(run_id)
+    if not safe:
+        return None
+    p = _verdict_sidecar_path(safe, repo_root, state_root)
+    if p is None:
+        return None
+    gates = run_data.get("gates")
+    payload = {
+        "run_id": safe,
+        "outcome": run_data.get("outcome"),
+        "human_approval": human_approval_of(run_data),
+        "gates": gates if isinstance(gates, dict) else {},
+        "fields": list(_VERDICT_ANCHORED_FIELDS),
+        "updated_at": _now_iso(),
+    }
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with _file_lock(p):
+            _atomic_write_json(p, payload)
+        return p
+    except (OSError, ValueError):
+        return None
+
+
+def load_verdict_sidecar(
+    run_id: str,
+    repo_root: Path | str | None = None,
+    state_root: Path | str | None = None,
+) -> dict | None:
+    """Lê o sidecar local de veredito (None se ausente/inválido)."""
+    safe = _safe_run_id(run_id)
+    if not safe:
+        return None
+    for cand in _verdict_sidecar_candidates(safe, repo_root, state_root):
+        if not cand.is_file():
+            continue
+        try:
+            data = json.loads(cand.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get("run_id") == safe:
+            return data
+    return None
+
+
+def verdict_sidecar_divergence(run_data: dict, sidecar: dict | None) -> list[str]:
+    """Campos de veredito que divergem do sidecar local (adulteração mid-run)."""
+    if not isinstance(sidecar, dict):
+        return []
+    out: list[str] = []
+    if sidecar.get("outcome") != run_data.get("outcome"):
+        out.append("outcome")
+    if sidecar.get("human_approval") != human_approval_of(run_data):
+        out.append("human_approval")
+    sc_gates = sidecar.get("gates")
+    run_gates = run_data.get("gates")
+    if not isinstance(sc_gates, dict) or not isinstance(run_gates, dict):
+        if sc_gates != run_gates:
+            out.append("gates")
+    elif sc_gates != run_gates:
+        out.append("gates")
+    return out
+
+
 # --- Custódia HMAC independente de transição exec_log v2 -> v3 ---
 
 _V2_SEAL_SCHEMA = "henke.ledger_v2_seal.v1"
@@ -916,7 +1365,7 @@ _V2_SEAL_SCHEMA = "henke.ledger_v2_seal.v1"
 def _v2_seal_path(repo_root: Path | str, state_root: Path | str | None = None) -> Path:
     repo_r = resolve_filesystem_path(repo_root)
     sd_r = _canonical_state_dir_for(repo_r, state_root)
-    return _config_dir() / "ledger-v2-seals" / f"{_composite_sidecar_key(repo_r, sd_r)}.json"
+    return _config_dir(repo_r) / "ledger-v2-seals" / f"{_composite_sidecar_key(repo_r, sd_r)}.json"
 
 
 def _v2_seal_key_path(repo_root: Path | str, state_root: Path | str | None = None) -> Path:

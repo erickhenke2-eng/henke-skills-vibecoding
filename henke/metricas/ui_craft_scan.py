@@ -35,6 +35,14 @@ import re
 import subprocess
 import sys
 
+# Ponte §5: `is_reparse_entry` é canônico em `henke/winpath.py`. O scanner roda
+# como script a partir de `henke/metricas/`, onde `henke` não é importável sem
+# o bootstrap — o mesmo padrão que `hazard_scan.py` já usa.
+_SUITE_ROOT = Path(__file__).resolve().parents[2]
+if str(_SUITE_ROOT) not in sys.path:
+    sys.path.insert(0, str(_SUITE_ROOT))
+from henke.winpath import is_reparse_entry  # noqa: E402
+
 for _s in (sys.stdout, sys.stderr, sys.stdin):
     if hasattr(_s, "reconfigure"):
         try:
@@ -125,14 +133,13 @@ _COMMENT_SPAN = tuple[int, int, int, int, str]
 
 
 def _is_reparse_dir(p: Path) -> bool:
-    """Junction/symlink/reparse: em dúvida não desce (mesma política dos demais scanners)."""
-    try:
-        if p.is_symlink():
-            return True
-        st = p.lstat()
-    except OSError:
-        return True
-    return bool(getattr(st, "st_file_attributes", 0) & 0x400)
+    """Junction/symlink/reparse — delega ao canônico ``winpath.is_reparse_entry``.
+
+    Fail-closed: ``OSError``/``AttributeError`` -> True (presença presumida).
+    Só ``FileNotFoundError`` prova ausência, e aqui ele não ocorre — o nome
+    veio de ``os.walk``.
+    """
+    return is_reparse_entry(p)
 
 
 def _comment_spans(content: str) -> list[_COMMENT_SPAN]:

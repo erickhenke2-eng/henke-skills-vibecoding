@@ -3,25 +3,144 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import stat
 
 from henke.rs_custody import (
     _ANCHORED_FIELDS,
     _EVIDENCE_MAX_BYTES,
+    _VERDICT_ANCHORED_FIELDS,
     _load_evidence_manifest,
     _same_repo_path,
     confine_repo_path,
+    custody_divergence,
+    custody_location,
     human_approval_of,
     load_anchor_sidecar,
+    load_verdict_sidecar,
     manual_scope_sha256,
     read_spec_digest_and_scope,
+    review_approved_of,
+    review_level_of,
+    verdict_sidecar_divergence,
     verify_approval_token,
 )
 from henke.rs_io import _repo_root_for_run, _safe_run_id
 from henke.winpath import is_reparse_path, resolve_filesystem_path
 
 _NA_CAPABLE_GATES = frozenset({"a11y_scan", "mutant_hunt", "ui_craft_scan"})
+
+# C-12 §2.8: portões cujo "exit 3" pode ser dispensa COM EVIDÊNCIA de dívida
+# histórica. Espelha `cli_check._STAGED_DEBT_SCANNERS` (mesma lista, cópia
+# local — `cli_check.py` está fora do escopo de escrita desta spec).
+# `hazard_scan` NÃO entra em `_NA_CAPABLE_GATES`: aceitá-lo em qualquer
+# circumstances converteria lacuna de cobertura em dispensa.
+_STAGED_DEBT_SCANNERS = frozenset({
+    "hazard_scan", "assertless_scan", "a11y_scan", "ui_craft_scan",
+})
+
+# Portões conhecidos: um "exit 3" nestes nomes exige n/a-capable OU evidência
+# de dispensa. Nomes fora do conjunto (anotações manuais) não são portões.
+_KNOWN_GATES = frozenset(_NA_CAPABLE_GATES | _STAGED_DEBT_SCANNERS)
+
+
+def _canonical_sha256(payload: object) -> str:
+    """SHA-256 canônico de um payload JSON (ordenação estável)."""
+    return hashlib.sha256(
+        json.dumps(
+            payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+
+
+def _waiver_evidence_valid(
+    gate: str,
+    info: dict,
+    repo_root: Path | str | None = None,
+) -> bool:
+    """C-12 §2.8: dispensa de dívida histórica SÓ com EVIDÊNCIA verificável.
+
+    Exige: portão autorizado, `staged_rc == 1`, `findings_count` casando com
+    `findings_sha256`, `baseline_sha256` e `findings_sha256` RECALCULÁVEIS,
+    `head` casando com `git rev-parse` e `waiver_proof` existente com hash.
+    Um booleano (`historical_debt_waived`) NÃO é evidência.
+    """
+    if gate not in _STAGED_DEBT_SCANNERS:
+        return False
+    if not isinstance(info, dict):
+        return False
+    ev = info.get("waiver_evidence")
+    if not isinstance(ev, dict):
+        return False
+    if ev.get("gate") != gate:
+        return False
+    if ev.get("staged_rc") != 1:
+        return False
+    findings = ev.get("findings")
+    if not isinstance(findings, list):
+        return False
+    findings_count = ev.get("findings_count")
+    if isinstance(findings_count, bool) or not isinstance(findings_count, int):
+        return False
+    if findings_count != len(findings):
+        return False
+    baseline = ev.get("baseline")
+    if not isinstance(baseline, dict):
+        return False
+    try:
+        if _canonical_sha256(findings) != ev.get("findings_sha256"):
+            return False
+        if _canonical_sha256(baseline) != ev.get("baseline_sha256"):
+            return False
+    except (TypeError, ValueError):
+        return False
+    proof = ev.get("waiver_proof")
+    if not isinstance(proof, str) or not proof.strip():
+        return False
+    if hashlib.sha256(proof.encode("utf-8")).hexdigest() != ev.get("waiver_proof_sha256"):
+        return False
+    head = ev.get("head")
+    if not isinstance(head, str) or not head.strip():
+        return False
+    if repo_root is not None:
+        try:
+            from henke.rs_git import _git_head
+            cur = _git_head(resolve_filesystem_path(repo_root))
+        except (ImportError, OSError, TypeError, ValueError):
+            return False
+        if not cur or os.path.normcase(str(cur)) != os.path.normcase(str(head)):
+            return False
+    return True
+
+
+def _exit_ok(
+    gate: str,
+    info: dict,
+    repo_root: Path | str | None = None,
+) -> bool:
+    """Decisão ÚNICA sobre o exit code de um portão (§2.5 — cinco estados).
+
+    | exit | leitura                                        | veredito |
+    |------|------------------------------------------------|----------|
+    | 0    | aprovado                                        | True     |
+    | 2    | cobertura incompleta — NUNCA é dispensa         | False    |
+    | 3    | n/a (portão n/a-capable) OU dispensa COM       | True     |
+    |      | evidência de dívida histórica                  |          |
+    | 1    | reprovado                                       | False    |
+    """
+    ec = info.get("exit_code") if isinstance(info, dict) else None
+    if isinstance(ec, bool) or not isinstance(ec, int):
+        return False
+    if ec == 0:
+        return True
+    if ec == 2:
+        return False
+    if ec != 3:
+        return False
+    if gate in _NA_CAPABLE_GATES:
+        return True
+    return _waiver_evidence_valid(gate, info, repo_root=repo_root)
 
 
 def derive_run_outcome(run_data: dict, repo_root: Path | None = None) -> tuple[str, list[str]]:
@@ -79,11 +198,17 @@ def derive_run_outcome(run_data: dict, repo_root: Path | None = None) -> tuple[s
         if has_triad and gate_info.get("manual") is not True:
             physical_gates[gate_name] = gate_info
             continue
-        if isinstance(ec, int) and not isinstance(ec, bool) and ec not in (0, 3):
-            manual_failures.append(
-                f"GATE-FAILED: {gate_name} (exit {ec} — atestação sem evidência física)"
-            )
-        elif not isinstance(ec, int) or isinstance(ec, bool):
+        # Ponto de decisão 1 (§2.5): atestação manual.
+        if isinstance(ec, int) and not isinstance(ec, bool):
+            if ec == 3 and gate_name not in _KNOWN_GATES:
+                # Anotação manual "não aplicável": não é portão conhecido —
+                # tolerada como antes (nenhum portão foi alegado).
+                continue
+            if not _exit_ok(gate_name, gate_info, repo_root=root_dir):
+                manual_failures.append(
+                    f"GATE-FAILED: {gate_name} (exit {ec} — atestação sem evidência física)"
+                )
+        else:
             manual_failures.append(
                 f"GATE-FAILED: {gate_name} (exit_code de tipo inválido {ec!r})"
             )
@@ -99,15 +224,32 @@ def derive_run_outcome(run_data: dict, repo_root: Path | None = None) -> tuple[s
         return "blocked", ["NO-GATES-EXECUTED: nenhum portão registrado na run"]
 
     failed_gates: list[str] = list(manual_failures)
+    blocked_gates: list[str] = []
     for gate_name, gate_info in physical_gates.items():
         if not isinstance(gate_info, dict):
             failed_gates.append(f"GATE-FAILED: {gate_name} (formato inválido)")
             continue
+        # Ponto de decisão 2 (§2.5): portão físico.
+        if _exit_ok(gate_name, gate_info, repo_root=root_dir):
+            continue
         ec = gate_info.get("exit_code")
-        if isinstance(ec, bool) or not isinstance(ec, int) or ec not in (0, 3):
-            failed_gates.append(f"GATE-FAILED: {gate_name} (exit {ec})")
+        if isinstance(ec, int) and not isinstance(ec, bool) and ec == 2:
+            blocked_gates.append(
+                f"GATE-COVERAGE-INCOMPLETE: {gate_name} (exit 2 — cobertura "
+                "incompleta; nunca é dispensa)"
+            )
+            continue
+        if isinstance(ec, int) and not isinstance(ec, bool) and ec == 3:
+            blocked_gates.append(
+                f"GATE-WAIVER-UNPROVEN: {gate_name} (exit 3 sem dispensa com "
+                "evidência e sem n/a-capable — dívida histórica não comprovada)"
+            )
+            continue
+        failed_gates.append(f"GATE-FAILED: {gate_name} (exit {ec})")
     if failed_gates:
         return "failed", failed_gates
+    if blocked_gates:
+        return "blocked", blocked_gates
 
     if run_data.get("driver") in ("echo", "stdin"):
         return "unverified", [
@@ -135,20 +277,33 @@ def derive_run_outcome(run_data: dict, repo_root: Path | None = None) -> tuple[s
             f"MANDATORY-GATE-MISSING: 'mandatory_gates' malformado ({type(mandatory_gates).__name__}) — "
             "malformação endurece, nunca relaxa"
         ]
-    if not mandatory_gates and str(run_data.get("mode", "")).strip().upper() == "EXECUTAR":
-        def _exit_of(gate: str) -> int | None:
+    _mode = str(run_data.get("mode", "")).strip().upper()
+    if not mandatory_gates and _mode == "EXECUTAR":
+        def _info_of(gate: str) -> dict | None:
             for g_name, g_info in coverage_gates.items():
                 if (g_name == gate or Path(g_name).stem == gate) and isinstance(g_info, dict):
-                    ec = g_info.get("exit_code")
-                    return ec if isinstance(ec, int) else None
+                    return g_info
             return None
 
+        # Conjunto fundamental vem da matriz canônica por modo (fonte única):
+        # MODE_GATE_KEYS nomeia chaves do registro e GATE_STEMS traduz cada uma
+        # para o nome do portão no vocabulário da run.
+        from henke.gate_registry import GATE_STEMS, MODE_GATE_KEYS
+        _mode_gate_names = {
+            GATE_STEMS[k]
+            for k in MODE_GATE_KEYS.get(_mode, ())
+            if k in GATE_STEMS
+        }
+        _core_gates = [
+            g for g in ("hazard_scan", "assertless_scan") if g in _mode_gate_names
+        ] or ["hazard_scan", "assertless_scan"]
+        # Ponto de decisão 3 (§2.5): portões fundamentais em EXECUTAR.
         missing_core = [
-            g for g in ("hazard_scan", "assertless_scan")
-            if _exit_of(g) != 0
+            g for g in _core_gates
+            if not _exit_ok(g, _info_of(g) or {}, repo_root=root_dir)
         ]
-        a11y_exit = _exit_of("a11y_scan")
-        if a11y_exit not in (0, 3):
+        a11y_info = _info_of("a11y_scan") or {}
+        if not _exit_ok("a11y_scan", a11y_info, repo_root=root_dir):
             missing_core.append("a11y_scan")
         if missing_core:
             return "blocked", [
@@ -163,7 +318,7 @@ def derive_run_outcome(run_data: dict, repo_root: Path | None = None) -> tuple[s
                 if not any(
                     (g_name == req or Path(g_name).stem == req)
                     and isinstance(g_info, dict)
-                    and g_info.get("exit_code") == 0
+                    and _exit_ok(req, g_info, repo_root=root_dir)
                     for g_name, g_info in coverage_gates.items()
                 )
             ]
@@ -176,11 +331,10 @@ def derive_run_outcome(run_data: dict, repo_root: Path | None = None) -> tuple[s
         missing_mandatory: list[str] = []
         for req in mandatory_gates:
             req_stem = Path(str(req)).stem
-            want = (0, 3) if req_stem in _NA_CAPABLE_GATES else (0,)
             found = any(
                 (g_name == req or Path(g_name).stem == req_stem)
                 and isinstance(g_info, dict)
-                and g_info.get("exit_code") in want
+                and _exit_ok(req_stem, g_info, repo_root=root_dir)
                 for g_name, g_info in coverage_gates.items()
             )
             if not found:
@@ -189,6 +343,18 @@ def derive_run_outcome(run_data: dict, repo_root: Path | None = None) -> tuple[s
                 )
         if missing_mandatory:
             return "blocked", missing_mandatory
+
+    # C-02 §2.7: risco ALTO exige revisão registrada E aprovada. Eixos
+    # independentes: registrar revisão não é aprová-la.
+    risk_level = str(run_data.get("risk_level") or "").strip().lower()
+    if risk_level == "alto":
+        _lvl = review_level_of(run_data)
+        if _lvl not in ("recorded", "approved", "external-evidence") or not review_approved_of(run_data):
+            return "blocked", [
+                "REVIEW-REQUIRED: operação de risco alto exige revisão Goldfish "
+                f"registrada E aprovada (review_level={_lvl!r}, "
+                f"review_approved={review_approved_of(run_data)})"
+            ]
 
     if run_data.get("requires_human_auth") is True and human_approval_of(run_data) != "approved":
         return "blocked", ["HUMAN-AUTH-REQUIRED: human_approval pendente de aprovação humana"]
@@ -296,16 +462,91 @@ def verify_run_file(run_path: Path) -> tuple[bool, list[str]]:
     derived, reasons = derive_run_outcome(data, repo_root=repo_root)
 
     _sc_run_id = _safe_run_id(str(data.get("run_id") or p.stem))
-    _sc_repo = custody_repo if custody_repo is not None else (p.parent.parent.parent if len(p.parents) >= 3 else None)
-    _sc = load_anchor_sidecar(_sc_run_id, repo_root=_sc_repo, state_root=state_root)
+    # O repo auditado só é inferível do caminho quando o state_dir é o
+    # padrão `<repo>/.henke`. Num state_dir EXTERNO, `p.parent.parent.parent`
+    # é um diretório qualquer — usá-lo como "repo" faria a custódia ser
+    # comparada contra o lugar errado (e estouraria o confinamento F-03).
+    if custody_repo is not None:
+        _sc_repo = custody_repo
+    elif (
+        state_root is not None
+        and state_root.name == ".henke"
+        and len(state_root.parents) >= 1
+    ):
+        _sc_repo = state_root.parent
+    else:
+        _sc_repo = None
+
+    # C-13: a custódia pode ter mudado de lugar entre as sessões. Isso NÃO é
+    # adulteração — é divergência de LOCAL, e precisa ser dita com nome.
+    try:
+        _custody_msg = custody_divergence(
+            _sc_repo or repo_root, state_root=state_root,
+        )
+    except (OSError, TypeError, ValueError) as exc:
+        _custody_msg = (
+            "CUSTODY-LOCATION-UNKNOWN: não foi possível resolver a custódia "
+            f"local desta sessão ({type(exc).__name__}: {exc})"
+        )
+
+    # C-01: sidecar de VEREDITO (separado do sidecar de nascimento). Ausente
+    # em run RC3 => veredito 'unverified' (NUNCA 'failed'). Presente =>
+    # divergência de outcome/human_approval/gates é adulteração mid-run.
+    _is_rc3_run = isinstance(data.get("custody_location"), str) and bool(
+        str(data.get("custody_location")).strip()
+    )
+    _verdict_sc = load_verdict_sidecar(
+        _sc_run_id, repo_root=_sc_repo, state_root=state_root,
+    ) if _sc_run_id else None
+    _verdict_reason: str | None = None
+    if _verdict_sc is None:
+        if _is_rc3_run:
+            _verdict_reason = (
+                "VERDICT-SIDECAR-MISSING: run sem sidecar local de veredito — "
+                "veredito 'unverified' (nunca 'failed'); a custódia local decide"
+            )
+    else:
+        _verdict_drift = verdict_sidecar_divergence(data, _verdict_sc)
+        if _verdict_drift:
+            _verdict_reason = (
+                "VERDICT-SIDECAR-TAMPERED: campo(s) de veredito divergem do "
+                "sidecar local (adulteração mid-run): "
+                + ", ".join(sorted(_verdict_drift))
+            )
+
+    try:
+        _sc = load_anchor_sidecar(
+            _sc_run_id, repo_root=_sc_repo, state_root=state_root,
+        )
+    except (OSError, TypeError, ValueError) as exc:
+        # Custódia local inacessível (ex.: config apontando para dentro do
+        # repo auditado) — fail-closed: âncora ausente, nunca verde.
+        _sc = None
+        _custody_msg = _custody_msg or (
+            "CUSTODY-LOCATION-UNKNOWN: custódia local inacessível "
+            f"({type(exc).__name__}: {exc})"
+        )
     _sc_fields = (_sc or {}).get("fields")
     if not (isinstance(_sc_fields, dict) and _sc_fields):
         if any(k in data for k in _ANCHORED_FIELDS):
-            return False, [
-                "ANCHOR-SIDECAR-MISSING: run declara campos de decisão "
-                "(mode/mandatory_gates/requires_human_auth) mas o sidecar "
-                "local de âncoras está ausente — campos não-verificáveis"
-            ]
+            try:
+                _expected_loc = custody_location(_sc_repo or repo_root)
+            except (OSError, TypeError, ValueError):
+                _expected_loc = "<desconhecido>"
+            # C-13: a divergência de custódia e a âncora ausente são DOIS
+            # fatos. Ambos são reportados — a mensagem de custódia fica
+            # intacta (não é evidência de adulteração) e a ausência da âncora
+            # continua sendo dita com nome.
+            _reasons: list[str] = []
+            if _custody_msg:
+                _reasons.append(_custody_msg)
+            _reasons.append(
+                "CUSTODY-ANCHOR-NOT-FOUND: âncora local de nascimento ausente "
+                f"no diretório de custódia esperado '{_expected_loc}' "
+                "(ANCHOR-SIDECAR-MISSING) — âncoras nunca são recriadas "
+                "automaticamente"
+            )
+            return False, _reasons
     if isinstance(_sc_fields, dict) and _sc_fields:
         _tampered_fields = [
             k for k, v in _sc_fields.items()
@@ -346,7 +587,7 @@ def verify_run_file(run_path: Path) -> tuple[bool, list[str]]:
         return False, [conflict_msg] + reasons
 
     if derived != "verified":
-        return False, reasons
+        return False, ([_verdict_reason] if _verdict_reason else []) + reasons
 
     tampered: list[str] = []
     raw_run_id = str(data.get("run_id") or p.stem)

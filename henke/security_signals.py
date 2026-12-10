@@ -369,6 +369,18 @@ PUBLISH_ONLY_SIGNALS = (
 PUBLISH_SIGNALS = PUBLISH_ONLY_SIGNALS + DESTRUCTIVE_SIGNALS
 _PUBLISH_SIGNALS = PUBLISH_SIGNALS
 
+# Cabeçalhos de caminho sensível (primeiro componente do segmento) que o
+# `risk_level` do roteador usa para marcar operação de risco ALTO (§2.6):
+# auth/secrets/migrations. Sinal de segurança mora na fonte única.
+SENSITIVE_PATH_HEADS = frozenset({
+    "auth", "authn", "authentication", "autenticacao", "authorize",
+    "authorization", "login", "logout", "signin", "signup",
+    "session", "sessions", "sessao", "password", "passwords", "passwd",
+    "senha", "credential", "credentials", "secret", "secrets",
+    "token", "tokens", "oauth", "oidc", "saml", "jwt", "sso", "mfa", "2fa",
+    "keystore", "keychain", "migration", "migrations", "alembic", "flyway",
+})
+
 # Metaconfig do projeto-alvo (package.json/lockfile/workflow/CI) — mexer
 # neles muda a própria esteira de verificação: sempre exige humano.
 METACONFIG_SIGNALS = (

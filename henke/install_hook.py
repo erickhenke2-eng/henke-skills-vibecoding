@@ -15,6 +15,17 @@ import sys
 import time
 from typing import Tuple
 
+# Ponte §5: `is_reparse_entry` é canônico em `henke/winpath.py`. Este módulo
+# é carregado por path (load_module_from_path) — o bootstrap cobre os dois
+# contextos sem introduzir ciclo.
+try:
+    from henke.winpath import is_reparse_entry
+except ModuleNotFoundError:  # carregado por path, fora do pacote
+    _SUITE_ROOT = Path(__file__).resolve().parents[1]
+    if str(_SUITE_ROOT) not in sys.path:
+        sys.path.insert(0, str(_SUITE_ROOT))
+    from henke.winpath import is_reparse_entry
+
 HENKE_HOOK_MARKER = "# HENKE-PRE-COMMIT-HOOK"
 
 
@@ -123,8 +134,8 @@ def discover_hooks_dir(repo_path: Path | str) -> Path | None:
 
 
 def _is_within(root: Path, cand: Path) -> bool:
-    """Contenção lexical com normcase — local para não exigir henke.winpath
-    (este módulo é distribuído standalone via load_module_from_path)."""
+    """Contenção lexical com normcase — local (o módulo também é carregado por
+    path via load_module_from_path, sem depender do contexto de pacote)."""
     root_n = os.path.normcase(os.path.normpath(os.fspath(root))).rstrip(os.sep)
     cand_n = os.path.normcase(os.path.normpath(os.fspath(cand)))
     return cand_n == root_n or cand_n.startswith(root_n + os.sep)
@@ -136,9 +147,9 @@ def _no_reparse(path: Path) -> bool:
     p = Path(path)
     for anc in [p, *p.parents]:
         try:
-            if not anc.exists() and not anc.is_symlink():
+            if not anc.exists() and not is_reparse_entry(anc):
                 continue  # ainda não criado — nada a redirecionar
-            if anc.is_symlink():
+            if is_reparse_entry(anc):
                 return False
             st = anc.stat(follow_symlinks=False)
             if os.name == "nt" and getattr(st, "st_file_attributes", 0) & 0x400:

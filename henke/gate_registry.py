@@ -81,6 +81,11 @@ GATES: dict[str, GateDefinition] = {
 
 GATE_MAP: dict[str, Path] = {name: defn.script_path for name, defn in GATES.items()}
 
+# Nome do portão no vocabulário de run/verificação: stem do caminho canônico
+# ("hazard" -> "hazard_scan"). Consumidores (ex.: rs_verify) casam gates de run
+# com a matriz de modos por este mapa, sem re-derivar de `rel_path`.
+GATE_STEMS: dict[str, str] = {k: Path(d.rel_path).stem for k, d in GATES.items()}
+
 MODE_GATE_KEYS: dict[str, tuple[str, ...]] = {
     "ANALISAR": ("signals", "hazard", "assertless", "coverage", "a11y", "ui-craft"),
     "PLANEJAR": ("drift", "contracts", "fence"),

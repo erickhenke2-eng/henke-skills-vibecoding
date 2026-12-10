@@ -329,14 +329,42 @@ def _repo_root_for_run(run_path: Path) -> Path | None:
                         and sc["repo"].strip()
                     ):
                         return resolve_filesystem_path(sc["repo"])
-        except OSError:
+        except (OSError, ValueError):
             pass
     if state_r.name == ".henke" and len(p.parents) >= 3:
         return state_r.parent
     return None
 
 
-def _config_dir() -> Path:
+def _audit_repo_root(repo_root: Path | str | None) -> Path | None:
+    """Raiz do repositório AUDITADO (a referência de confinamento da custódia).
+
+    `repo_root` explícito vence; na ausência dele, cai no repositório do CWD
+    (comportamento histórico). Nunca levanta: um `repo_root` ilegível é
+    tratado como "repo desconhecido" — o confinamento mínimo (CWD) continua
+    valendo.
+    """
+    if repo_root is None:
+        return _detect_cwd_repo()
+    try:
+        return resolve_filesystem_path(Path(repo_root))
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def _inside_repo(candidate: Path, repo: Path | None) -> bool:
+    """True quando `candidate` é o próprio repo ou está dentro dele."""
+    if repo is None:
+        return False
+    try:
+        cand_r = resolve_filesystem_path(candidate)
+        repo_r = resolve_filesystem_path(repo)
+    except (OSError, TypeError, ValueError):
+        return False
+    return cand_r == repo_r or repo_r in cand_r.parents
+
+
+def _config_dir(repo_root: Path | str | None = None) -> Path:
     """Diretório de config LOCAL do usuário — fora do repo auditado.
 
     Precedência:
@@ -345,8 +373,13 @@ def _config_dir() -> Path:
          (simétrico a `state_paths.cache_root`), impedindo vazamento em `%APPDATA%\\henke`
          durante testes e auditorias isoladas.
       3. Perfil do SO (`%APPDATA%\\henke` ou `~/.config/henke`) com trava anti-envenenamento.
+
+    `repo_root` (C-06/F-03): raiz do repositório AUDITADO. A validação de
+    confinamento é feita contra ELE — e não contra o CWD, que pode ser neutro.
+    Sem `repo_root` explícito, mantém-se a detecção pelo CWD (compatibilidade
+    com chamadores que não conhecem o repo, ex. `cli_check.py`).
     """
-    _repo = _detect_cwd_repo()
+    _repo = _audit_repo_root(repo_root)
     cfg_override = os.environ.get("HENKE_CONFIG_DIR")
     if cfg_override:
         raw_cfg = Path(cfg_override)
@@ -355,7 +388,7 @@ def _config_dir() -> Path:
         if is_reparse_path(raw_cfg):
             raise ValueError(f"HENKE_CONFIG_DIR não pode ser symlink/junction: {cfg_override}")
         cfg_r = resolve_filesystem_path(raw_cfg)
-        if _repo is not None and (cfg_r == _repo or _repo in cfg_r.parents):
+        if _inside_repo(cfg_r, _repo):
             raise ValueError("HENKE_CONFIG_DIR deve ficar fora do repositório auditado")
         return cfg_r
 
@@ -375,7 +408,7 @@ def _config_dir() -> Path:
             raise ValueError(f"HENKE_SECRET_DIR não pode ser symlink/junction: {sec_override}")
         sec_r = resolve_filesystem_path(raw_sec)
         cfg_from_sec = sec_r.parent
-        if _repo is None or not (cfg_from_sec == _repo or _repo in cfg_from_sec.parents):
+        if not _inside_repo(cfg_from_sec, _repo):
             return cfg_from_sec
         raise ValueError("HENKE_SECRET_DIR não pode apontar para dentro do repositório auditado")
 
@@ -388,7 +421,7 @@ def _config_dir() -> Path:
         cwd_r = resolve_filesystem_path(Path.cwd())
         _poisoned = (
             cfg == cwd_r or cwd_r in cfg.parents
-            or (_repo is not None and (cfg == _repo or _repo in cfg.parents))
+            or _inside_repo(cfg, _repo)
         )
         if _poisoned:
             fallback = (
@@ -397,7 +430,7 @@ def _config_dir() -> Path:
                 else (Path.home() / ".config" / "henke")
             )
             cfg = resolve_filesystem_path(fallback)
-            if _repo is not None and (cfg == _repo or _repo in cfg.parents):
+            if _inside_repo(cfg, _repo):
                 try:
                     _who = os.getlogin()
                 except OSError:
@@ -407,6 +440,9 @@ def _config_dir() -> Path:
                 cfg = resolve_filesystem_path(Path(tempfile.gettempdir()) / f"henke-{_who}")
     except OSError:
         pass
+    # Fail-closed: a custódia NUNCA pode residir dentro do repo auditado.
+    if _inside_repo(cfg, _repo):
+        raise ValueError("HENKE_CONFIG_DIR deve ficar fora do repositório auditado")
     return cfg
 
 

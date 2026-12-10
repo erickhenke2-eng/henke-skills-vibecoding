@@ -62,6 +62,7 @@ from henke.rs_custody import (  # noqa: E402
     _append_evidence_manifest,
     _evidence_manifest_path,
     _exec_tip_path,
+    _exec_tip_path_legacy,
     _legacy_evidence_manifest_path,
     _load_evidence_manifest,
     _same_repo_path,
@@ -74,6 +75,7 @@ from henke.rs_custody import (  # noqa: E402
 )
 from henke.rs_verify import derive_run_outcome, verify_run_file  # noqa: E402
 from henke.rs_mutations import _validate_run_target, init_run, record_gate  # noqa: E402
+from henke.cli_exec import record_gate_with_exec_link  # noqa: E402
 from henke import _isoboot, auto_custody, event_store, henke_session, run_state  # noqa: E402
 
 
@@ -385,7 +387,7 @@ class TestSidecarCompositeIsolationAndAnalisar(IsolatedSandboxCase):
             self.assertTrue(str(run_p).startswith(str(resolve_filesystem_path(ext_state))))
             ev_out = self.sbx / "hazard.out"
             ev_out.write_text("OK: 0 findings\n", encoding="utf-8")
-            record_gate(
+            record_gate_with_exec_link(
                 run_p, "hazard_scan", 0, "clean",
                 command="hazard_scan .", evidence_file=ev_out, manual=False,
             )
@@ -421,6 +423,14 @@ class TestSidecarCompositeIsolationAndAnalisar(IsolatedSandboxCase):
         record_exec_tip(clone_b, "2" * 64)
         self.assertEqual(load_exec_tip(clone_a), "1" * 64)
         self.assertEqual(load_exec_tip(clone_b), "2" * 64)
+        # Reset EXPLICITO das ancoras de ponta: a politica anti-forge recusa
+        # genesis de exec_log quando ja existe ancor (log apagado = forja).
+        # Este teste exercita exec_log novo, entao a ancor precisa sair antes.
+        for _clone in (clone_a, clone_b):
+            _exec_tip_path(_clone).unlink(missing_ok=True)
+            _exec_tip_path_legacy(_clone).unlink(missing_ok=True)
+        self.assertIsNone(load_exec_tip(clone_a))
+        self.assertIsNone(load_exec_tip(clone_b))
 
         # 2. events-tips: cadeias independentes + anti-truncamento preservado na mesma state_dir
         ev_a = event_store.append_event(clone_a, "exec", {"clone": "a"})
@@ -440,8 +450,8 @@ class TestSidecarCompositeIsolationAndAnalisar(IsolatedSandboxCase):
         out_b = self.sbx / "b.out"
         out_a.write_text("ok-a\n", encoding="utf-8")
         out_b.write_text("fail-b\n", encoding="utf-8")
-        record_gate(run_a, "hazard_scan", 0, "ok", command="hs", evidence_file=out_a, manual=False)
-        record_gate(run_b, "hazard_scan", 1, "fail", command="hs", evidence_file=out_b, manual=False)
+        record_gate_with_exec_link(run_a, "hazard_scan", 0, "ok", command="hs", evidence_file=out_a, manual=False)
+        record_gate_with_exec_link(run_b, "hazard_scan", 1, "fail", command="hs", evidence_file=out_b, manual=False)
 
         ok_a, reasons_a = verify_run_file(run_a)
         ok_b, reasons_b = verify_run_file(run_b)
@@ -472,6 +482,7 @@ class TestSidecarCompositeIsolationAndAnalisar(IsolatedSandboxCase):
         )
 
         # Fallback legado de exec-tips funciona apenas quando primary ausente e repo_root coincide
+        record_exec_tip(clone_a, "1" * 64)
         primary_tip = _exec_tip_path(clone_a)
         primary_tip.unlink()
         self.assertEqual(load_exec_tip(clone_a), "1" * 64)
@@ -714,7 +725,7 @@ class TestAtomicityLocksSessionAndDerivedViews(IsolatedSandboxCase):
 
         ev_local = repo / ".henke" / "runs" / "ev_hs.log"
         ev_local.write_text("0 findings\n", encoding="utf-8")
-        record_gate(local_run, "hazard_scan", 0, "ok", command="hazard_scan .", evidence_file=ev_local)
+        record_gate_with_exec_link(local_run, "hazard_scan", 0, "ok", command="hazard_scan .", evidence_file=ev_local)
 
         buf = io.StringIO()
         with patch("sys.stdout", buf):
@@ -734,7 +745,7 @@ class TestAtomicityLocksSessionAndDerivedViews(IsolatedSandboxCase):
             self.assertEqual(ext_doc["spec_sha256"], expected_spec_sha)
             ev_ext = ext_state / "runs" / "ev_ext.log"
             ev_ext.write_text("0 findings\n", encoding="utf-8")
-            record_gate(ext_run, "hazard_scan", 0, "ok", command="hazard_scan .", evidence_file=ev_ext)
+            record_gate_with_exec_link(ext_run, "hazard_scan", 0, "ok", command="hazard_scan .", evidence_file=ev_ext)
 
             buf_ext = io.StringIO()
             with patch("sys.stdout", buf_ext):

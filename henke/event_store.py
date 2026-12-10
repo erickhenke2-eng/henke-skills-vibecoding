@@ -28,10 +28,14 @@ from henke.rs_custody import (  # noqa: E402
     _legacy_repo_key,
     _legacy_repo_key_variants,
     _repo_anchor_key,
+    custody_divergence,
+    custody_identity,
+    custody_location,
     repo_identity,
+    write_custody_marker,
 )
 from henke.rs_io import _config_dir, _file_lock  # noqa: E402
-from henke.state_paths import cache_root, state_dir  # noqa: E402
+from henke.state_paths import cache_root, custody_dir, state_dir  # noqa: E402
 from henke.winpath import (  # noqa: E402
     is_reparse_path,
     resolve_filesystem_path,
@@ -92,7 +96,12 @@ def _assert_safe_events_target(repo: Path, path: Path, *, write: bool) -> None:
 
 def _tip_path(repo_root: Path | str) -> Path:
     """Âncora local da ponta do events.jsonl chaveada simetricamente por
-    `(repo_anchor_key, canonical_state_dir_hash)`."""
+    `(repo_anchor_key, canonical_state_dir_hash)`.
+
+    C-06/F-03: a custódia é resolvida contra o repo AUDITADO (`repo_root`),
+    não contra o CWD — um CWD neutro não pode levar a âncora para o lugar
+    errado.
+    """
     repo_r = resolve_filesystem_path(repo_root)
     sd_norm = _canonical_state_key(repo_r)
     sd_hash = hashlib.sha256(sd_norm.encode("utf-8")).hexdigest()[:24]
@@ -102,11 +111,11 @@ def _tip_path(repo_root: Path | str) -> Path:
         ensure_ascii=False,
     )
     key = hashlib.sha256(binding.encode("utf-8")).hexdigest()[:32]
-    return _config_dir() / "events-tips" / f"{key}.json"
+    return custody_dir(repo_r) / "events-tips" / f"{key}.json"
 
 
 def _tip_path_legacy(repo_root: Path | str) -> Path:
-    return _config_dir() / "events-tips" / f"{_legacy_repo_key(repo_root)}.json"
+    return _config_dir(repo_root) / "events-tips" / f"{_legacy_repo_key(repo_root)}.json"
 
 
 def _same_repo(stored_repo: object, repo_r: Path) -> bool:
@@ -129,6 +138,15 @@ def _record_tip(repo_root: Path | str, tip: str) -> None:
         "tip": tip,
         "updated_at": _now_iso(),
     }
+    # C-13: a âncora declara ONDE a custódia estava — e o ponteiro de
+    # custódia é gravado nos DOIS eixos (state_dir e config_dir) para que
+    # uma sessão com custódia diferente consiga DIZER onde ela está, em vez
+    # de acusar adulteração. Nunca é lido como prova de verde.
+    try:
+        payload["custody_location"] = custody_location(repo_r)
+        payload["custody_identity"] = custody_identity(repo_r, state_dir(repo_r))
+    except (OSError, TypeError, ValueError):
+        pass
     primary = _tip_path(repo_r)
     legacy = _tip_path_legacy(repo_r) if _uses_default_state(repo_r) else primary
     primary.parent.mkdir(parents=True, exist_ok=True)
@@ -140,11 +158,18 @@ def _record_tip(repo_root: Path | str, tip: str) -> None:
             except OSError as exc:
                 with contextlib.suppress(OSError, ValueError):
                     print(f"AVISO: âncora legada de eventos não atualizada: {exc}", file=sys.stderr)
+    with contextlib.suppress(OSError, TypeError, ValueError):
+        write_custody_marker(repo_r, state_root=state_dir(repo_r))
 
 
 def load_tip(repo_root: Path | str) -> str | None:
     repo_r = resolve_filesystem_path(repo_root)
-    primary = _tip_path(repo_r)
+    try:
+        primary = _tip_path(repo_r)
+    except (OSError, TypeError, ValueError):
+        # Custódia local inacessível (F-03 fail-closed): sem âncora. Nunca
+        # se procura em outro lugar nem se recria — fail-closed por ausência.
+        return None
     with _file_lock(primary):
         if primary.is_file():
             try:
@@ -158,10 +183,10 @@ def load_tip(repo_root: Path | str) -> str | None:
             cur_ident = repo_identity(repo_r)
             cur_sd = _canonical_state_key(repo_r)
             legacy_candidates = [
-                _config_dir() / "events-tips" / f"{k}.json"
+                _config_dir(repo_r) / "events-tips" / f"{k}.json"
                 for k in _legacy_repo_key_variants(repo_r)
             ] + [
-                _config_dir() / "events-tips" / f"{_repo_anchor_key(repo_r)}.json",
+                _config_dir(repo_r) / "events-tips" / f"{_repo_anchor_key(repo_r)}.json",
             ]
             for cand in legacy_candidates:
                 if not cand.is_file():
@@ -346,7 +371,14 @@ def verify(repo_root: Path | str) -> list[str]:
     except ValueError as exc:
         return [str(exc)]
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
-    return _verify_lines(repo, lines)[1]
+    try:
+        return _verify_lines(repo, lines)[1]
+    except (OSError, TypeError, ValueError) as exc:
+        return [
+            "CUSTODY-UNAVAILABLE: não foi possível verificar a âncora de ponta "
+            f"({type(exc).__name__}: {exc}) — fail-closed, âncora nunca "
+            "recriada"
+        ]
 
 
 def _verify_lines(repo: Path, lines: list[str]) -> tuple[list[dict], list[str]]:
@@ -401,8 +433,31 @@ def _verify_lines(repo: Path, lines: list[str]) -> tuple[list[dict], list[str]]:
     elif tip is not None and last_hash != tip:
         errors.append("âncora de ponta diverge do log — reescrita/truncamento de rabo")
     elif tip is None and last_hash is not None:
-        errors.append("log existe mas âncora de ponta ausente — histórico pode ter sido reescrito")
+        # C-13: a âncora ausente PODE ser apenas custódia movida. Se o
+        # ponteiro local diz que a custódia estava em outro lugar, isso é
+        # DITO pelo nome — não é acusação de adulteração. A âncora NUNCA é
+        # recriada e NUNCA se procura em outro lugar para obter verde.
+        _mismatch = _custody_divergence_safe(repo)
+        if _mismatch:
+            errors.append(_mismatch)
+        errors.append(
+            "log existe mas âncora de ponta ausente — histórico pode ter "
+            "sido reescrito"
+        )
+    elif tip is None and last_hash is None:
+        # Log vazio: ainda assim, uma custódia divergente precisa ser dita.
+        _mismatch = _custody_divergence_safe(repo)
+        if _mismatch:
+            errors.append(_mismatch)
     return _events, errors
+
+
+def _custody_divergence_safe(repo: Path) -> str | None:
+    """Divergência de custódia entre sessões (None se não há ou não se sabe)."""
+    try:
+        return custody_divergence(repo, state_root=state_dir(repo))
+    except (OSError, TypeError, ValueError):
+        return None
 
 
 def migrate(repo_root: Path | str) -> dict:

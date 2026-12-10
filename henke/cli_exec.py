@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import stat
 import sys
@@ -226,6 +227,445 @@ def _write_exec_ledger(path: Path, entries: list[dict] | bytes) -> None:
             temporary.unlink(missing_ok=True)
 
 
+class ExecLogError(RuntimeError):
+    """Falha de custódia na escrita canônica do ``exec_log.jsonl``."""
+
+
+def append_exec_log_entry(
+    repo_root: Path,
+    *,
+    cmd: str,
+    cmd_tokens: list[str],
+    argv_resolvido: list[str],
+    exit_code: int,
+    stdout_sha256: str,
+    timed_out: bool = False,
+    testes_descobertos: int = 0,
+    testes_passados: int = 0,
+    evidence_reason: str = "",
+    run_id: str | None = None,
+    gate: str | None = None,
+    exec_log_path: Path | None = None,
+    ledger_path: Path | None = None,
+    is_test_invocation: bool = False,
+    mirror_event: bool = True,
+    current_identity: object | None = None,
+) -> tuple[int, str, dict]:
+    """Escreve UMA entrada canônica em ``exec_log.jsonl`` — fonte única de escrita.
+
+    Preserva o histórico: mesma cadeia ``prev_hash`` → ``entry_hash``, mesma
+    âncora de ponta (``exec-tips``), mesma recusa de log corrompido/truncado e
+    de gênese plantada. Leitura da ponta/âncora e append acontecem sob o MESMO
+    lock (concorrência não vê estado intermediário).
+
+    Devolve ``(seq, entry_hash, entry)``: ``seq`` é o índice 0-based da linha
+    gravada — é o ``exec_log_seq`` que ``record_gate`` confere (§2.14.2).
+    Falha de custódia levanta :class:`ExecLogError` — o chamador decide o
+    veredito (fail-closed: portão sem vínculo NÃO vira verde).
+    """
+    from henke import run_state as _rs
+
+    repo_root = Path(repo_root)
+    if exec_log_path is None:
+        exec_log_path = repo_root / ".henke" / "exec_log.jsonl"
+    if ledger_path is None:
+        ledger_path = repo_root / ".henke" / "LEDGER.json"
+    ledger_written = False
+    ledger_before: bytes | None = None
+    with ExitStack() as opened:
+        try:
+            _pin_windows_state_dirs(opened, repo_root, ledger_path, exec_log_path)
+            pinned_identity = _inspect_implicit_state(repo_root, ledger_path, exec_log_path)
+            if current_identity is not None and pinned_identity != current_identity:
+                raise ValueError("diretório de estado mudou antes do lock")
+            local_log = Path(os.path.abspath(exec_log_path)).is_relative_to(
+                repo_root.absolute() / ".henke")
+            opened.enter_context(_file_lock(
+                exec_log_path, pinned_parent=os.name == "nt" and local_log))
+            locked_identity = _inspect_implicit_state(repo_root, ledger_path, exec_log_path)
+            if pinned_identity is not None and locked_identity != pinned_identity:
+                raise ValueError("diretório de estado mudou ao obter o lock")
+            canonical_log = repo_root / ".henke" / "exec_log.jsonl"
+            _is_canonical = os.path.normcase(os.path.abspath(exec_log_path)) == (
+                os.path.normcase(os.path.abspath(canonical_log)))
+        except (OSError, ValueError) as exc:
+            raise ExecLogError(f"STATE-PATH-UNSAFE: {exc}") from exc
+        prev_hash = "0" * 64
+        _last = None
+        try:
+            log_before = exec_log_path.stat()
+        except FileNotFoundError:
+            log_before = None
+        # A3 (banca v16): log DELETADO regenerava gênese e re-ancorava a ponta —
+        # história inteira apagada sem vestígio. Se a âncora diz que já existiu
+        # execução, gênese nova é forja.
+        _ext_state_root = _absolute_state_path(exec_log_path.parent)
+        _origin_unanchored = False
+        if log_before is None or not log_before.st_size:
+            if _is_canonical:
+                _tip = _rs.load_exec_tip(repo_root)
+            else:
+                from henke.rs_custody import load_exec_tip as _load_ext_tip
+                _tip = _load_ext_tip(repo_root, state_root=_ext_state_root)
+            if _tip is not None:
+                raise ExecLogError(
+                    "exec_log ausente/vazio mas âncora de ponta existe — log foi "
+                    "apagado/truncado. Recusado; restaure o log ou reset explícito.")
+        if log_before is not None and log_before.st_size and stat.S_ISREG(log_before.st_mode):
+            try:
+                import importlib.util as _ilu
+                _al_p = Path(__file__).resolve().with_name("audit_ledger.py")
+                _spec = _ilu.spec_from_file_location("henke_audit_ledger", str(_al_p))
+                _al_mod = _ilu.module_from_spec(_spec) if _spec else None
+                if _al_mod is not None:
+                    _spec.loader.exec_module(_al_mod)  # type: ignore[union-attr]
+                _vlc = getattr(_al_mod, "verify_log_chain", None)
+            except Exception:
+                _vlc = None  # type: ignore[assignment]
+            if _vlc is None:
+                raise ExecLogError(
+                    "verify_log_chain indisponível — append no log recusado.")
+            _eff_st = repo_root / ".henke" if _is_canonical else _ext_state_root
+            _chain_errors, _last = _vlc(
+                exec_log_path,
+                repo_root=repo_root,
+                state_root=_eff_st,
+                allow_unanchored_append=True,
+            )
+            try:
+                from henke.rs_custody import (
+                    is_exec_tip_unanchored as _is_tip_unanchored,
+                    load_v2_seal as _load_v2_seal,
+                )
+                _seal = _load_v2_seal(repo_root, state_root=_eff_st)
+                _tip_was_unanchored = _is_tip_unanchored(repo_root, state_root=_eff_st)
+            except (ImportError, OSError, ValueError):
+                _seal = None
+                _tip_was_unanchored = False
+            if isinstance(_seal, dict) and _seal.get("certified") is False:
+                print(
+                    "AVISO: [UNVERIFIED] UNANCHORED-HISTORY-EXCEPTION ativo neste estado — "
+                    "o histórico v2 anterior permanece não certificado (audit_ledger reprovará).",
+                    file=sys.stderr,
+                )
+            if _chain_errors:
+                for _e in _chain_errors[:5]:
+                    print(f"ERRO: {_e}", file=sys.stderr)
+                raise ExecLogError(
+                    "exec_log existente falhou a verificação de integridade — append "
+                    "recusado (remova o log corrompido explicitamente se for recomeçar).")
+            try:
+                lines = [
+                    ln.strip()
+                    for ln in exec_log_path.read_text(encoding="utf-8").splitlines()
+                    if ln.strip()
+                ]
+                if lines:
+                    last_obj = json.loads(lines[-1])
+                    prev_hash = str(last_obj.get("entry_hash", prev_hash))
+                _origin_unanchored = bool(lines) and (
+                    (isinstance(_seal, dict) and _seal.get("certified") is False)
+                    or _tip_was_unanchored
+                )
+                if _last is not None and prev_hash != _last:
+                    raise ExecLogError(
+                        "exec_log mudou entre a verificação da cadeia e o append "
+                        "(ponta divergente) — append recusado.")
+            except ExecLogError:
+                raise
+            except Exception as exc:
+                raise ExecLogError(
+                    f"Log de execução corrompido em '{exec_log_path}': {exc}") from exc
+
+        # seq = índice 0-based da linha que será gravada (o lock garante estabilidade).
+        try:
+            _seq = len(exec_log_path.read_text(encoding="utf-8").splitlines())
+        except FileNotFoundError:
+            _seq = 0
+
+        # F-05: schema verbatim de PROTOCOLO §6 — o comando digitado
+        # (`args`), o argv efetivamente executado e o executável resolvido são
+        # gravados; " ".join() era só display e perdia aspas/escapes.
+        resolved_exe = argv_resolvido[0] if argv_resolvido else None
+        # snapshot = identidade de replay do que executou (argv resolvido
+        # + cwd + binário) — PROTOCOLO §6 exige o campo.
+        ctx_snapshot = hashlib.sha256(json.dumps({
+            "argv_resolvido": list(argv_resolvido),
+            "cwd": str(repo_root),
+            "executavel_resolvido": resolved_exe,
+        }, sort_keys=True).encode("utf-8")).hexdigest()
+        log_entry = {
+            "timestamp": _now_iso(),
+            "cmd": cmd,
+            "args": list(cmd_tokens),
+            "cwd": str(repo_root),
+            "shell": False,
+            "executavel_resolvido": resolved_exe,
+            "argv_resolvido": list(argv_resolvido),
+            "snapshot": ctx_snapshot,
+            "exit": int(exit_code),
+            "timed_out": bool(timed_out),
+            "testes_descobertos": int(testes_descobertos),
+            "testes_passados": int(testes_passados),
+            # P0-02: por que a evidência vale/não vale — auditável.
+            "evidence_reason": evidence_reason,
+            "stdout_sha256": stdout_sha256,
+            "prev_hash": prev_hash,
+        }
+        # E2 (§2.14.2): vínculo de execução produzido AQUI, no momento da
+        # execução efetiva, pelo escritor canônico. `record_gate` confere
+        # depois; se ele escrevesse o próprio vínculo, a prova seria
+        # circular. Campos ausentes = execução que não é de portão —
+        # registro histórico segue válido, mas `record_gate` recusa
+        # (`GATE-EXEC-UNLINKED`). `cmd`/`exit` NÃO são renomeados:
+        # audit_ledger.py lê a cadeia prev_hash/entry_hash.
+        if run_id:
+            log_entry["run_id"] = str(run_id)
+        if gate:
+            log_entry["gate"] = str(gate)
+        # r4-A: o pipe (prev|cmd|exit|…|reason) deixava args/cwd/snapshot
+        # FORA do hash — forjá-los mantinha entry_hash e âncora. Hash do
+        # registro inteiro (fórmula JSON que o verificador já aceita).
+        entry_hash = hashlib.sha256(json.dumps(
+            log_entry, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        log_entry["entry_hash"] = entry_hash
+        # A1 (banca v11): valida/carrega o ledger ANTES do append —
+        # a falha aqui não precisa de rollback porque a linha nova ainda
+        # não existe. Antes, ledger corrompido wedgia o exec_log para
+        # sempre (linha extra sem tip-update).
+        _ledger_pre: list[dict] | None = None
+        if is_test_invocation:
+            _ledger_pre = []
+            try:
+                ledger_before = ledger_path.read_bytes()
+                loaded = json.loads(ledger_before.decode("utf-8"))
+                if not isinstance(loaded, list):
+                    raise ExecLogError(
+                        f"Formato inválido em '{ledger_path}' (esperava lista JSON).")
+                _ledger_pre = loaded
+            except FileNotFoundError:
+                pass
+            except ExecLogError:
+                raise
+            except (OSError, ValueError) as exc:
+                raise ExecLogError(f"Ledger corrompido em '{ledger_path}': {exc}") from exc
+
+        try:
+            exec_log_path.parent.mkdir(parents=True, exist_ok=True)
+            mode = "x+b" if log_before is None else "r+b"
+            f = opened.enter_context(open(
+                exec_log_path, mode, buffering=0,
+                opener=lambda path, flags: os.open(path, flags | os.O_APPEND),
+            ))
+            if _inspect_implicit_state(repo_root, ledger_path, exec_log_path) != locked_identity:
+                raise ValueError("diretório de estado mudou ao abrir o log")
+            info = os.fstat(f.fileno())
+            if log_before is not None and (
+                    not os.path.samestat(info, log_before)
+                    or (info.st_size, info.st_mtime_ns) != (log_before.st_size, log_before.st_mtime_ns)):
+                raise ValueError("arquivo do log mudou após a leitura")
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or is_reparse_path(exec_log_path)
+                    or not os.path.samestat(info, exec_log_path.lstat())):
+                raise ValueError("arquivo do log mudou durante a abertura")
+            _pre_size = info.st_size
+        except (OSError, ValueError) as exc:
+            raise ExecLogError(f"falha ao abrir exec_log: {exc}") from exc
+        try:
+            line = (json.dumps(log_entry, ensure_ascii=False) + os.linesep).encode("utf-8")
+            if f.write(line) != len(line):
+                raise OSError("gravação parcial do exec_log")
+            os.fsync(f.fileno())
+            if _ledger_pre is not None:
+                ledger_item = {
+                    "cmd": cmd,
+                    "args": list(cmd_tokens),
+                    "cwd": str(repo_root),
+                    "shell": False,
+                    "executavel_resolvido": resolved_exe,
+                    "argv_resolvido": list(argv_resolvido),
+                    "snapshot": ctx_snapshot,
+                    "exit": int(exit_code),
+                    "testes_descobertos": int(testes_descobertos),
+                    "testes_passados": int(testes_passados),
+                    "stdout_sha256": stdout_sha256,
+                    "entry_hash": entry_hash,
+                }
+                new_key = _ledger_canon_key(ledger_item, str(repo_root))
+                cmd_fallback_key = ("cmd", tuple(cmd.split()), os.path.normcase(str(repo_root)))
+                had_prior_match = any(
+                    _ledger_canon_key(existing, str(repo_root)) in (new_key, cmd_fallback_key)
+                    for existing in _ledger_pre
+                )
+                if testes_descobertos > 0 or int(exit_code) != 0 or had_prior_match:
+                    filtered = [
+                        existing for existing in _ledger_pre
+                        if _ledger_canon_key(existing, str(repo_root)) not in (new_key, cmd_fallback_key)
+                    ]
+                    _write_exec_ledger(ledger_path, filtered + [ledger_item])
+                    ledger_written = True
+
+            _tip_kwargs = {"unanchored_origin": True} if _origin_unanchored else {}
+            if _is_canonical:
+                _rs.record_exec_tip(repo_root, entry_hash, **_tip_kwargs)
+            else:
+                from henke.rs_custody import record_exec_tip as _record_ext_tip
+                _record_ext_tip(
+                    repo_root, entry_hash, state_root=_ext_state_root, **_tip_kwargs
+                )
+        except (OSError, ValueError) as exc:
+            try:
+                f.truncate(_pre_size)
+                os.fsync(f.fileno())
+            except OSError as rollback_exc:
+                print(f"ERRO: falha ao restaurar exec_log: {rollback_exc}", file=sys.stderr)
+            if ledger_written:
+                try:
+                    if ledger_before is None:
+                        ledger_path.unlink(missing_ok=True)
+                    else:
+                        _write_exec_ledger(ledger_path, ledger_before)
+                except OSError as rollback_exc:
+                    print(f"ERRO: falha ao restaurar ledger: {rollback_exc}", file=sys.stderr)
+            raise ExecLogError(f"falha de custódia do exec_log: {exc}") from exc
+        # O log já foi confirmado. Espelha o evento sob o mesmo lock,
+        # sem reverter a evidência principal se o espelho falhar.
+        if mirror_event:
+            try:
+                from henke.event_store import append_event
+                from henke.state_paths import state_dir
+                sdir_now = _absolute_state_path(state_dir(repo_root))
+                if not _is_canonical and sdir_now.is_relative_to(repo_root.absolute() / ".henke"):
+                    prev_sdir_env = os.environ.get("HENKE_STATE_DIR")
+                    os.environ["HENKE_STATE_DIR"] = str(_ext_state_root)
+                    try:
+                        append_event(repo_root, "exec", {"origin": "exec_log", "entry": log_entry},
+                                     pinned_parent=False)
+                    finally:
+                        if prev_sdir_env is None:
+                            os.environ.pop("HENKE_STATE_DIR", None)
+                        else:
+                            os.environ["HENKE_STATE_DIR"] = prev_sdir_env
+                else:
+                    pinned_events = os.name == "nt" and sdir_now.is_relative_to(
+                        repo_root.absolute() / ".henke")
+                    append_event(repo_root, "exec", {"origin": "exec_log", "entry": log_entry},
+                                 pinned_parent=pinned_events)
+            except Exception as exc:
+                with suppress(OSError, ValueError):
+                    print(f"AVISO: event_store mirror falhou: {exc}", file=sys.stderr)
+    return int(_seq), entry_hash, log_entry
+
+
+def record_gate_with_exec_link(
+    run_path: Path,
+    gate_name: str,
+    exit_code: int,
+    summary: str = "",
+    *,
+    command: str,
+    evidence_file: str | Path,
+    external: bool = False,
+    manual: bool = False,
+    is_test_invocation: bool = False,
+    testes_descobertos: int = 0,
+    testes_passados: int = 0,
+    evidence_reason: str = "",
+) -> dict:
+    """Produtor de portão: grava a LINHA CANÔNICA e depois registra o veredito.
+
+    E2 §2.14.2 — o vínculo de execução é escrito pelo escritor canônico
+    (:func:`append_exec_log_entry`) no momento da execução efetiva;
+    ``record_gate`` apenas CONFERE os cinco campos (``run_id``, ``gate``,
+    ``command``, ``exit_code``, ``stdout_sha256``). Sem a linha, o portão não
+    vira verde (``GATE-EXEC-UNLINKED``).
+
+    É o atalho de quem **produz** a evidência: o produtor grava o artefato,
+    chama esta função e o vínculo nasce da execução que ele acabou de fazer —
+    nunca do próprio ``record_gate`` (prova circular).
+    """
+    from henke.rs_io import _repo_root_for_run
+    from henke.rs_mutations import record_gate
+
+    if manual:
+        raise ValueError(
+            "GATE-MANUAL-NOT-EXECUTABLE: atestado manual não tem execução "
+            "efetiva — use `record_gate(..., manual=True)` sem comando."
+        )
+    raw_run_p = Path(run_path)
+    state_root = raw_run_p.parent.parent
+    ev_path = Path(str(evidence_file))
+    evidence_sha = hashlib.sha256(ev_path.read_bytes()).hexdigest()
+    repo_r = _repo_root_for_run(raw_run_p)
+    if repo_r is None:
+        repo_r = state_root.parent
+    try:
+        tokens = shlex.split(str(command))
+    except ValueError:
+        tokens = []
+    tokens = tokens or [str(command)]
+    seq, _entry_hash, _entry = append_exec_log_entry(
+        repo_r,
+        cmd=str(command),
+        cmd_tokens=tokens,
+        argv_resolvido=list(tokens),
+        exit_code=int(exit_code),
+        stdout_sha256=evidence_sha,
+        testes_descobertos=int(testes_descobertos),
+        testes_passados=int(testes_passados),
+        evidence_reason=evidence_reason,
+        run_id=raw_run_p.stem,
+        gate=gate_name,
+        exec_log_path=state_root / "exec_log.jsonl",
+        ledger_path=state_root / "LEDGER.json",
+        is_test_invocation=is_test_invocation,
+    )
+    return record_gate(
+        raw_run_p,
+        gate_name,
+        int(exit_code),
+        summary,
+        command=str(command),
+        evidence_file=ev_path,
+        external=external,
+        manual=False,
+        exec_log_seq=seq,
+    )
+
+
+def find_exec_log_entry(
+    exec_log_path: Path,
+    *,
+    run_id: str,
+    gate: str,
+    min_seq: int = 0,
+) -> tuple[int, dict] | None:
+    """Localiza a ÚLTIMA entrada do ``exec_log.jsonl`` com ``(run_id, gate)``.
+
+    É só uma *dica* de índice: a conferência dos cinco campos é de
+    ``record_gate`` (``rs_mutations._verify_exec_log_link``) — quem decide é
+    o verificador, não esta busca.
+    """
+    try:
+        raw = Path(exec_log_path).read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    found: tuple[int, dict] | None = None
+    for idx, line in enumerate(raw.splitlines()):
+        if idx < min_seq or not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        if str(rec.get("run_id", "")) == str(run_id) and str(rec.get("gate", "")) == str(gate):
+            found = (idx, rec)
+    return found
+
+
 def _cmd_exec(
     repo_root: Path,
     ledger_path: Path,
@@ -405,296 +845,32 @@ def _cmd_exec(
 
     # Lê prev_hash + append da entrada + LEDGER.json sob o MESMO lock
     # (read-modify-write atômico — concorrência não pode ver estado intermediário).
-    from henke import run_state as _rs
-    # B9 (banca v9): a âncora local da ponta é chaveada por REPO — um
-    # --exec-log fora de .henke/exec_log.jsonl não pode ancorar o tip do repo
-    # (ancoraria a ponta de outro arquivo, corrompendo a custódia canônica).
+    # Escrita canônica ÚNICA: `append_exec_log_entry` — o mesmo caminho usado
+    # pelos portões que gravam vínculo de execução (§2.14.2).
     try:
-        with ExitStack() as opened:
-            try:
-                _pin_windows_state_dirs(opened, repo_root, ledger_path, exec_log_path)
-                pinned_identity = _inspect_implicit_state(repo_root, ledger_path, exec_log_path)
-                if current_identity is not None and pinned_identity != current_identity:
-                    raise ValueError("diretório de estado mudou antes do lock")
-                local_log = Path(os.path.abspath(exec_log_path)).is_relative_to(
-                    repo_root.absolute() / ".henke")
-                opened.enter_context(_file_lock(
-                    exec_log_path, pinned_parent=os.name == "nt" and local_log))
-                locked_identity = _inspect_implicit_state(repo_root, ledger_path, exec_log_path)
-                if pinned_identity is not None and locked_identity != pinned_identity:
-                    raise ValueError("diretório de estado mudou ao obter o lock")
-                canonical_log = repo_root / ".henke" / "exec_log.jsonl"
-                _is_canonical = os.path.normcase(os.path.abspath(exec_log_path)) == (
-                    os.path.normcase(os.path.abspath(canonical_log)))
-            except (OSError, ValueError) as exc:
-                print(f"STATE-PATH-UNSAFE: {exc}", file=sys.stderr)
-                return 2
-            prev_hash = "0" * 64
-            _last = None
-            try:
-                log_before = exec_log_path.stat()
-            except FileNotFoundError:
-                log_before = None
-            # A3 (banca v16): log DELETADO regenerava gênese e re-ancorava a
-            # ponta — história inteira apagada sem vestígio. Se a âncora
-            # diz que já existiu execução, gênese nova é forja.
-            _ext_state_root = _absolute_state_path(exec_log_path.parent)
-            _origin_unanchored = False
-            if log_before is None or not log_before.st_size:
-                if _is_canonical:
-                    _tip = _rs.load_exec_tip(repo_root)
-                else:
-                    from henke.rs_custody import load_exec_tip as _load_ext_tip
-                    _tip = _load_ext_tip(repo_root, state_root=_ext_state_root)
-                if _tip is not None:
-                    print("ERRO: exec_log ausente/vazio mas âncora de ponta "
-                          "existe — log foi apagado/truncado. Recusado; "
-                          "restaure o log ou reset explícito.", file=sys.stderr)
-                    return 2
-            if log_before is not None and log_before.st_size and stat.S_ISREG(log_before.st_mode):
-                try:
-                    import importlib.util as _ilu
-                    _al_p = Path(__file__).resolve().with_name("audit_ledger.py")
-                    _spec = _ilu.spec_from_file_location(
-                        "henke_audit_ledger", str(_al_p))
-                    _al_mod = _ilu.module_from_spec(_spec) if _spec else None
-                    if _al_mod is not None:
-                        _spec.loader.exec_module(_al_mod)  # type: ignore[union-attr]
-                    _vlc = getattr(_al_mod, "verify_log_chain", None)
-                except Exception:
-                    _vlc = None  # type: ignore[assignment]
-                if _vlc is None:
-                    print("ERRO: verify_log_chain indisponível — append no "
-                          "log recusado.", file=sys.stderr)
-                    return 2
-                _eff_st = repo_root / ".henke" if _is_canonical else _ext_state_root
-                _chain_errors, _last = _vlc(
-                    exec_log_path,
-                    repo_root=repo_root,
-                    state_root=_eff_st,
-                    allow_unanchored_append=True,
-                )
-                try:
-                    from henke.rs_custody import (
-                        is_exec_tip_unanchored as _is_tip_unanchored,
-                        load_v2_seal as _load_v2_seal,
-                    )
-                    _seal = _load_v2_seal(repo_root, state_root=_eff_st)
-                    _tip_was_unanchored = _is_tip_unanchored(repo_root, state_root=_eff_st)
-                except (ImportError, OSError, ValueError):
-                    _seal = None
-                    _tip_was_unanchored = False
-                if isinstance(_seal, dict) and _seal.get("certified") is False:
-                    print(
-                        "AVISO: [UNVERIFIED] UNANCHORED-HISTORY-EXCEPTION ativo neste estado — "
-                        "o histórico v2 anterior permanece não certificado (audit_ledger reprovará).",
-                        file=sys.stderr,
-                    )
-                if _chain_errors:
-                    for _e in _chain_errors[:5]:
-                        print(f"ERRO: {_e}", file=sys.stderr)
-                    print(
-                        "ERRO: exec_log existente falhou a verificação de "
-                        "integridade — append recusado (remova o log "
-                        "corrompido explicitamente se for recomeçar).",
-                        file=sys.stderr,
-                    )
-                    return 2
-                try:
-                    lines = [
-                        ln.strip()
-                        for ln in exec_log_path.read_text(encoding="utf-8").splitlines()
-                        if ln.strip()
-                    ]
-                    if lines:
-                        last_obj = json.loads(lines[-1])
-                        prev_hash = str(last_obj.get("entry_hash", prev_hash))
-                    _origin_unanchored = bool(lines) and (
-                        (isinstance(_seal, dict) and _seal.get("certified") is False)
-                        or _tip_was_unanchored
-                    )
-                    if _last is not None and prev_hash != _last:
-                        print("ERRO: exec_log mudou entre a verificação da "
-                              "cadeia e o append (ponta divergente) — "
-                              "append recusado.", file=sys.stderr)
-                        return 2
-                except Exception as exc:
-                    print(f"ERRO: Log de execução corrompido em '{exec_log_path}': {exc}", file=sys.stderr)
-                    return 2
-
-            # BANCA-B1: hash e persistência devem cobrir o MESMO valor de exit —
-            # o verificador recompõe a cadeia do campo persistido ('exit': 124
-            # em timeout). Hashear o rc real enquanto grava 124 envenenava a
-            # cadeia: todo exec seguinte era recusado (wedge permanente).
-            _persisted_exit = rc if not timed_out else 124
-
-            # F-05: schema verbatim de PROTOCOLO §6 — o comando digitado
-            # (`args`), o argv efetivamente executado e o executável
-            # resolvido são gravados; " ".join() era só display e perdia
-            # aspas/escapes (não reexecutável).
-            resolved_exe = exec_tokens[0] if exec_tokens else None
-            # snapshot = identidade de replay do que executou (argv resolvido
-            # + cwd + binário) — PROTOCOLO §6 exige o campo.
-            ctx_snapshot = hashlib.sha256(json.dumps({
-                "argv_resolvido": list(exec_tokens),
-                "cwd": str(repo_root),
-                "executavel_resolvido": resolved_exe,
-            }, sort_keys=True).encode("utf-8")).hexdigest()
-            log_entry = {
-                "timestamp": _now_iso(),
-                "cmd": cmd_str,
-                "args": list(cmd_tokens),
-                "cwd": str(repo_root),
-                "shell": False,
-                "executavel_resolvido": resolved_exe,
-                "argv_resolvido": list(exec_tokens),
-                "snapshot": ctx_snapshot,
-                "exit": _persisted_exit,
-                "timed_out": timed_out,
-                "testes_descobertos": discovered,
-                "testes_passados": passed,
-                # P0-02: por que a evidência vale/não vale — auditável.
-                "evidence_reason": _verdict.reason,
-                "stdout_sha256": stdout_sha256,
-                "prev_hash": prev_hash,
-            }
-            # r4-A: o pipe (prev|cmd|exit|…|reason) deixava args/cwd/snapshot
-            # FORA do hash — forjá-los mantinha entry_hash e âncora. Hash do
-            # registro inteiro (fórmula JSON que o verificador já aceita).
-            entry_hash = hashlib.sha256(json.dumps(
-                log_entry, sort_keys=True, ensure_ascii=False).encode("utf-8")
-            ).hexdigest()
-            log_entry["entry_hash"] = entry_hash
-            # A1 (banca v11): valida/carrega o ledger ANTES do append —
-            # `return 2` aqui não precisa de rollback porque a linha nova
-            # ainda não existe. Antes, ledger corrompido wedgiava o exec_log
-            # para sempre (linha extra sem tip-update).
-            _ledger_pre: list[dict] | None = None
-            ledger_before: bytes | None = None
-            _is_test_invocation = bool(_verdict.is_test or is_test_command(cmd_tokens, cmd_str) or discovered > 0)
-            if _is_test_invocation:
-                _ledger_pre = []
-                try:
-                    ledger_before = ledger_path.read_bytes()
-                    loaded = json.loads(ledger_before.decode("utf-8"))
-                    if not isinstance(loaded, list):
-                        print(f"ERRO: Formato inválido em '{ledger_path}' (esperava lista JSON).", file=sys.stderr)
-                        return 2
-                    _ledger_pre = loaded
-                except FileNotFoundError:
-                    pass
-                except (OSError, ValueError) as exc:
-                    print(f"ERRO: Ledger corrompido em '{ledger_path}': {exc}", file=sys.stderr)
-                    return 2
-
-            try:
-                exec_log_path.parent.mkdir(parents=True, exist_ok=True)
-                mode = "x+b" if log_before is None else "r+b"
-                f = opened.enter_context(open(
-                    exec_log_path, mode, buffering=0,
-                    opener=lambda path, flags: os.open(path, flags | os.O_APPEND),
-                ))
-                if _inspect_implicit_state(repo_root, ledger_path, exec_log_path) != locked_identity:
-                    raise ValueError("diretório de estado mudou ao abrir o log")
-                info = os.fstat(f.fileno())
-                if log_before is not None and (
-                        not os.path.samestat(info, log_before)
-                        or (info.st_size, info.st_mtime_ns) != (log_before.st_size, log_before.st_mtime_ns)):
-                    raise ValueError("arquivo do log mudou após a leitura")
-                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
-                        or is_reparse_path(exec_log_path)
-                        or not os.path.samestat(info, exec_log_path.lstat())):
-                    raise ValueError("arquivo do log mudou durante a abertura")
-                _pre_size = info.st_size
-            except (OSError, ValueError) as exc:
-                print(f"ERRO: falha ao abrir exec_log: {exc}", file=sys.stderr)
-                return 2
-            ledger_written = False
-            try:
-                line = (json.dumps(log_entry, ensure_ascii=False) + os.linesep).encode("utf-8")
-                if f.write(line) != len(line):
-                    raise OSError("gravação parcial do exec_log")
-                os.fsync(f.fileno())
-                if _ledger_pre is not None:
-                    ledger_item = {
-                        "cmd": cmd_str,
-                        "args": list(cmd_tokens),
-                        "cwd": str(repo_root),
-                        "shell": False,
-                        "executavel_resolvido": resolved_exe,
-                        "argv_resolvido": list(exec_tokens),
-                        "snapshot": ctx_snapshot,
-                        "exit": _persisted_exit,
-                        "testes_descobertos": discovered,
-                        "testes_passados": passed,
-                        "stdout_sha256": stdout_sha256,
-                        "entry_hash": entry_hash,
-                    }
-                    new_key = _ledger_canon_key(ledger_item, str(repo_root))
-                    cmd_fallback_key = ("cmd", tuple(cmd_str.split()), os.path.normcase(str(repo_root)))
-                    had_prior_match = any(
-                        _ledger_canon_key(existing, str(repo_root)) in (new_key, cmd_fallback_key)
-                        for existing in _ledger_pre
-                    )
-                    if discovered > 0 or _persisted_exit != 0 or had_prior_match:
-                        filtered = [
-                            existing for existing in _ledger_pre
-                            if _ledger_canon_key(existing, str(repo_root)) not in (new_key, cmd_fallback_key)
-                        ]
-                        _write_exec_ledger(ledger_path, filtered + [ledger_item])
-                        ledger_written = True
-
-                _tip_kwargs = {"unanchored_origin": True} if _origin_unanchored else {}
-                if _is_canonical:
-                    _rs.record_exec_tip(repo_root, entry_hash, **_tip_kwargs)
-                else:
-                    from henke.rs_custody import record_exec_tip as _record_ext_tip
-                    _record_ext_tip(
-                        repo_root, entry_hash, state_root=_ext_state_root, **_tip_kwargs
-                    )
-            except (OSError, ValueError) as exc:
-                try:
-                    f.truncate(_pre_size)
-                    os.fsync(f.fileno())
-                except OSError as rollback_exc:
-                    print(f"ERRO: falha ao restaurar exec_log: {rollback_exc}", file=sys.stderr)
-                if ledger_written:
-                    try:
-                        if ledger_before is None:
-                            ledger_path.unlink(missing_ok=True)
-                        else:
-                            _write_exec_ledger(ledger_path, ledger_before)
-                    except OSError as rollback_exc:
-                        print(f"ERRO: falha ao restaurar ledger: {rollback_exc}", file=sys.stderr)
-                print(f"ERRO: falha de custódia do exec_log: {exc}",
-                      file=sys.stderr)
-                return 2
-            # O log já foi confirmado. Espelha o evento sob o mesmo lock,
-            # sem reverter a evidência principal se o espelho falhar.
-            try:
-                from henke.event_store import append_event
-                from henke.state_paths import state_dir
-                sdir_now = _absolute_state_path(state_dir(repo_root))
-                if not _is_canonical and sdir_now.is_relative_to(repo_root.absolute() / ".henke"):
-                    prev_sdir_env = os.environ.get("HENKE_STATE_DIR")
-                    os.environ["HENKE_STATE_DIR"] = str(_ext_state_root)
-                    try:
-                        append_event(repo_root, "exec", {"origin": "exec_log", "entry": log_entry},
-                                     pinned_parent=False)
-                    finally:
-                        if prev_sdir_env is None:
-                            os.environ.pop("HENKE_STATE_DIR", None)
-                        else:
-                            os.environ["HENKE_STATE_DIR"] = prev_sdir_env
-                else:
-                    pinned_events = os.name == "nt" and sdir_now.is_relative_to(
-                        repo_root.absolute() / ".henke")
-                    append_event(repo_root, "exec", {"origin": "exec_log", "entry": log_entry},
-                                 pinned_parent=pinned_events)
-            except Exception as exc:
-                with suppress(OSError, ValueError):
-                    print(f"AVISO: event_store mirror falhou: {exc}", file=sys.stderr)
-    except (TimeoutError, OSError) as exc:
+        _persisted_exit = rc if not timed_out else 124
+        _seq, _entry_hash, _log_entry = append_exec_log_entry(
+            repo_root,
+            cmd=cmd_str,
+            cmd_tokens=list(cmd_tokens),
+            argv_resolvido=list(exec_tokens),
+            exit_code=_persisted_exit,
+            stdout_sha256=stdout_sha256,
+            timed_out=timed_out,
+            testes_descobertos=discovered,
+            testes_passados=passed,
+            evidence_reason=_verdict.reason,
+            run_id=os.environ.get("HENKE_RUN_ID", "").strip() or None,
+            gate=os.environ.get("HENKE_GATE", "").strip() or None,
+            exec_log_path=exec_log_path,
+            ledger_path=ledger_path,
+            is_test_invocation=bool(
+                _verdict.is_test or is_test_command(cmd_tokens, cmd_str) or discovered > 0
+            ),
+            mirror_event=True,
+            current_identity=current_identity,
+        )
+    except (ExecLogError, TimeoutError, OSError) as exc:
         # banca-v18 (rev B-F12): OSError de _file_lock (mkdir EACCES/ELOOP
         # no .henke) escapava como traceback exit 1 — falha de infra é
         # diagnóstico padronizado, não crash.

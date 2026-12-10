@@ -27,12 +27,18 @@ Arquitetura de 2 passes por arquivo (alinhada com swe-2-max):
   - Pass Repo (`git ls-files`):
       * ENV-COMMITTED (`.env`, `*.pem`, `*.key`, `id_rsa` rastreados no Git)
 
-Códigos de saída:
-  0  zero hazards encontrados
+Códigos de saída (§2.10 — contrato de cobertura):
+  0  cobertura completa, zero hazards encontrados
   1  pelo menos 1 hazard encontrado
-  2  entrada inválida, arquivo(s) pulados por tamanho/legibilidade sem `--allow-oversize`
-     (lacuna de cobertura não declarada — segredo em arquivo grande não sai verde),
-     zero arquivos escaneados ou stdout fechado
+  2  cobertura INCOMPLETA (reparse point, oversize, erro de leitura) — lacuna
+     declarada, nunca verde; ou entrada inválida, zero arquivos escaneados ou
+     stdout fechado
+  3  não-aplicável (`--na-on-empty` com 0 arquivos elegíveis)
+
+Dois campos distintos na saída JSON: `files_scanned` = arquivos efetivamente
+lidos; `coverage_complete` = nenhum reparse/oversize/erro. Reparse point é
+podado ANTES da descida (§2.11), então o conteúdo linkado nunca é lido — e a
+lacuna nunca é silenciosa: `coverage_complete == False` → exit 2, sempre.
 """
 from __future__ import annotations
 
@@ -67,6 +73,7 @@ if str(_SUITE_ROOT) not in sys.path:
     sys.path.insert(0, str(_SUITE_ROOT))
 import polyglot as _pg  # noqa: E402
 from henke.state_paths import sanitized_child_env  # noqa: E402
+from henke.winpath import is_reparse_entry  # noqa: E402
 
 MAX_FILE_BYTES = 2 * 1024 * 1024  # 2 MB cap (evita bundles/minified)
 # banca r4 — H4: `.pyw` é source Python que o Windows IMPORTA (importlib
@@ -89,15 +96,27 @@ SKIP_DIRS = {
 
 
 def _is_reparse_dir(p: Path) -> bool:
-    """Junction/symlink/reparse — portável py3.11+ (Path.is_junction é 3.12+).
-    Em dúvida, True: diretório que não lemos não é descido."""
-    try:
-        if p.is_symlink():
-            return True
-        st = p.lstat()
-    except OSError:
-        return True
-    return bool(getattr(st, "st_file_attributes", 0) & 0x400)
+    """Junction/symlink/reparse — delega ao canônico ``winpath.is_reparse_entry``.
+
+    A consolidação remove três cópias divergentes do mesmo predicado. O
+    canônico é fail-closed em ``OSError`` **e** ``AttributeError``; só
+    ``FileNotFoundError`` prova ausência. Aqui não há ``FileNotFoundError``
+    possível (o nome veio de ``os.walk``), então toda falha de leitura vira
+    presença presumida e o diretório é podado antes da descida.
+    """
+    return is_reparse_entry(p)
+
+
+def _record_gap(coverage_gaps: list[str] | None, reason: str) -> None:
+    """Registra uma lacuna de cobertura (§2.10): reparse point, oversize, erro.
+
+    A lacuna é sempre VISÍVEL — nunca uma ausência silenciosa. Cada motivo
+    entra uma vez só; o veredito final é `coverage_complete == False` → exit 2.
+    """
+    if coverage_gaps is None:
+        return
+    if reason not in coverage_gaps:
+        coverage_gaps.append(reason)
 
 
 def _is_ci_workflow(path: Path) -> bool:
@@ -1746,11 +1765,17 @@ def scan_path(target: Path, dist_mode: bool = False,
               legacy_file_scope: bool = False,
               fixtures_manifest: Path | None = None,
               suppressed_log: list[tuple[str, str, int, str]] | None = None,
-              excludes: list[str] | None = None
+              excludes: list[str] | None = None,
+              coverage_gaps: list[str] | None = None,
               ) -> tuple[int, list[tuple[str, str, str, str]], int]:
     """Escaneia arquivo ou diretório. Retorna (files_scanned, findings, oversize_skipped).
     `dist_mode` amplia extensões para bundles compilados (.js/.mjs/.cjs/.map/.html/.json)
-    e eleva o teto para 8MB por arquivo."""
+    e eleva o teto para 8MB por arquivo.
+
+    `coverage_gaps` (§2.10) recebe um motivo por reparse point encontrado —
+    diretório OU arquivo. A poda acontece ANTES da descida (§2.11): o
+    conteúdo linkado nunca é lido, e a lacuna é declarada, nunca silenciosa.
+    """
     if not target.exists():
         return 0, [], 0
     all_excludes = _load_scan_excludes(target, excludes)
@@ -1770,8 +1795,17 @@ def scan_path(target: Path, dist_mode: bool = False,
     target_res = target.resolve()
     for dirpath, dirnames, filenames in os.walk(target):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
-        dirnames[:] = [d for d in dirnames
-                       if not _is_reparse_dir(Path(dirpath) / d)]
+        # Poda ANTES da descida (§2.11): reparse point nunca é atravessado —
+        # e cada um é contado como lacuna de cobertura, não descartado em
+        # silêncio (era o C-03: payload oculto + veredito verde).
+        keep_dirs: list[str] = []
+        for d in dirnames:
+            dp = Path(dirpath) / d
+            if _is_reparse_dir(dp):
+                _record_gap(coverage_gaps, f"reparse_point:{dp}")
+                continue
+            keep_dirs.append(d)
+        dirnames[:] = keep_dirs
         if all_excludes:
             dirnames[:] = [
                 d for d in dirnames
@@ -1791,6 +1825,11 @@ def scan_path(target: Path, dist_mode: bool = False,
                 except ValueError:
                     pass
             if not _is_scan_eligible(p) and not (dist_mode and p.suffix.lower() in DIST_EXTS):
+                continue
+            # Arquivo linkado (symlink/junction): não lido — o alvo pode estar
+            # fora da árvore auditada. Contado como lacuna (exit 2).
+            if is_reparse_entry(p):
+                _record_gap(coverage_gaps, f"reparse_point:{p}")
                 continue
             sc, fnd, ov = scan_file(p, DIST_EXTS if dist_mode else None,
                                     DIST_MAX_FILE_BYTES if dist_mode else MAX_FILE_BYTES,
@@ -1814,8 +1853,9 @@ def main() -> None:
     ap.add_argument("--fixtures-manifest", type=Path, default=None,
                     help="Caminho explícito para hazard_fixtures_manifest.json")
     ap.add_argument("--allow-oversize", action="store_true",
-                    help="Aceita EXPLICITAMENTE a lacuna de cobertura de arquivos pulados "
-                         "por tamanho/legibilidade (oversize). Sem a flag, oversize>0 -> exit 2.")
+                    help="DECLARA a lacuna de cobertura de arquivos pulados por "
+                         "tamanho/legibilidade (oversize) na evidência. A lacuna "
+                         "continua sendo cobertura incompleta: exit 2 (§2.10).")
     ap.add_argument("--na-on-empty", action="store_true",
                     help="Emite exit 3 (N/A) quando 0 arquivos elegíveis forem escaneados e oversize=0.")
     ap.add_argument("--exclude", action="append", default=[],
@@ -1839,6 +1879,7 @@ def main() -> None:
     findings: list[tuple[str, str, str, str]] = []
     suppressed_log: list[tuple[str, str, int, str]] = []
     oversize = 0
+    coverage_gaps: list[str] = []
     for raw_p in targets:
         p = Path(raw_p)
         if not p.exists():
@@ -1848,11 +1889,13 @@ def main() -> None:
                                 legacy_file_scope=args.legacy_file_scope,
                                 fixtures_manifest=args.fixtures_manifest,
                                 suppressed_log=suppressed_log,
-                                excludes=args.exclude)
+                                excludes=args.exclude,
+                                coverage_gaps=coverage_gaps)
         total_files += sc
         findings.extend(fnd)
         oversize += ov
 
+    coverage_complete = not coverage_gaps and oversize == 0
     oversize_blocked = oversize > 0 and not args.allow_oversize
     oversize_gap = oversize > 0 and args.allow_oversize
 
@@ -1866,10 +1909,12 @@ def main() -> None:
             )
             print("NÃO-VEREDITO: 0 arquivos suportados escaneados.", file=sys.stderr)
             sys.exit(2)
-        if args.na_on_empty:
+        if args.na_on_empty and not coverage_gaps:
             if args.json:
                 print(json.dumps({
                     "files_scanned": 0,
+                    "coverage_complete": True,
+                    "coverage_gaps": [],
                     "oversize_skipped": 0,
                     "oversize_blocked": False,
                     "na": True,
@@ -1878,6 +1923,11 @@ def main() -> None:
                 }, ensure_ascii=False, indent=2))
             print("N/A: 0 arquivos suportados escaneados — portão não aplicável.", file=sys.stderr)
             sys.exit(3)
+        if coverage_gaps:
+            for gap in coverage_gaps:
+                print(f"COVERAGE-GAP: {gap}", file=sys.stderr)
+            print("NÃO-VEREDITO: cobertura incompleta (reparse/oversize/erro).", file=sys.stderr)
+            sys.exit(2)
         print("NÃO-VEREDITO: 0 arquivos suportados escaneados.", file=sys.stderr)
         sys.exit(2)
 
@@ -1885,6 +1935,10 @@ def main() -> None:
         if args.json:
             payload = {
                 "files_scanned": total_files,
+                # §2.10: dois campos DISTINTOS. Cobertura incompleta (reparse,
+                # oversize, erro) nunca é omitida em silêncio.
+                "coverage_complete": coverage_complete,
+                "coverage_gaps": list(coverage_gaps),
                 "oversize_skipped": oversize,
                 "oversize_blocked": oversize_blocked,
                 "findings": [
@@ -1927,6 +1981,21 @@ def main() -> None:
             "Re-execute com --allow-oversize para aceitar a lacuna explicitamente.",
             file=sys.stderr,
         )
+        sys.exit(2)
+
+    # §2.10: coverage_complete == False → exit 2, SEMPRE (mesmo com achados:
+    # achado + lacuna não é veredito completo). O oversize declarado via
+    # --allow-oversize continua sendo cobertura incompleta.
+    if not coverage_complete:
+        for gap in coverage_gaps:
+            print(f"COVERAGE-GAP: {gap}", file=sys.stderr)
+        if oversize_gap:
+            print(
+                f"COVERAGE-GAP: OVERSIZE-GAP: {oversize} arquivo(s) pulados sem análise "
+                "(--allow-oversize declarado) — cobertura incompleta.",
+                file=sys.stderr,
+            )
+        print("NÃO-VEREDITO: cobertura incompleta (reparse/oversize/erro).", file=sys.stderr)
         sys.exit(2)
 
     sys.exit(1 if findings else 0)

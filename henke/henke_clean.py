@@ -133,7 +133,7 @@ def _no_reparse(path: Path) -> bool:
     p = Path(path)
     for anc in [p, *p.parents]:
         try:
-            if anc.is_symlink():
+            if winpath.is_reparse_entry(anc):
                 return False
             st = anc.stat(follow_symlinks=False)
             if os.name == "nt" and (st.st_file_attributes & 0x400):  # REPARSE_POINT
@@ -150,7 +150,7 @@ def _is_reparse_dir(p: Path) -> bool:
     (``Path.is_junction`` só existe em 3.12+). Em dúvida, True (fail-closed):
     diretório que não conseguimos classificar não é atravessado."""
     try:
-        if p.is_symlink():
+        if winpath.is_reparse_entry(p):
             return True
         st = p.lstat()
     except OSError:
@@ -174,7 +174,7 @@ def _has_reparse_descendant(root: Path) -> bool:
         for name in filenames:
             p = Path(dirpath) / name
             try:
-                if p.is_symlink():
+                if winpath.is_reparse_entry(p):
                     return True
                 st = p.lstat()
                 if getattr(st, "st_file_attributes", 0) & 0x400:
@@ -195,7 +195,7 @@ def _ignore_reparse(dirpath: str, names: list) -> set:
     for name in names:
         p = Path(dirpath) / name
         try:
-            if p.is_symlink():
+            if winpath.is_reparse_entry(p):
                 skipped.add(name)
                 continue
             st = p.lstat()
@@ -303,7 +303,7 @@ def _quarantine_tree_safe(repo: Path, qroot: Path, batch_dir: Path) -> None:
     precisam ser diretórios reais — senão restore/purge age FORA do repo."""
     qroot_c = qroot.resolve()
     for cand in (qroot, batch_dir, batch_dir / "payload"):
-        if cand.is_symlink() or (cand.exists() and not _no_reparse(cand)):
+        if winpath.is_reparse_entry(cand) or (cand.exists() and not _no_reparse(cand)):
             raise ValueError(
                 f"reparse point na árvore de quarentena: {cand} — "
                 "operação recusada (possível redirecionamento)")

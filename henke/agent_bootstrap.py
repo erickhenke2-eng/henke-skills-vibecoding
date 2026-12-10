@@ -364,14 +364,62 @@ def _load_ack(repo: Path) -> dict | None:
 
 def _ack_tip_path(repo: Path) -> Path:
     """Âncora de emissão local, fora da árvore que o portão avalia."""
+    from henke.rs_io import _config_dir
     from henke.state_paths import secret_dir, secret_key_name
     from henke.winpath import resolve_filesystem_path
 
+    repo_res = resolve_filesystem_path(repo)
+    # §2.4 / C-06: a custódia de configuração é resolvida contra o repo
+    # AUDITADO (nunca o CWD) e recusa custódia dentro dele.
+    custody = resolve_filesystem_path(_config_dir(repo_res))
+    if custody.is_relative_to(repo_res):
+        raise ValueError("custódia de configuração não pode ficar dentro do repositório")
     root = resolve_filesystem_path(secret_dir(repo))
     path = _safe_file(root / "bootstrap" / (secret_key_name(repo) + ".tip"), root)
     if resolve_filesystem_path(path).is_relative_to(repo):
         raise ValueError("âncora de recibo deve ficar fora do repositório")
     return path
+
+
+def _ack_custody(repo: Path) -> tuple[str, str]:
+    """`(local, identidade)` da custódia da âncora de recibo.
+
+    C-13: a âncora de receipt vive no `secret_dir` — que muda quando
+    `HENKE_SECRET_DIR`/`APPDATA` mudam entre sessões. O recibo carrega o
+    par para que a sessão seguinte possa DIZER "a custódia está em X, eu
+    uso Y" em vez de acusar adulteração. `identity` = SHA-256 de
+    `(repo, secret_dir)`.
+    """
+    from henke.state_paths import secret_dir
+    from henke.winpath import resolve_filesystem_path
+
+    try:
+        sd = resolve_filesystem_path(secret_dir(repo))
+    except (OSError, TypeError, ValueError):
+        return "", ""
+    payload = json.dumps(
+        [os.path.normcase(str(resolve_filesystem_path(repo))),
+         os.path.normcase(str(sd))],
+        separators=(",", ":"), ensure_ascii=False,
+    )
+    return str(sd), hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _ack_custody_mismatch(repo: Path, receipt: dict) -> str | None:
+    """Mensagem `CUSTODY-LOCATION-MISMATCH` quando a custódia do receipt mudou."""
+    recorded = receipt.get("ack_custody_location")
+    if not isinstance(recorded, str) or not recorded.strip():
+        return None
+    current, _identity = _ack_custody(repo)
+    if not current:
+        return None
+    if os.path.normcase(recorded) == os.path.normcase(current):
+        return None
+    return (
+        "CUSTODY-LOCATION-MISMATCH: custódia desta run está em "
+        f"{recorded}, sessão atual usa {current}. "
+        "Não é evidência de adulteração. Verifique HENKE_CONFIG_DIR/APPDATA."
+    )
 
 
 def _load_tip(path: Path) -> str | None:
@@ -434,6 +482,13 @@ def ack_session(repo_root: Path | str, agent: str, mode: str) -> dict:
             "created_at": _iso_now(),
             "previous_chain_sha256": _load_tip(tip_path),
         }
+        # C-13: onde a custódia deste receipt estava. NÃO entra no
+        # hash-chain (a cadeia cobre os campos normativos) — é ponteiro de
+        # LOCAL, usado só para dizer "a custódia mudou" com nome.
+        _custody_loc, _custody_id = _ack_custody(repo)
+        if _custody_loc:
+            data["ack_custody_location"] = _custody_loc
+            data["ack_custody_identity"] = _custody_id
         data["chain_sha256"] = _chain_hash(data)
         _atomic_write(ack_path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
         if writes_inside_repo:
@@ -472,7 +527,19 @@ def validate_ack(
     if data.get("chain_sha256") != chain_sha:
         errors.append("SESSION-ACK-CHAIN: hash-chain inválido")
     if tip != chain_sha:
-        errors.append("SESSION-ACK-ANCHOR: âncora de emissão local divergente")
+        # C-13: âncora ausente COM custódia movida é divergência de LOCAL —
+        # dita pelo nome, sem acusação de adulteração e sem recriar nada.
+        _custody_mismatch = _ack_custody_mismatch(repo, data)
+        if _custody_mismatch:
+            errors.append(_custody_mismatch)
+            _current_loc, _ = _ack_custody(repo)
+            errors.append(
+                "CUSTODY-ANCHOR-NOT-FOUND: âncora de emissão local ausente no "
+                f"diretório de custódia esperado '{_current_loc}' — âncoras "
+                "nunca são recriadas automaticamente"
+            )
+        else:
+            errors.append("SESSION-ACK-ANCHOR: âncora de emissão local divergente")
     if data.get("protocol_sha256") != protocol_sha:
         errors.append("SESSION-ACK-PROTOCOL: hash do protocolo divergente")
     if data.get("mapa_sha256") != mapa_sha:

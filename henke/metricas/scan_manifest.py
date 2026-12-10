@@ -72,6 +72,12 @@ class IncrementalScanResult:
     reasons: tuple[str, ...]
     suppressions: tuple[tuple[str, str, int, str], ...] = ()
 
+    @property
+    def coverage_complete(self) -> bool:
+        """§2.10: exit 2 é exatamente 'cobertura incompleta' (reparse,
+        oversize, erro); 0/1/3 pressupõem cobertura completa."""
+        return self.exit_code != 2
+
 
 # ---------------------------------------------------------------------------
 # Lock de manifesto (não bloqueante, por scanner)
@@ -157,7 +163,7 @@ def _engine_sha256(spec: ScannerSpec) -> str:
 def _load_repo_scan_excludes(repo_root: Path) -> tuple[list[str], bytes]:
     """Carrega padrões de `<repo>/.henke/scan-excludes` e seus bytes brutos p/ fingerprint."""
     excludes_file = Path(repo_root) / ".henke" / "scan-excludes"
-    if not excludes_file.is_file() or winpath.is_reparse_path(excludes_file):
+    if not excludes_file.is_file() or winpath.is_reparse_entry(excludes_file):
         return [], b""
     try:
         raw = excludes_file.read_bytes()
@@ -507,6 +513,7 @@ def run_incremental_scan(repo_root: Path, spec: ScannerSpec, *,
         files_now: dict[str, dict] = {}
         unstable = False
         depth_truncated = False
+        reparse_skipped = False
         for entry in winpath.iter_tree(repo, prune_names=_pg.MANIFEST_PRUNE):
             if entry.kind == "error":
                 unstable = True
@@ -518,6 +525,10 @@ def run_incremental_scan(repo_root: Path, spec: ScannerSpec, *,
                 continue
             if entry.kind == "skipped":
                 reasons.append(f"skipped:{entry.reason}:{entry.relative_path}")
+                if "reparse" in str(entry.reason).lower():
+                    # §2.10/§2.11: reparse podado é lacuna de cobertura DECLARADA
+                    # (coverage_complete=False) → exit 2, nunca verde.
+                    reparse_skipped = True
                 continue
             if entry.kind != "file" or not _eligible(spec, entry.relative_path, mod):
                 continue
@@ -680,6 +691,11 @@ def run_incremental_scan(repo_root: Path, spec: ScannerSpec, *,
             exit_code = 2
         if exit_code != 1 and depth_truncated:
             reasons.append("depth_truncated:not_a_verdict")
+            exit_code = 2
+        if reparse_skipped:
+            # Cobertura incompleta (§2.10): reparse point não lido → exit 2,
+            # mesmo que haja achados (o resultado de achados segue no payload).
+            reasons.append("reparse_present:not_a_verdict")
             exit_code = 2
         return IncrementalScanResult(
             spec.scanner_id, exit_code, tuple(all_findings),

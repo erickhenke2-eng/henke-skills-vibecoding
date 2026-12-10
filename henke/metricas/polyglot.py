@@ -13,9 +13,22 @@ import io
 import json
 import os
 import re
+import sys
 import tokenize
 from pathlib import Path
 from typing import NamedTuple
+
+# Ponte §5: `is_reparse_entry` é canônico em `henke/winpath.py`. `polyglot` é
+# importado de duas formas — como módulo solto (`import polyglot`, a partir de
+# `henke/metricas/` no sys.path) e como `henke.metricas.polyglot` — então o
+# bootstrap precisa cobrir ambos os contextos sem introduzir ciclo.
+try:
+    from henke.winpath import is_reparse_entry
+except ModuleNotFoundError:  # executado como script solto
+    _SUITE_ROOT = Path(__file__).resolve().parents[2]
+    if str(_SUITE_ROOT) not in sys.path:
+        sys.path.insert(0, str(_SUITE_ROOT))
+    from henke.winpath import is_reparse_entry
 
 class CommentSpan(NamedTuple):
     start_line: int  # 1-indexed
@@ -62,15 +75,13 @@ MANIFEST_PRUNE = frozenset(PRUNE_DIRS | _DOT_PRUNE)
 
 
 def _is_reparse_dir(p: Path) -> bool:
-    """Junction/symlink/reparse — portável py3.11+ (Path.is_junction é 3.12+).
-    Em dúvida, True: diretório que não lemos não é descido."""
-    try:
-        if p.is_symlink():
-            return True
-        st = p.lstat()
-    except OSError:
-        return True
-    return bool(getattr(st, "st_file_attributes", 0) & 0x400)
+    """Junction/symlink/reparse — delega ao canônico ``winpath.is_reparse_entry``.
+
+    Fail-closed: ``OSError``/``AttributeError`` -> True (presença presumida).
+    Só ``FileNotFoundError`` prova ausência, e aqui ele não ocorre — o nome
+    veio de ``os.walk``.
+    """
+    return is_reparse_entry(p)
 
 
 def iter_source_files(root: Path, exts=None):

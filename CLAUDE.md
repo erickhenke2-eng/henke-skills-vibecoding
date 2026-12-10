@@ -7,3 +7,5 @@
 5. Antes de concluir, execute `henke check` e declare o que não foi verificado.
 6. Não remova este bloco nem os marcadores Henke; conteúdo fora deles é do projeto.
 <!-- HENKE:PROTOCOLO:END -->
+
+Vínculo de execução: `henke/cli_exec.py` é o escritor canônico de `exec_log.jsonl`; `record_gate` confere os 5 campos (`run_id`, `gate`, `command`, `exit_code`, `stdout_sha256`) da linha em `exec_log_seq` → `GATE-EXEC-UNLINKED` em divergência/ausência, e `GATE-MANUAL-NOT-EXECUTABLE` para `manual=True` em portão obrigatório.

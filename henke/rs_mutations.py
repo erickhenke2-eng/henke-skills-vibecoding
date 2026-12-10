@@ -10,14 +10,20 @@ import sys
 
 from henke.rs_custody import (
     _ANCHORED_FIELDS,
+    _approval_purpose,
     _append_evidence_manifest,
     _same_repo_path,
     confine_repo_path,
+    custody_identity,
+    custody_location,
     load_anchor_sidecar,
     manual_scope_sha256,
     read_spec_digest_and_scope,
+    review_level_of,
     write_anchor_sidecar,
     write_approval_token,
+    write_custody_marker,
+    write_verdict_sidecar,
 )
 from henke.rs_git import (
     _git_head,
@@ -167,6 +173,10 @@ def init_run(
         driver=driver,
         test_cmd=resolved_test_cmd,
     )
+    # C-13/F-03: a custódia local tem de estar FORA do repo auditado. Se a
+    # configuração apontar para dentro, a run não nasce (fail-closed).
+    custody_loc = custody_location(repo_r)
+    custody_id = custody_identity(repo_r, sd)
     data: dict = {
         "version": 1,
         "run_id": safe_id,
@@ -185,11 +195,15 @@ def init_run(
         "requires_human_auth": bool(requires_human_auth),
         "human_approval": "pending" if requires_human_auth else "not_required",
         "review_status": "not_required",
+        "review_level": "none",
+        "custody_location": custody_loc,
+        "custody_identity": custody_id,
         "gates": {},
         "scope_amendments": [],
         "approval_binding": {
             "head": head_start,
             "scope_sha256": scope_fp,
+            "spec_sha256": spec_sha256,
             "driver": driver,
             "run_id": safe_id,
             "repo": str(repo_r),
@@ -227,6 +241,8 @@ def init_run(
         state_root=sd,
         binding_scope_sha256=scope_fp,
     )
+    write_custody_marker(repo_r, state_root=sd)
+    write_verdict_sidecar(data, run_path=run_path, repo_root=repo_r, state_root=sd)
     return run_path
 
 
@@ -240,6 +256,75 @@ def _load_run(run_path: Path) -> dict:
     return data
 
 
+def _norm_command(value: object) -> str:
+    """Normaliza comando para comparação: colapsa espaços, tira aspas."""
+    return " ".join(str(value or "").split())
+
+
+def _verify_exec_log_link(
+    state_root: Path,
+    seq: int,
+    *,
+    run_id: str,
+    gate: str,
+    command: str,
+    exit_code: int,
+    evidence_sha256: str,
+) -> None:
+    """Confere os cinco campos de §2.14.2 na linha ``seq`` de ``exec_log.jsonl``.
+
+    Fail-closed: divergência **ou ausência** de qualquer campo →
+    ``GATE-EXEC-UNLINKED`` com o campo no motivo. Nunca aceito por omissão.
+
+    Hash de stdout sozinho não distingue "este portão, nesta run" de "alguma
+    execução que produziu bytes iguais" — daí os cinco.
+    """
+    log_p = state_root / "exec_log.jsonl"
+    if not log_p.is_file():
+        raise ValueError(
+            f"GATE-EXEC-UNLINKED: exec_log.jsonl ausente em {state_root} — "
+            "nenhuma execução para vincular"
+        )
+    lines = log_p.read_text(encoding="utf-8").splitlines()
+    if not isinstance(seq, int) or isinstance(seq, bool) or seq < 0 or seq >= len(lines):
+        raise ValueError(
+            f"GATE-EXEC-UNLINKED: exec_log_seq {seq!r} fora do range "
+            f"(0..{len(lines) - 1}) — linha inexistente"
+        )
+    try:
+        rec = json.loads(lines[seq])
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"GATE-EXEC-UNLINKED: linha {seq} de exec_log.jsonl não é JSON válido ({exc})"
+        ) from exc
+    if not isinstance(rec, dict):
+        raise ValueError(
+            f"GATE-EXEC-UNLINKED: linha {seq} de exec_log.jsonl não é um objeto"
+        )
+
+    # Campos exigidos. `cmd`/`exit` são os nomes históricos — audit_ledger.py
+    # (proibido) lê a cadeia prev_hash/entry_hash, então não são renomeados.
+    checks = (
+        ("run_id", rec.get("run_id"), run_id),
+        ("gate", rec.get("gate"), gate),
+        ("command", rec.get("command", rec.get("cmd")), _norm_command(command)),
+        ("exit_code", rec.get("exit_code", rec.get("exit")), int(exit_code)),
+        ("stdout_sha256", rec.get("stdout_sha256"), evidence_sha256),
+    )
+    for field, got, want in checks:
+        if got is None:
+            raise ValueError(
+                f"GATE-EXEC-UNLINKED: campo '{field}' ausente na linha {seq} de "
+                "exec_log.jsonl — ausência nunca é aceita por omissão"
+            )
+        got_n = _norm_command(got) if field == "command" else got
+        if got_n != want:
+            raise ValueError(
+                f"GATE-EXEC-UNLINKED: campo '{field}' diverge — "
+                f"exec_log={got!r} record_gate={want!r}"
+            )
+
+
 def record_gate(
     run_path: Path,
     gate_name: str,
@@ -250,14 +335,37 @@ def record_gate(
     evidence_file: str | Path | None = None,
     manual: bool = False,
     external: bool = False,
+    exec_log_seq: int | None = None,
+    waiver_evidence: dict | None = None,
+    review_meta: dict | None = None,
 ) -> dict:
-    """Registra o veredito de um portão na run e recalcula o outcome derivado."""
+    """Registra o veredito de um portão na run e recalcula o outcome derivado.
+
+    ``exec_log_seq`` (E2, §2.14.2): índice da linha de ``exec_log.jsonl`` que
+    produziu esta evidência. Exigido quando ``command`` está presente. A linha
+    precisa casar ``run_id``, ``gate``, ``command``, ``exit_code`` e
+    ``stdout_sha256``; divergência ou ausência de qualquer um →
+    ``GATE-EXEC-UNLINKED`` (fail-closed, nunca aceito por omissão).
+
+    ``waiver_evidence`` (C-12, §2.8): bloco de EVIDÊNCIA da dispensa de
+    dívida histórica. Sem ele, um ``exit 3`` de portão não-n/a-capable é
+    ``blocked`` — o booleano ``historical_debt_waived`` não é prova.
+
+    ``review_meta`` (C-02, §2.7): eixos extras da revisão Goldfish
+    (quórum, evidência externa, aprovador).
+    """
     has_cmd = bool(command and str(command).strip())
     has_ev = evidence_file is not None and str(evidence_file).strip() != ""
     if has_cmd != has_ev:
         raise ValueError(
             "evidência incompleta: informe command E evidence_file juntos "
             "(ou nenhum dos dois para atestação manual)"
+        )
+    if has_cmd and exec_log_seq is None:
+        raise ValueError(
+            "GATE-EXEC-UNLINKED: command exige exec_log_seq apontando para a "
+            "linha de exec_log.jsonl que produziu a evidência — sem ela o "
+            "vínculo não é verificável"
         )
     raw_run_p = Path(run_path)
     resolved_run_p = _validate_run_target(raw_run_p)
@@ -283,6 +391,16 @@ def record_gate(
         if not isinstance(gates, dict):
             gates = {}
             data["gates"] = gates
+        # E2 §2.14.1: `manual=True` é proibido para portão obrigatório. Portão
+        # obrigatório sempre tem execução efetiva — não existe "pulado".
+        _mand = data.get("mandatory_gates") or data.get("gates_required")
+        if manual and isinstance(_mand, list):
+            _mand_stems = {Path(str(m)).stem for m in _mand}
+            if gate_name in _mand or Path(str(gate_name)).stem in _mand_stems:
+                raise ValueError(
+                    f"GATE-MANUAL-NOT-EXECUTABLE: portão obrigatório '{gate_name}' "
+                    "não aceita atestação manual — exige execução efetiva"
+                )
         if evidence_path is not None:
             run_id = resolved_run_p.stem
             state_root = raw_run_p.parent.parent
@@ -330,6 +448,17 @@ def record_gate(
                     )
             if evidence_sha is None:
                 evidence_sha = hashlib.sha256(evidence_path.read_bytes()).hexdigest()
+            # E2 §2.14.2: confere os cinco campos na linha de exec_log.jsonl.
+            # Depois do hash, para comparar stdout_sha256 com a evidência real.
+            _verify_exec_log_link(
+                raw_run_p.parent.parent,
+                exec_log_seq,
+                run_id=resolved_run_p.stem,
+                gate=gate_name,
+                command=str(command),
+                exit_code=int(exit_code),
+                evidence_sha256=evidence_sha,
+            )
         entry: dict = {
             "exit_code": int(exit_code),
             "summary": summary,
@@ -340,6 +469,7 @@ def record_gate(
         if evidence_sha is not None:
             entry["command"] = str(command)
             entry["evidence_file"] = str(evidence_path)
+            entry["exec_log_seq"] = exec_log_seq
             entry["evidence_sha256"] = evidence_sha
             entry["evidence_source"] = str(source_resolved)
         if manual:
@@ -350,6 +480,8 @@ def record_gate(
                     f"portão '{gate_name}' já possui tríade física — "
                     "registro manual não pode sobrescrevê-la"
                 )
+        if isinstance(waiver_evidence, dict) and waiver_evidence:
+            entry["waiver_evidence"] = waiver_evidence
         try:
             _append_evidence_manifest(
                 resolved_run_p.stem,
@@ -369,15 +501,49 @@ def record_gate(
             ) from exc
         gates[gate_name] = entry
         if Path(str(gate_name)).stem == "goldfish_review":
-            if int(exit_code) == 0 and evidence_sha is not None and not manual:
+            _meta = review_meta if isinstance(review_meta, dict) else {}
+            _certified = bool(int(exit_code) == 0 and evidence_sha is not None and not manual)
+            _external_ev = bool(_meta.get("external_evidence"))
+            if _certified:
                 data["review_status"] = "goldfish_certified"
+                data["review_level"] = "external-evidence" if _external_ev else "recorded"
             else:
                 data["review_status"] = "goldfish_unavailable"
+                data["review_level"] = "none"
+            # Eixo 2 — independência DECLARADA (string; não é prova de independência).
+            if _meta.get("agent_id"):
+                data["review_agent_id"] = str(_meta.get("agent_id"))
+            # Eixo 4 — quórum M/N explícito (nunca "len > 0").
+            if _meta.get("quorum_required") is not None:
+                data["quorum_required"] = int(_meta.get("quorum_required"))
+                data["quorum_met"] = bool(_meta.get("quorum_met"))
+            else:
+                data["quorum_required"] = None
+                data["quorum_met"] = None
+            # Eixo 4 → eixo 5: sem quórum atingido NÃO há aprovação da revisão
+            # (quórum declarado e não atingido nunca vira "aprovado").
+            _quorum_ok = (
+                data.get("quorum_required") is None
+                or data.get("quorum_met") is True
+            )
+            # Eixo 5 — aprovação da revisão (campo PRÓPRIO, distinto do registro).
+            data["review_approved"] = bool(
+                _certified and _quorum_ok and _meta.get("review_approved", True)
+            )
+            data["approval_level"] = str(
+                _meta.get("approval_level")
+                or ("external-authority" if _external_ev else "local-cooperative")
+            )
         derived, reasons = derive_run_outcome(data, repo_root=repo_r)
         data["outcome"] = derived
         data["reasons"] = reasons
         data["updated_at"] = _now_iso()
         _atomic_write_json(resolved_run_p, data)
+        write_custody_marker(repo_r, state_root=resolved_run_p.parent.parent)
+        write_verdict_sidecar(
+            data, run_path=resolved_run_p, repo_root=repo_r,
+            state_root=resolved_run_p.parent.parent,
+        )
     return data
 
 
@@ -402,6 +568,10 @@ def amend_scope(run_path: Path, file_rel: str, reason: str) -> dict:
         data["reasons"] = reasons
         data["updated_at"] = _now_iso()
         _atomic_write_json(resolved_run_p, data)
+        write_verdict_sidecar(
+            data, run_path=resolved_run_p, repo_root=repo_r,
+            state_root=resolved_run_p.parent.parent,
+        )
     return data
 
 
@@ -534,13 +704,24 @@ def approve_run(
             data, resolved_run_p, _rr, _sc or {}, _b, expected_spec_sha256,
         )
         _BINDING_KEYS = {
-            "head", "scope_sha256", "driver", "run_id", "repo",
-            "bound_at", "dirty_start",
+            "head", "scope_sha256", "spec_sha256", "driver", "run_id", "repo",
+            "bound_at", "dirty_start", "approved_by", "purpose",
         }
         data["approval_binding"] = {k: v for k, v in _b.items() if k in _BINDING_KEYS}
         data["human_approval"] = "approved"
         data["approved_by"] = approver.strip() or "human"
         data["approved_at"] = _now_iso()
+        # C-01 §3.4: o binding novo carrega a IDENTIDADE de quem aprovou e o
+        # RÓTULO honesto do que foi aprovado (`purpose` é rótulo, não prova).
+        if isinstance(data.get("approval_binding"), dict):
+            data["approval_binding"]["approved_by"] = data["approved_by"]
+            data["approval_binding"]["purpose"] = _approval_purpose(data)
+            if data.get("spec_sha256") is not None:
+                data["approval_binding"]["spec_sha256"] = data.get("spec_sha256")
+        # C-02: aprovação humana da run com revisão registrada = revisão aprovada.
+        if review_level_of(data) in ("recorded", "external-evidence"):
+            data["review_level"] = "approved"
+            data["review_approved"] = True
         approved_head = _git_head(_rr)
         if expected_head is not None and approved_head != expected_head:
             raise ValueError(
@@ -560,4 +741,9 @@ def approve_run(
                 data["approval_binding"], data["approved_by"], resolved_run_p
             ) is None:
                 raise OSError("falha ao gravar o token de aprovação local")
+        write_custody_marker(_rr, state_root=resolved_run_p.parent.parent)
+        write_verdict_sidecar(
+            data, run_path=resolved_run_p, repo_root=_rr,
+            state_root=resolved_run_p.parent.parent,
+        )
     return data

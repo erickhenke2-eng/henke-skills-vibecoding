@@ -4,25 +4,41 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
 from henke.cli_exec import _cmd_exec
-from henke.winpath import resolve_filesystem_path
+from henke.winpath import is_reparse_entry, resolve_filesystem_path
 
 
 def _audit_tree_hash(out_dir: Path) -> tuple[int, str]:
+    """Hash da árvore de ``out_dir``, sem atravessar reparse points.
+
+    §2.11: ``rglob`` **atravessa** antes de filtrar — uma junction para fora
+    fazia o hash cobrir o alvo externo, e mutar esse alvo mudava o
+    ``tree_sha256`` de uma cópia que deveria ser isolada (F-04).
+
+    ``os.walk`` respeita a poda in-place de ``dirnames`` **antes** de descer.
+    Entradas reparse (symlink ou junction) são podadas; falha de leitura é
+    presença presumida, então o diretório não é descido.
+    """
     h = hashlib.sha256()
     count = 0
-    for p in sorted(out_dir.rglob("*")):
-        if not p.is_file() or p.is_symlink():
-            continue
-        rel = p.relative_to(out_dir).as_posix()
-        h.update(rel.encode("utf-8") + b"\0" + str(p.stat().st_size).encode() + b"\0")
-        with open(p, "rb") as _f:  # chunks: .git pode carregar packfiles de GB
-            for _chunk in iter(lambda: _f.read(1 << 20), b""):
-                h.update(_chunk)
-        count += 1
+    for dirpath, dirnames, filenames in os.walk(out_dir):
+        dirnames[:] = sorted(
+            d for d in dirnames if not is_reparse_entry(Path(dirpath) / d)
+        )
+        for fn in sorted(filenames):
+            p = Path(dirpath) / fn
+            if is_reparse_entry(p) or not p.is_file():
+                continue
+            rel = p.relative_to(out_dir).as_posix()
+            h.update(rel.encode("utf-8") + b"\0" + str(p.stat().st_size).encode() + b"\0")
+            with open(p, "rb") as _f:  # chunks: .git pode carregar packfiles de GB
+                for _chunk in iter(lambda: _f.read(1 << 20), b""):
+                    h.update(_chunk)
+            count += 1
     return count, h.hexdigest()
 
 

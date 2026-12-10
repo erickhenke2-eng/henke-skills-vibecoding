@@ -53,6 +53,7 @@ if str(_PKG_ROOT) not in sys.path:
     sys.path.insert(0, str(_PKG_ROOT))
 
 from henke._paths import suite_root as _suite_root  # noqa: E402
+from henke.cli_exec import ExecLogError, append_exec_log_entry  # noqa: E402
 from henke.gate_registry import GATE_MAP, GATES  # noqa: E402
 
 SUITE_ROOT = _suite_root()  # checkout OU <prefix>/henke_data (wheel)
@@ -276,6 +277,7 @@ def _record_gate_verdict(
     evidence_file: str | Path | None = None,
     manual: bool = False,
     external: bool = False,
+    exec_log_seq: int | None = None,
 ) -> None:
     """Grava o veredito na run. Levanta FileNotFoundError se a run não existe."""
     if not run_path.is_file():
@@ -285,7 +287,7 @@ def _record_gate_verdict(
         _rs_record_gate(
             run_path, gate_id, int(exit_code), summary,
             command=command, evidence_file=evidence_file, manual=manual,
-            external=external,
+            external=external, exec_log_seq=exec_log_seq,
         )
         return
     try:
@@ -334,7 +336,12 @@ def run_gates(repo_root: str, gates: list[str], run_id: str | None = None,
     `.henke/evidence/<run_id>/<gate>.out` e registrada como evidência física.
     """
     from henke.state_paths import sanitized_child_env, state_dir
-    from henke.winpath import resolve_filesystem_path
+    from henke.winpath import (
+        ensure_confined_dir,
+        is_reparse_entry,
+        resolve_filesystem_path,
+        write_bytes_confined,
+    )
 
     root = resolve_filesystem_path(repo_root)
     sdir = resolve_filesystem_path(state_dir(root))
@@ -354,6 +361,15 @@ def run_gates(repo_root: str, gates: list[str], run_id: str | None = None,
     evidence_dir: Path | None = None
     if run_path is not None:
         evidence_dir = run_path.parent.parent / "evidence" / run_path.stem
+        # F-02 (§2.12.1): o diretório de evidência é validado ANTES do
+        # `mkdir` e antes de qualquer execução. A validação tardia (no
+        # `record_gate`, depois da escrita) NÃO impede o overwrite externo:
+        # o byte já saiu. Recusa aqui = nada roda, nada é escrito.
+        if is_reparse_entry(evidence_dir):
+            raise ValueError(
+                f"diretório de evidência da run é symlink/junction: {evidence_dir}"
+            )
+        ensure_confined_dir(evidence_dir, create=False)
 
     child_env = sanitized_child_env(root)
 
@@ -394,6 +410,22 @@ def run_gates(repo_root: str, gates: list[str], run_id: str | None = None,
         except (OSError, ValueError, TypeError):
             spec_path = None
 
+    def _record_manual_attestation(
+        run_path: Path, gate_id: str, exit_code: int, sha: str, ms: int
+    ) -> None:
+        """Atestação manual (sem evidência de execução efetiva).
+
+        Portão obrigatório RECUSA atestação manual (§2.14.1) — nesse caso o
+        portão fica AUSENTE na run e o outcome deriva `blocked`. A recusa é
+        engolida de propósito: o efeito é run bloqueada, nunca verde.
+        """
+        try:
+            _record_gate_verdict(
+                run_path, gate_id, exit_code, sha, ms, manual=True,
+            )
+        except ValueError:
+            pass
+
     verdicts: list[dict] = []
     skipped: list[dict] = []
     _seen_ids: set[str] = set()
@@ -403,6 +435,7 @@ def run_gates(repo_root: str, gates: list[str], run_id: str | None = None,
                                  allow_external=allow_external_gates,
                                  run_id=getattr(run_path, "stem", None))
         external = False
+        executed = False
         # B4 (banca v11): dois tokens com o mesmo gate_id compartilham a chave
         # em run.gates, o .out e o manifesto — last-write-wins silencioso.
         # Duplicata vira não-veredito (exit 2) em vez de sobrescrever.
@@ -438,6 +471,7 @@ def run_gates(repo_root: str, gates: list[str], run_id: str | None = None,
                         cmd, cwd=root, env=child_env, max_output_bytes=_STREAM_CAP
                     )
                     sres = supervisor.wait(handle, timeout_sec=float(timeout_sec))
+                executed = True
                 ms = sres.duration_ms
                 out = (sres.stdout or "").replace("\r\n", "\n")
                 err = (sres.stderr or "").replace("\r\n", "\n").strip()
@@ -455,32 +489,68 @@ def run_gates(repo_root: str, gates: list[str], run_id: str | None = None,
 
         sha = hashlib.sha256(out.encode("utf-8")).hexdigest()
         evidence_file: Path | None = None
+        # Evidência = stdout+stderr da execução efetiva; o hash é o do
+        # ARQUIVO (bytes gravados), não o do texto — é o que `record_gate`
+        # confere contra `stdout_sha256` da linha do exec_log (§2.14.2).
+        evidence_bytes = ((out or "") + (err or "")).encode("utf-8")
+        evidence_sha = hashlib.sha256(evidence_bytes).hexdigest()
         if evidence_dir is not None:
             safe_gate = "".join(
                 c if c.isalnum() or c in ("-", "_", ".") else "_"
                 for c in str(gate_id)
             ).strip("._") or "gate"
-            evidence_dir.mkdir(parents=True, exist_ok=True)
-            evidence_file = evidence_dir / f"{safe_gate}.out"
             try:
-                evidence_file.write_text((out or "") + (err or ""), encoding="utf-8")
-            except OSError:
+                # F-02 (§2.12): valida o diretório ANTES do `mkdir` e grava
+                # pelo handle, sem seguir reparse (POSIX `O_NOFOLLOW`,
+                # Windows verificação no HANDLE). Destino reparse → recusa
+                # ANTES de escrever qualquer byte.
+                ensure_confined_dir(evidence_dir)
+                evidence_file = write_bytes_confined(
+                    evidence_dir / f"{safe_gate}.out", evidence_bytes
+                )
+            except (OSError, ValueError):
                 evidence_file = None
         if run_path is not None:
             if cmd_str and evidence_file is None:
                 # Evidência não pôde ser escrita → não existe tríade → não-veredito
                 # honesto (atestação manual exit 2), nunca crash nem verde.
-                _record_gate_verdict(
-                    run_path, gate_id, 2, sha, ms,
-                    command=None, evidence_file=None, manual=True,
-                )
+                _record_manual_attestation(run_path, gate_id, 2, sha, ms)
                 exit_code, cmd_str = 2, f"{cmd_str} [EVIDENCE-WRITE-FAILED]"
+            elif not executed:
+                # Nenhum processo rodou (portão desconhecido/duplicado): não há
+                # execução efetiva para vincular — atestação manual exit 2.
+                _record_manual_attestation(run_path, gate_id, exit_code, sha, ms)
             else:
-                _record_gate_verdict(
-                    run_path, gate_id, exit_code, sha, ms,
-                    command=cmd_str or f"gate-token:{token}", evidence_file=evidence_file,
-                    external=external,
-                )
+                # E2 §2.14.2: o vínculo nasce AQUI — no momento da execução
+                # efetiva — pelo escritor canônico do exec_log. `record_gate`
+                # confere os cinco campos depois; o executor jamais escreve o
+                # próprio veredito (prova circular).
+                try:
+                    seq, _ehash, _entry = append_exec_log_entry(
+                        root,
+                        cmd=cmd_str,
+                        cmd_tokens=list(cmd),
+                        argv_resolvido=list(cmd),
+                        exit_code=int(exit_code),
+                        stdout_sha256=evidence_sha,
+                        run_id=run_path.stem,
+                        gate=gate_id,
+                        exec_log_path=run_path.parent.parent / "exec_log.jsonl",
+                        ledger_path=run_path.parent.parent / "LEDGER.json",
+                    )
+                except ExecLogError as exc:
+                    # Sem vínculo o portão NÃO vira verde: fica ausente na run
+                    # (outcome `blocked`) e o veredito é exit 2 (cobertura
+                    # incompleta — §2.5 estado 4).
+                    _record_manual_attestation(run_path, gate_id, 2, sha, ms)
+                    exit_code = 2
+                    err = ((err or "") + f"\n[EXEC-LOG-UNLINKED: {exc}]").strip()
+                else:
+                    _record_gate_verdict(
+                        run_path, gate_id, exit_code, sha, ms,
+                        command=cmd_str or f"gate-token:{token}", evidence_file=evidence_file,
+                        external=external, exec_log_seq=seq,
+                    )
         verdicts.append({
             "gate": gate_id,
             "cmd": cmd_str,

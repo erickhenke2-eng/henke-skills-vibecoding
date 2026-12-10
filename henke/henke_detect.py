@@ -68,6 +68,17 @@ import re
 import sys
 from pathlib import Path
 
+# Ponte §5: `is_reparse_entry` é canônico em `henke/winpath.py`. Este módulo
+# roda como script solto (`python henke/henke_detect.py`) — o bootstrap
+# cobre os dois contextos sem introduzir ciclo.
+try:
+    from henke.winpath import is_reparse_entry
+except ModuleNotFoundError:  # executado como script solto
+    _SUITE_ROOT = Path(__file__).resolve().parents[1]
+    if str(_SUITE_ROOT) not in sys.path:
+        sys.path.insert(0, str(_SUITE_ROOT))
+    from henke.winpath import is_reparse_entry
+
 for _s in (sys.stdout, sys.stderr):
     if hasattr(_s, "reconfigure"):
         try:
@@ -103,7 +114,7 @@ def _is_reparse_dir(p: Path) -> bool:
     """Junction/symlink/reparse — portável py3.11+ (Path.is_junction é 3.12+).
     Em dúvida, True: diretório que não lemos não é descido."""
     try:
-        if p.is_symlink():
+        if is_reparse_entry(p):
             return True
         st = p.lstat()
     except OSError:

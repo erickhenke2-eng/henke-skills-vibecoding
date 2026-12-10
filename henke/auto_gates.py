@@ -1,6 +1,7 @@
 """auto_gates.py — Seams de portões, loop de rework (MAX_REWORK), estágio de testes e relatório PT-BR."""
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -23,7 +24,12 @@ from henke.auto_kernel import (
     record_gate,
     verify_run_file,
 )
-from henke.winpath import resolve_filesystem_path
+from henke.winpath import (
+    ensure_confined_dir,
+    is_reparse_entry,
+    resolve_filesystem_path,
+    write_bytes_confined,
+)
 
 
 def _invoke_gates(repo_root: Path, gates: list[str], run_id: str, timeout_sec: float,
@@ -229,6 +235,15 @@ def _execute_gates_with_rework(
     return gres, rework_attempts, driver_result
 
 
+def _test_cmd_tokens(test_cmd: str) -> list[str]:
+    """Tokens do `test_cmd` gravados verbatim no `exec_log.jsonl`."""
+    try:
+        tokens = shlex.split(str(test_cmd))
+    except ValueError:
+        tokens = []
+    return tokens or [str(test_cmd)]
+
+
 def _execute_project_tests(
     repo_root: Path,
     run_path: Path,
@@ -269,11 +284,20 @@ def _execute_project_tests(
     detail = f"{passed}/{discovered} testes" if discovered else "saída registrada no exec_log"
     tests_ev_dir = resolve_filesystem_path(run_path).parent.parent / "evidence" / run_id
     tests_ev: Path | None = None
+    evidence_bytes = (t_out or "").encode("utf-8")
     try:
-        tests_ev_dir.mkdir(parents=True, exist_ok=True)
-        tests_ev = tests_ev_dir / "tests.out"
-        tests_ev.write_text(t_out or "", encoding="utf-8")
-    except OSError:
+        # F-02 (§2.12): valida o diretório de evidência ANTES do `mkdir` e
+        # grava pelo handle, sem seguir reparse (POSIX `O_NOFOLLOW`,
+        # Windows verificação no HANDLE). Destino reparse → recusa ANTES de
+        # escrever qualquer byte — a validação tardia do `record_gate` não
+        # impediria o overwrite externo.
+        if is_reparse_entry(tests_ev_dir):
+            raise ValueError(
+                f"diretório de evidência da run é symlink/junction: {tests_ev_dir}"
+            )
+        ensure_confined_dir(tests_ev_dir)
+        tests_ev = write_bytes_confined(tests_ev_dir / "tests.out", evidence_bytes)
+    except (OSError, ValueError):
         tests_ev = None
     if tests_ev is None:
         record_gate(run_path, "tests", 2,
@@ -284,10 +308,42 @@ def _execute_project_tests(
                     "(runner reconhecido sem nenhum teste)", manual=True)
         detail = "0 testes descobertos — runner reconhecido"
     else:
-        record_gate(run_path, "tests", int(t_exit),
-                    f"test_cmd=`{test_cmd}` → {detail} "
-                    f"[{_verdict_reason}]",
-                    command=str(test_cmd), evidence_file=tests_ev)
+        # E2 §2.14.2: o vínculo nasce AQUI — o estágio de testes é quem executou
+        # o `test_cmd` e quem escreve o artefato de evidência, então é quem
+        # grava a linha canônica do `exec_log.jsonl` (escritor canônico).
+        # `record_gate` confere os cinco campos depois; o executor jamais
+        # escreve o próprio veredito (prova circular).
+        seq: int | None = None
+        from henke.cli_exec import ExecLogError, append_exec_log_entry
+        try:
+            seq, _entry_hash, _entry = append_exec_log_entry(
+                repo_root,
+                cmd=str(test_cmd),
+                cmd_tokens=_test_cmd_tokens(str(test_cmd)),
+                argv_resolvido=_test_cmd_tokens(str(test_cmd)),
+                exit_code=int(t_exit),
+                stdout_sha256=hashlib.sha256(evidence_bytes).hexdigest(),
+                testes_descobertos=int(discovered),
+                testes_passados=int(passed),
+                evidence_reason=_verdict_reason,
+                run_id=run_id,
+                gate="tests",
+                exec_log_path=Path(run_path).parent.parent / "exec_log.jsonl",
+                ledger_path=Path(run_path).parent.parent / "LEDGER.json",
+                is_test_invocation=True,
+            )
+        except (ExecLogError, OSError, ValueError) as exc:
+            # Sem vínculo o estágio de testes NÃO vira verde: atesta exit 2
+            # (cobertura incompleta) em vez de declarar sucesso sem prova.
+            record_gate(run_path, "tests", 2,
+                        f"test_cmd=`{test_cmd}` → EXEC-LOG-UNLINKED: {exc}", manual=True)
+            detail = "vínculo de execução recusado"
+        else:
+            record_gate(run_path, "tests", int(t_exit),
+                        f"test_cmd=`{test_cmd}` → {detail} "
+                        f"[{_verdict_reason}]",
+                        command=str(test_cmd), evidence_file=tests_ev,
+                        exec_log_seq=seq)
     _record_stage(run_path, "tests", f"test_cmd=`{test_cmd}` exit={t_exit} {detail}", exit_code=0 if t_exit == 0 else 1)
     return {"cmd": test_cmd, "exit": t_exit, "detail": detail}
 

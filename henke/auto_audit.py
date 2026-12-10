@@ -12,6 +12,7 @@ from henke.auto_kernel import (
     load_anchor_sidecar,
     record_gate,
 )
+from henke.winpath import is_reparse_entry
 
 # A3 (banca v10): excluir TODO .henke/ deixava o driver regravar
 # ratchet-baseline/fence/coverage-ledger mid-run sem o audit ver — só o estado
@@ -136,7 +137,7 @@ def _audit_driver_changes(repo_root: Path, run_path: Path, declared_changes: lis
                             continue
                         cur_p = Path(repo_root) / p
                         try:
-                            if cur_p.is_file() and not cur_p.is_symlink():
+                            if cur_p.is_file() and not is_reparse_entry(cur_p):
                                 cur_sha = hashlib.sha256(cur_p.read_bytes()).hexdigest()
                                 if cur_sha != want_sha or cur_p.stat().st_size != want.get("size"):
                                     new_ignored.append(f"{p} (conteúdo modificado)")

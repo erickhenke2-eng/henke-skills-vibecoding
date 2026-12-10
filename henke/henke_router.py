@@ -66,6 +66,7 @@ try:
         _FLEX_ARTICLES, _FLEX_ARTICLE_RE, _FLEX_GENDER_SUF,
         _flex_word, _flex_pattern, _has_flex_signal, _has_plain_flex_signal,
         DESTRUCTIVE_SIGNALS, PUBLISH_ONLY_SIGNALS, PUBLISH_SIGNALS,
+        SENSITIVE_PATH_HEADS,
     )
 except ImportError:  # execução standalone (python henke/henke_router.py)
     from security_signals import (  # type: ignore[no-redef]  # noqa: F401
@@ -74,6 +75,7 @@ except ImportError:  # execução standalone (python henke/henke_router.py)
         _FLEX_ARTICLES, _FLEX_ARTICLE_RE, _FLEX_GENDER_SUF,
         _flex_word, _flex_pattern, _has_flex_signal, _has_plain_flex_signal,
         DESTRUCTIVE_SIGNALS, PUBLISH_ONLY_SIGNALS, PUBLISH_SIGNALS,
+        SENSITIVE_PATH_HEADS,
     )
 _DESTRUCTIVE_SIGNALS = DESTRUCTIVE_SIGNALS
 _PUBLISH_SIGNALS = PUBLISH_SIGNALS
@@ -111,15 +113,71 @@ _AUDIT_NOMINAL_DESTRUCTIVE = frozenset({
     "flush", "trash", "prune", "pruned", "pruning",
     "unlink", "discard", "dispose",
 })
+# C-11 (spec §2.9): verbos e comandos git de operação também são substantivos
+# nominais de auditoria ("audita o rebase", "inspeciona o stash drop"). Sem isto,
+# `matched_destructive <= _AUDIT_NOMINAL_DESTRUCTIVE` falha e um pedido de
+# AUDITORIA vira EXECUTAR + requires_human_auth (falso-vermelho: "audita o
+# rebase" escalava para escrita). A distinção continua sendo feita por
+# `_LEADING_NOMINAL_DESTRUCTIVE_RE` / `_COMPOUND_DESTRUCTIVE_RE`: comando
+# shell explícito ("git rebase --abort", "faz rebase agora") NÃO é nominal.
+_GIT_NOMINAL_DESTRUCTIVE = frozenset({
+    "rebase", "rebased", "rebasing", "rebase --onto",
+    "revert", "reverted", "reverting", "reverter", "revertido", "revertida",
+    "reverta", "revertemos", "revert --no-commit",
+    "undo", "undone", "desfaz", "desfazer",
+    "stash drop", "stash pop", "stash clear",
+    "git reset", "reset --hard", "hard reset",
+    "git clean", "clean -fd", "clean -fdx", "clean -f",
+    "git restore", "restore --", "restore .", "restore --staged", "restore --source",
+    "checkout --", "checkout -f", "checkout .",
+    "branch -d", "branch -df", "branch -D",
+    "cherry-pick --no-commit", "merge --abort", "amend --no-edit",
+    "reflog expire", "update-ref -d", "filter-branch", "filter-repo",
+})
+_AUDIT_NOMINAL_DESTRUCTIVE = _AUDIT_NOMINAL_DESTRUCTIVE | _GIT_NOMINAL_DESTRUCTIVE
 _LEADING_NOMINAL_DESTRUCTIVE_RE = re.compile(
-    r"^(?:delete|clean|reset|drop|remove|flush|trash|prune|unlink|discard|dispose)\b"
+    r"^(?:delete|clean|reset|drop|remove|flush|trash|prune|unlink|discard|dispose"
+    r"|git|rebase|revert|undo|desfaz|stash|checkout|restore|branch"
+    r"|cherry-pick|merge|amend|reflog|filter-branch|filter-repo|update-ref)\b"
 )
 _COMPOUND_DESTRUCTIVE_RE = re.compile(
     r"(?:\b(?:e|and|depois|then)\s+|[,;]\s*)"
+    r"(?:(?:faz\w*|executa\w*|roda\w*|make|run)\s+)?"
     r"(?:deleta\w*|delet[ae]\w*|apaga\w*|apagu\w*|exclu\w*|remov\w*|"
     r"limp[ae]\w*|reset\w*|drop\b|wipe\b|truncate\b|destroy\b|purge\b|"
-    r"rm\b|del\b|format\b)"
+    r"rm\b|del\b|format\b"
+    r"|rebas\w*|revert\w*|undo\b|desfaz\w*|stash\b|checkout\b|restaur\w*|"
+    r"cherry-pick\b|merge\b|amend\b|reflog\b|update-ref\b|"
+    r"filter-(?:branch|repo)\b|branch\s+-d\b|"
+    r"git\s+(?:reset|clean|restore|rebase|revert|stash)\b)"
 )
+
+# --- C-10: ambiguidade bloqueia (spec §2.9) --------------------------------
+# Vocabulário CURTO, FECHADO e versionado de termos que, sozinhos, não declaram
+# intenção executável. NÃO é classificador semântico de intenção (proibido
+# pela spec): é uma lista auditável de termos vagos, comparada palavra a
+# palavra sobre `_norm_plain` (minúsculo, sem acento).
+#
+# Regra (determinística, sem ML): o pedido é AMBÍGUO quando contém ao menos um
+# destes termos E NÃO carrega nenhum sinal explícito de intenção — pergunta,
+# auditoria, plano, execução, operação destrutiva ou publicação. Nesse caso o
+# roteador trava em ANALISAR (sem escrita) e reporta `INTENT-AMBIGUOUS`.
+# Termo fora desta lista NUNCA é ambíguo ("refatorar", "documentar", "explicar"
+# seguem ANALISAR limpos).
+AMBIGUOUS_INTENT_TERMS = (
+    "lixeira",
+    "lixo",
+    "treta",
+    "cacilda",
+    "trambolhe",
+    "negócio",
+    "coisa",
+)
+_AMBIGUOUS_TERM_RES = tuple(
+    (term, re.compile(r"(?<![a-z0-9])" + re.escape(_norm_plain(term)) + r"(?![a-z0-9])"))
+    for term in AMBIGUOUS_INTENT_TERMS
+)
+INTENT_AMBIGUOUS_TEMPLATE = "INTENT-AMBIGUOUS: {terms} — esclareça ou aprove explicitamente"
 
 PLAN_SIGNALS = (
     "planeja", "plano", "spec", "mvp", "historias", "cartoes de tarefa",
@@ -478,6 +536,54 @@ def _touched_files(repo_root: Path | None) -> list[str]:
         return []
 
 
+# --- §2.6: risk_level — eixo INDEPENDENTE de requires_human_auth -----------
+# `requires_human_auth` é veto de publicação/destruição (PUBLISH_ONLY_SIGNALS +
+# DESTRUCTIVE_SIGNALS) e NÃO muda. `risk_level` classifica o RISCO da operação.
+# `mission_classifier` não serve como fonte (classifica stack do repositório,
+# não tem campo de risco). Política determinística, sem classificador novo:
+#
+#   | fator                  | fonte                                          |
+#   |------------------------|------------------------------------------------|
+#   | has_publish_only       | PUBLISH_ONLY_SIGNALS                           |
+#   | is_destructive_cmd     | DESTRUCTIVE_SIGNALS (mesmo veto já existente)  |
+#   | touches_sensitive_path | scope_paths: auth / secrets / migrations       |
+#
+#   risk_level = "high"   se qualquer fator acima for verdadeiro
+#              = "medium" se o modo é EXECUTAR (escrita) sem os fatores acima
+#              = "low"    caso contrário (ANALISAR/PLANEJAR = leitura)
+#
+# Rótulos: "low" | "medium" | "high" — mesmos três níveis da spec §3.9,
+# que os escreve em português ("baixo" | "medio" | "alto").
+#
+# `touches_sensitive_path`: o PRIMEIRO componente de cada segmento do caminho
+# (separado por `/`, `\`, `_`, `-`, `.`) está em `SENSITIVE_PATH_HEADS` —
+# `src/auth/login.py`, `config/secrets.yaml`, `db/migrations/001.sql`.
+# Arquivos `.env*` também contam. Nomes compostos cujo primeiro componente é
+# outro ("human_auth.py", "author.py", "tokenizer.ts") NÃO disparam: o
+# objetivo é marcar o DOMÍNIO tocado, não adivinhar intenção.
+# O vocabulário mora na fonte única (security_signals), não aqui.
+
+
+def _touches_sensitive_path(scope_paths: list[str]) -> bool:
+    """True se algum `scope_path` toca auth, secrets ou migrations (spec §2.6)."""
+    for raw in scope_paths or ():
+        norm = str(raw).replace("\\", "/").lower()
+        for seg in norm.split("/"):
+            if not seg:
+                continue
+            if seg.startswith(".env"):
+                return True
+            parts = [p for p in re.split(r"[^a-z0-9]+", seg) if p]
+            if parts and parts[0] in SENSITIVE_PATH_HEADS:
+                return True
+    return False
+
+
+def _ambiguous_intent_terms(norm_plain: str) -> list[str]:
+    """Termos vagos presentes no pedido (ordem determinística da constante)."""
+    return [term for term, rx in _AMBIGUOUS_TERM_RES if rx.search(norm_plain)]
+
+
 _TASK_VERBS = {signal.split()[0] for signal in
                (*EXEC_SIGNALS, *AUDIT_SIGNALS, *PLAN_SIGNALS, *COMPOUND_FIX_VERBS)}
 _TASK_VERBS.update(("configure", "configurar", "construir", "montar", "adicionar",
@@ -637,8 +743,9 @@ def _rank_skills(norm_p, mode, allowed, has_ui_touched, has_mode_signal,
     return top, confidence
 
 
-def route_request(prompt: str, repo_root: Path | None = None, suite_root: Path | None = None,
-                  *, scope_paths: list[str] | None = None) -> dict:
+def _route_core(prompt: str, repo_root: Path | None = None, suite_root: Path | None = None,
+                *, scope_paths: list[str] | None = None) -> tuple[dict, dict]:
+    """Núcleo do roteamento: devolve (dicionário de rota, eixos extras §3.9)."""
     if suite_root is None:
         suite_root = _suite_root()
     catalog, unrouted = load_catalog(suite_root)
@@ -699,8 +806,27 @@ def route_request(prompt: str, repo_root: Path | None = None, suite_root: Path |
         and re.match(r"^(app|aplicativo|sistema|site|landing page)\b", norm_plain)
     )
 
+    # C-10 (spec §2.9): ambiguidade BLOQUEIA — modo ANALISAR (sem escrita) e
+    # sinal `INTENT-AMBIGUOUS` na saída. Só é ambíguo o pedido que carrega um
+    # termo vago da constante E nenhum sinal explícito de intenção (pergunta,
+    # auditoria, plano, execução, operação destrutiva ou publicação).
+    ambiguous_terms = _ambiguous_intent_terms(norm_plain)
+    has_explicit_intent = bool(
+        is_question or has_audit or has_plan or has_exec_raw
+        or matched_destructive or has_publish_only
+    )
+    intent_ambiguous = bool(ambiguous_terms) and not has_explicit_intent
+    intent_ambiguous_terms = list(ambiguous_terms) if intent_ambiguous else []
+    intent_ambiguous_message = (
+        INTENT_AMBIGUOUS_TEMPLATE.format(terms=", ".join(intent_ambiguous_terms))
+        if intent_ambiguous else ""
+    )
+
     if forced_mode:
         mode = forced_mode
+    elif intent_ambiguous:
+        # Ambiguidade BLOQUEIA: nunca concede escrita (spec §2.9).
+        mode = "ANALISAR"
     elif is_question:
         mode = "ANALISAR"
     elif is_destructive_cmd or is_compound_exec or implicit_build_request:
@@ -717,6 +843,20 @@ def route_request(prompt: str, repo_root: Path | None = None, suite_root: Path |
     if scope_paths is None:
         scope_paths = _touched_files(repo_root)
     has_ui_touched = any(p.lower().endswith((".tsx", ".jsx", ".css", ".vue", ".svelte")) for p in scope_paths)
+
+    # §2.6: risk_level — eixo independente de requires_human_auth (que NÃO muda).
+    touches_sensitive_path = _touches_sensitive_path(scope_paths)
+    risk_factors = {
+        "has_publish_only": has_publish_only,
+        "is_destructive_cmd": is_destructive_cmd,
+        "touches_sensitive_path": touches_sensitive_path,
+    }
+    if any(risk_factors.values()):
+        risk_level = "high"
+    elif mode == "EXECUTAR":
+        risk_level = "medium"
+    else:
+        risk_level = "low"
 
     allowed = {}
     for sk in catalog:
@@ -757,7 +897,7 @@ def route_request(prompt: str, repo_root: Path | None = None, suite_root: Path |
         archetype = "CARPINTEIRO"
         gates_required = list(MODE_GATES["EXECUTAR"])
 
-    return {
+    route = {
         "mode": mode,
         "archetype": archetype,
         "confidence": confidence,
@@ -768,6 +908,47 @@ def route_request(prompt: str, repo_root: Path | None = None, suite_root: Path |
         "negative_rules_triggered": matched_negatives,
         "unrouted_catalog_skills": unrouted,
     }
+    diagnostics = {
+        "intent_ambiguous": intent_ambiguous,
+        "intent_ambiguous_terms": intent_ambiguous_terms,
+        "intent_ambiguous_message": intent_ambiguous_message,
+        "risk_level": risk_level,
+        "risk_factors": risk_factors,
+    }
+    return route, diagnostics
+
+
+def route_request(prompt: str, repo_root: Path | None = None, suite_root: Path | None = None,
+                  *, scope_paths: list[str] | None = None) -> dict:
+    """Roteia o pedido e devolve o dicionário de rota.
+
+    O dicionário de rota tem CHAVE FIXA: `henke.auto_policy._normalize_route`
+    (contrato do envelope/auto_driver) produz exatamente estas chaves e
+    `tests/test_skill_selection.py::test_compact_cli_round_trip` exige
+    igualdade exata entre os dois. Por isso os eixos extras (risco e
+    ambiguidade — spec §3.9) NÃO entram neste dicionário: ficam em
+    `route_diagnostics()` e na SAÍDA do CLI (`python -m henke.henke_router`).
+    """
+    route, _diagnostics = _route_core(prompt, repo_root, suite_root,
+                                      scope_paths=scope_paths)
+    return route
+
+
+def route_diagnostics(prompt: str, repo_root: Path | None = None,
+                      suite_root: Path | None = None,
+                      *, scope_paths: list[str] | None = None) -> dict:
+    """Eixos extras do roteador (spec §3.9) — risco da operação + ambiguidade.
+
+    - `risk_level`: "low" | "medium" | "high" (a spec §3.9 escreve os mesmos
+      três níveis em português: "baixo" | "medio" | "alto").
+    - `risk_factors`: os três fatores determinísticos do §2.6.
+    - `intent_ambiguous` / `intent_ambiguous_terms` / `intent_ambiguous_message`:
+      a ambiguidade BLOQUEIA (§2.9) e a mensagem é
+      `INTENT-AMBIGUOUS: <termo> — esclareça ou aprove explicitamente`.
+    """
+    _route, diagnostics = _route_core(prompt, repo_root, suite_root,
+                                      scope_paths=scope_paths)
+    return diagnostics
 
 
 def main() -> None:
@@ -793,10 +974,15 @@ def main() -> None:
         sys.exit(2)
 
     try:
-        result = route_request(args.prompt, repo_root=repo_root, suite_root=suite_root)
+        route, diagnostics = _route_core(args.prompt, repo_root=repo_root,
+                                         suite_root=suite_root)
     except (ValueError, OSError) as exc:
         print(f"SKILL-SELECTION: {exc}", file=sys.stderr)
         sys.exit(2)
+    # A SAÍDA do CLI carrega a rota + os eixos extras da spec §3.9
+    # (risco da operação e ambiguidade). O dicionário de rota puro (chave
+    # fixa, contrato do auto_driver) segue inalterado.
+    result = {**route, **diagnostics}
     try:
         if args.compact:
             compact_out = {
@@ -804,6 +990,11 @@ def main() -> None:
                 "archetype": result["archetype"],
                 "confidence": result["confidence"],
                 "requires_human_auth": result["requires_human_auth"],
+                "risk_level": result["risk_level"],
+                "risk_factors": result["risk_factors"],
+                "intent_ambiguous": result["intent_ambiguous"],
+                "intent_ambiguous_terms": result["intent_ambiguous_terms"],
+                "intent_ambiguous_message": result["intent_ambiguous_message"],
                 "gates_required": result["gates_required"],
                 "skills": result["skills"],
                 "scope_paths": result["scope_paths"],

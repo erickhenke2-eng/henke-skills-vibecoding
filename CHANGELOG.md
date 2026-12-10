@@ -6,6 +6,30 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 
 ---
 
+## [Unreleased] — Operação Fênix RC3 (operação G: governança)
+
+Candidata em staging da governança RC3 (`docs/designs/henke-rc3-governanca.md`), sobre a base RC2 `144af5e4`. **Nenhuma publicação/release**: a versão em `pyproject.toml` permanece `5.1.0rc2`.
+
+### Added
+- **Vínculo de execução de portão (§2.14.2):** `exec_log.jsonl` passa a ter **um único escritor** (`henke/cli_exec.py::append_exec_log_entry`), que grava a linha **no momento da execução efetiva** e carrega `run_id` + `gate` quando a execução é de portão. `record_gate` confere os cinco campos (`run_id`, `gate`, `command`, `exit_code`, `stdout_sha256` == hash do artefato de evidência) contra a linha apontada por `exec_log_seq` e recusa com `GATE-EXEC-UNLINKED` na ausência ou divergência de qualquer um deles. `record_gate` **não** cria a linha (seria prova circular).
+- **Recusa de atestado manual em portão obrigatório (§2.14.1):** `record_gate(..., manual=True)` com o portão em `mandatory_gates` passa a recusar com `GATE-MANUAL-NOT-EXECUTABLE`.
+- **Contrato de saída dos scanners (§2.10):** `coverage_complete` + `files_scanned` distintos; cobertura incompleta (reparse, oversize, erro de leitura) sai **exit 2** — nunca 0, nunca 1.
+- **Sidecar de veredito e identidade de aprovação (§3.3/§3.4):** campos de veredito (`outcome`, `human_approval`, `gates`, `run_id`) ancorados em sidecar evolutivo; `approval_binding` passa a exigir `approved_by` + `purpose`.
+- **Waiver com evidência (§2.8/§3.5):** `_exit_ok(gate, info)` + `_waiver_evidence_valid(gate, info)` centralizam a decisão; `exit 2` (cobertura incompleta) **nunca** vira dispensa; `hazard_scan` não é `n/a`-capable.
+- **Custódia declarada (§2.4):** `custody_location` + `custody_identity` na run; divergência entre sessões é reportada como `CUSTODY-LOCATION-MISMATCH` (informação, não veredito de adulteração) e âncora ausente **nunca** é recriada.
+
+### Changed
+- **Roteamento (§2.9):** intenção ambígua bloqueia em `ANALISAR` com `INTENT-AMBIGUOUS`; verbos git de operação (`rebase`, `revert`, `undo`, `stash drop`) deixam de ser classificados como destrutivos quando não são comando explícito nem verbo imperativo inicial; novo eixo `risk_level` (`low`/`medium`/`high`) **independente** de `requires_human_auth`.
+- **Goldfish (§2.7):** seis eixos explícitos (`review_status` + `review_level`, independência declarada vs. evidenciada, quórum M/N, aprovação da revisão, resultado mecânico); `goldfish_certified` continua válido na leitura e é tratado como `review_recorded`.
+- **Poda antes da descida (§2.11):** scanners percorrem a árvore sem atravessar reparse points; `assertless_scan` declara explicitamente a sua política diferente (segue links de propósito, com `require_inside` falha fechada).
+- **Confinamento durante a escrita de evidência (§2.12):** diretório de evidência validado antes do `mkdir`; destino escrito via handle, sem seguir reparse point.
+
+### Fixed
+- **C-03 (reparse fail-closed):** `is_reparse_entry` (Windows + POSIX) e a substituição de `is_symlink()` nos módulos de limpeza, detecção, instalação e auditoria — falha de leitura **nunca** é interpretada como ausência segura de reparse.
+- **`tree_sha256` (F-04):** o hash da árvore auditada não atravessa reparse points — mutar o alvo externo de uma junction não altera o hash da cópia.
+
+---
+
 ## [5.1.0-rc.2] - 2026-12-07 (PEP 440: `5.1.0rc2`)
 
 Release Candidate de hotfix e retrocompatibilidade sobre `main` (`7590b632`), restaurando contratos legítimos da Wave 10 e Wave 11 R2 validados contra evidências históricas reais mantendo intactas todas as guardas de segurança e custódia da Operação Fênix (`SCC=0`, `ChildSupervisor`, isolamento externo `ANALISAR`, catálogo 61 skills, `winpath`, `coverage_ci`, `mutant_hunt`).

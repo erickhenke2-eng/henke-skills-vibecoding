@@ -14,6 +14,9 @@ e watch, sem dependências fora da stdlib:
   explícita (sem ``os.walk``/``rglob``), nunca atravessando reparse points.
 * ``sha256_file``: hash em blocos com detecção de arquivo instável e
   rejeição de reparse points.
+* ``ensure_confined_dir`` / ``write_bytes_confined``: confinamento durante a
+  escrita de evidência (§2.12) — o diretório é validado ANTES do ``mkdir``,
+  o destino é aberto sem seguir reparse e a escrita acontece pelo handle.
 
 Decisões conservadoras além do mínimo do §3.2 (todas fail-closed):
 
@@ -33,6 +36,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+import errno
 import hashlib
 import os
 from pathlib import Path, PurePath
@@ -49,11 +53,14 @@ __all__ = [
     "resolve_filesystem_path",
     "safe_regular_file",
     "is_reparse_path",
+    "is_reparse_entry",
     "is_reserved_component",
     "assert_safe_relative",
     "is_within",
     "iter_tree",
     "sha256_file",
+    "ensure_confined_dir",
+    "write_bytes_confined",
 ]
 
 _IS_WIN = sys.platform == "win32"
@@ -342,6 +349,391 @@ def is_reparse_path(path: Path) -> bool:
     except OSError:
         return True
     return _st_is_reparse(st)
+
+
+def is_reparse_entry(p: Path) -> bool:
+    """True se a entrada é symlink (ambos) ou reparse point (Windows).
+
+    Fail-closed: falha de leitura NUNCA é ausência segura de reparse.
+
+    ``FileNotFoundError`` é a única exceção que prova ausência — a entrada não
+    existe, logo não há o que atravessar. ``OSError`` genérico (permissão,
+    handle inválido, corrida) não prova nada e presume presença.
+
+    Medido no Windows: junction tem ``st_file_attributes = 0x410`` e
+    ``is_symlink() = False`` — por isso o bit ``0x400`` é necessário.
+    ``st_file_attributes`` não existe em POSIX; o guard é obrigatório.
+    """
+    try:
+        if p.is_symlink():
+            return True
+        if os.name == "nt":
+            # `p.lstat()` (não `os.lstat`) para que o ponto de injeção usado
+            # pelos testes — `patch.object(Path, "lstat", ...)` — seja
+            # respeitado. `os.lstat` direto contornava o patch e a junction
+            # simulada era varrida.
+            return bool(p.lstat().st_file_attributes & _FILE_ATTRIBUTE_REPARSE_POINT)
+        return False
+    except FileNotFoundError:
+        return False
+    except (OSError, AttributeError):
+        return True   # falha de leitura NUNCA é ausência segura de reparse
+
+
+# --------------------------------------------------------------------------
+# Confinamento durante a escrita (F-02 / §2.12)
+# --------------------------------------------------------------------------
+#
+# A validação tardia (no `record_gate`, depois da escrita) NÃO impede o
+# overwrite externo: o byte já saiu. Por isso a contenção precisa acontecer
+# ANTES de qualquer escrita e a escrita precisa acontecer pelo HANDLE — um
+# path re-resolvido pode apontar para outro objeto no meio do caminho.
+#
+# Win32 (CreateFileW / GetFileInformationByHandleEx)
+_WIN_GENERIC_READ = 0x80000000
+_WIN_GENERIC_WRITE = 0x40000000
+_WIN_FILE_SHARE_READ = 0x00000001
+_WIN_FILE_SHARE_WRITE = 0x00000002
+_WIN_CREATE_NEW = 1
+_WIN_OPEN_ALWAYS = 4
+_WIN_OPEN_EXISTING = 3
+_WIN_FILE_ATTRIBUTE_NORMAL = 0x00000080
+_WIN_FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
+_WIN_FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
+_WIN_FILE_ATTRIBUTE_TAG_INFO = 9
+_WIN_ERROR_FILE_EXISTS = 80
+
+
+def _lstat_existing(path: Path):
+    """``os.lstat`` que distingue "inexistente" de "erro de leitura".
+
+    ``FileNotFoundError``/``NotADirectoryError`` provam ausência do nó;
+    qualquer outro ``OSError`` é erro de leitura — fail-closed: propaga.
+    """
+    try:
+        return _lstat(os.fspath(path))
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
+def _dir_chain(path: Path) -> list[Path]:
+    """Componentes do caminho absoluto, do mais externo ao mais interno.
+
+    A raiz do volume é excluída: ela não pode ser reparse point.
+    """
+    parts = path.parts
+    if not parts:
+        return []
+    if path.anchor:
+        chain: list[Path] = []
+        current = Path(path.anchor)
+        for part in parts[1:]:
+            current = current / part
+            chain.append(current)
+        return chain
+    return [Path(p) for p in parts]
+
+
+def ensure_confined_dir(path: Path | str, *, create: bool = True) -> Path:
+    """Valida — e opcionalmente cria — um diretório de evidência CONFINADO.
+
+    §2.12.1: a validação acontece ANTES do ``mkdir``. Um diretório de
+    evidência que seja symlink/junction/reparse point, ou que esteja sob um
+    ancestral reparse, é recusado **sem criar nada** — recusa tardia (depois
+    da escrita) não impede o overwrite externo.
+
+    - Cada componente existente da cadeia é inspecionado com
+      ``is_reparse_entry`` (fail-closed: erro de leitura presume reparse) e
+      tem de ser um diretório real.
+    - Com ``create=True`` os diretórios ausentes são criados um a um
+      (``os.mkdir``) e REVALIDADOS depois — um diretório que vire reparse
+      durante a criação é recusado.
+    - Com ``create=False`` nada é criado: só a cadeia existente é validada.
+    """
+    raw = Path(path)
+    target = Path(os.path.abspath(os.fspath(raw)))
+    missing: list[Path] = []
+    for node in _dir_chain(target):
+        if is_reparse_entry(node):
+            raise PathSafetyError(
+                f"diretório de evidência é symlink/junction/reparse point: {node}"
+            )
+        info = _lstat_existing(node)
+        if info is None:
+            missing.append(node)
+            continue
+        if not stat_mod.S_ISDIR(info.st_mode):
+            raise PathSafetyError(f"componente do caminho não é diretório: {node}")
+    if not missing or not create:
+        return target
+    for node in missing:
+        try:
+            os.mkdir(os.fspath(node), 0o700)
+        except FileExistsError:
+            pass  # corrida: outro criou — revalida abaixo
+        except OSError as exc:
+            raise PathSafetyError(
+                f"não foi possível criar diretório de evidência: {node}: {exc}"
+            ) from exc
+        # Revalidação pós-criação (TOCTOU): o diretório criado tem de ser um
+        # diretório real, não reparse.
+        if is_reparse_entry(node):
+            raise PathSafetyError(
+                "diretório de evidência virou symlink/junction durante a "
+                f"criação: {node}"
+            )
+        info = _lstat_existing(node)
+        if info is None or not stat_mod.S_ISDIR(info.st_mode):
+            raise PathSafetyError(f"diretório de evidência inseguro: {node}")
+    return target
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    """Escreve tudo no descritor (o Windows pode escrever em pedaços)."""
+    view = memoryview(data)
+    while len(view):
+        written = os.write(fd, view)
+        view = view[written:]
+
+
+def _win_extended(path: str) -> str:
+    """Prefixa ``\\\\?\\`` para o CreateFileW (caminhos absolutos longos)."""
+    if path.startswith("\\\\?\\"):
+        return path
+    if path.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + path[2:]
+    return "\\\\?\\" + path
+
+
+def _win_open_handle(
+    path: str, *, access: int, share: int, disposition: int, flags: int
+):
+    """Abre ``path`` no Windows e devolve o HANDLE bruto (falha → OSError)."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel32.CreateFileW
+    create.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    create.restype = wintypes.HANDLE
+    handle = create(
+        _win_extended(path), access, share, None, disposition, flags, None
+    )
+    invalid = ctypes.c_void_p(-1).value
+    if handle is None or handle == invalid:
+        err = ctypes.get_last_error()
+        raise OSError(err, ctypes.FormatError(err), path)
+    return handle
+
+
+def _win_handle_is_reparse(handle) -> bool:
+    """True se o HANDLE aponta para um reparse point (symlink/junction).
+
+    O atributo é lido **no handle** (não no path): com
+    ``FILE_FLAG_OPEN_REPARSE_POINT`` o handle refere-se ao próprio reparse
+    point, então a leitura é honesta.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    class _FILE_ATTRIBUTE_TAG_INFO(ctypes.Structure):
+        _fields_ = [
+            ("FileAttributes", wintypes.DWORD),
+            ("ReparseTag", wintypes.DWORD),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    get_info = kernel32.GetFileInformationByHandleEx
+    get_info.argtypes = [
+        wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD,
+    ]
+    get_info.restype = wintypes.BOOL
+    info = _FILE_ATTRIBUTE_TAG_INFO()
+    ok = get_info(
+        handle, _WIN_FILE_ATTRIBUTE_TAG_INFO, ctypes.byref(info),
+        ctypes.sizeof(info),
+    )
+    if not ok:
+        err = ctypes.get_last_error()
+        raise OSError(err, ctypes.FormatError(err))
+    return bool(info.FileAttributes & _FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _win_close_handle(handle) -> None:
+    """Fecha um HANDLE bruto (ignora falha de fechamento)."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    close = kernel32.CloseHandle
+    close.argtypes = [wintypes.HANDLE]
+    close.restype = wintypes.BOOL
+    close(handle)
+
+
+def _win_error_code(exc: OSError) -> int:
+    """Código de erro Win32 de uma ``OSError`` (``winerror`` ou ``errno``)."""
+    code = getattr(exc, "winerror", None)
+    if code is None:
+        code = exc.errno
+    try:
+        return int(code or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _win_write_confined(target: Path, data: bytes, *, exclusive: bool) -> None:
+    """Escrita Windows: HANDLE do pai (sem delete share) + HANDLE do destino.
+
+    O pai é aberto com ``FILE_FLAG_OPEN_REPARSE_POINT`` e verificado — se for
+    junction/symlink, a escrita é recusada ANTES de qualquer byte. O share
+    mode sem ``FILE_SHARE_DELETE`` impede que o diretório seja renomeado
+    (trocado por junction) enquanto a escrita acontece. O destino é aberto
+    com ``FILE_FLAG_OPEN_REPARSE_POINT`` e tem o reparse verificado **no
+    handle**; a escrita acontece **via o handle**.
+    """
+    dir_handle = _win_open_handle(
+        str(target.parent),
+        access=_WIN_GENERIC_READ,
+        share=_WIN_FILE_SHARE_READ | _WIN_FILE_SHARE_WRITE,
+        disposition=_WIN_OPEN_EXISTING,
+        flags=_WIN_FILE_FLAG_BACKUP_SEMANTICS | _WIN_FILE_FLAG_OPEN_REPARSE_POINT,
+    )
+    try:
+        if _win_handle_is_reparse(dir_handle):
+            raise PathSafetyError(
+                "diretório de evidência é symlink/junction/reparse point: "
+                f"{target.parent}"
+            )
+        handle = None
+        try:
+            # `CREATE_NEW` primeiro: um destino já existente NÃO é truncado
+            # nem sobrescrito antes da checagem do HANDLE. `CREATE_NEW` falha
+            # com ERROR_FILE_EXISTS quando o destino existe (inclusive se for
+            # reparse) — nesse caso reabre para EXISTING e a checagem do
+            # HANDLE recusa o reparse, antes de qualquer byte.
+            try:
+                handle = _win_open_handle(
+                    str(target),
+                    access=_WIN_GENERIC_WRITE,
+                    share=_WIN_FILE_SHARE_READ,
+                    disposition=_WIN_CREATE_NEW,
+                    flags=_WIN_FILE_ATTRIBUTE_NORMAL | _WIN_FILE_FLAG_OPEN_REPARSE_POINT,
+                )
+            except OSError as exc:
+                if _win_error_code(exc) != _WIN_ERROR_FILE_EXISTS:
+                    raise
+                if exclusive:
+                    raise FileExistsError(
+                        errno.EEXIST, os.strerror(errno.EEXIST), str(target)
+                    ) from exc
+                handle = _win_open_handle(
+                    str(target),
+                    access=_WIN_GENERIC_WRITE,
+                    share=_WIN_FILE_SHARE_READ,
+                    disposition=_WIN_OPEN_EXISTING,
+                    flags=_WIN_FILE_ATTRIBUTE_NORMAL | _WIN_FILE_FLAG_OPEN_REPARSE_POINT,
+                )
+        except OSError:
+            if handle is not None:
+                _win_close_handle(handle)
+            raise
+        try:
+            if _win_handle_is_reparse(handle):
+                raise PathSafetyError(
+                    f"destino é symlink/junction/reparse point: {target}"
+                )
+            import msvcrt  # pragma: no cover - só existe no Windows
+
+            fd = msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_BINARY)
+            handle = None  # o fd assume a posse do HANDLE
+            try:
+                os.ftruncate(fd, 0)
+                _write_all(fd, data)
+            finally:
+                os.close(fd)
+        finally:
+            if handle is not None:
+                _win_close_handle(handle)
+    finally:
+        _win_close_handle(dir_handle)
+
+
+def _posix_write_confined(target: Path, data: bytes, *, exclusive: bool) -> None:
+    """Escrita POSIX: diretório pai aberto por fd e criação relativa a ele.
+
+    ``O_NOFOLLOW`` no fd do pai recusa um pai que seja symlink; ``dir_fd``
+    faz a criação do arquivo relativa ao diretório JÁ ABERTO — o nome não é
+    re-resolvido no meio do caminho. ``O_EXCL`` primeiro: um destino
+    existente não é truncado antes da checagem; ``O_NOFOLLOW`` recusa um
+    destino que seja symlink (ELOOP), sem escrever byte nenhum.
+    """
+    dir_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
+    dir_fd = os.open(os.fspath(target.parent), dir_flags)
+    try:
+        flags = (
+            os.O_WRONLY
+            | getattr(os, "O_BINARY", 0)
+            | getattr(os, "O_NOFOLLOW", 0)
+        )
+        try:
+            fd = os.open(
+                os.fspath(target.name), flags | os.O_CREAT | os.O_EXCL, 0o600,
+                dir_fd=dir_fd,
+            )
+        except FileExistsError:
+            if exclusive:
+                raise
+            fd = os.open(os.fspath(target.name), flags, 0o600, dir_fd=dir_fd)
+        try:
+            os.ftruncate(fd, 0)
+            _write_all(fd, data)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(dir_fd)
+
+
+def write_bytes_confined(
+    path: Path | str, data: bytes, *, exclusive: bool = False
+) -> Path:
+    """Escreve ``data`` em ``path`` sem seguir reparse points (§2.12.2).
+
+    - A cadeia de diretórios é validada ANTES (nenhum componente reparse) e o
+      diretório pai é aberto por HANDLE — assim ele não pode ser trocado por
+      junction enquanto a escrita acontece.
+    - Destino existente e reparse → recusa ANTES de escrever.
+    - POSIX: ``os.open`` com ``O_NOFOLLOW`` e ``dir_fd`` (criação relativa ao
+      diretório já aberto); ``O_EXCL`` quando ``exclusive``.
+    - Windows: ``CreateFileW`` com ``FILE_FLAG_OPEN_REPARSE_POINT`` — o
+      reparse é verificado **no HANDLE** e a escrita acontece **via o HANDLE**
+      (nunca via path re-resolvido).
+
+    Devolve o caminho gravado. Erros de política levantam
+    ``PathSafetyError``; erros de I/O levantam ``OSError``.
+    """
+    target = Path(os.path.abspath(os.fspath(Path(path))))
+    ensure_confined_dir(target.parent, create=False)
+    # F-02 (c): destino existente e reparse → recusa ANTES de abrir, criar
+    # ou escrever qualquer byte. A checagem no HANDLE (abaixo) continua
+    # sendo a autoritativa contra a corrida entre a checagem e a abertura.
+    if is_reparse_entry(target):
+        raise PathSafetyError(
+            f"destino é symlink/junction/reparse point: {target}"
+        )
+    payload = bytes(data)
+    if _IS_WIN:
+        _win_write_confined(target, payload, exclusive=exclusive)
+    else:
+        _posix_write_confined(target, payload, exclusive=exclusive)
+    return target
 
 
 def safe_regular_file(path: Path, root: Path) -> Path:

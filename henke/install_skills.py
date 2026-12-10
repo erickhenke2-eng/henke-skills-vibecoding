@@ -13,6 +13,17 @@ import sys
 import tempfile
 import time
 
+# Ponte §5: `is_reparse_entry` é canônico em `henke/winpath.py`. Este módulo
+# roda como script solto (`python henke/install_skills.py`) — o bootstrap
+# cobre os dois contextos sem introduzir ciclo.
+try:
+    from henke.winpath import is_reparse_entry
+except ModuleNotFoundError:  # executado como script solto
+    _SUITE_ROOT = Path(__file__).resolve().parents[1]
+    if str(_SUITE_ROOT) not in sys.path:
+        sys.path.insert(0, str(_SUITE_ROOT))
+    from henke.winpath import is_reparse_entry
+
 for _s in (sys.stdout, sys.stderr):
     if hasattr(_s, "reconfigure"):
         try:
@@ -91,7 +102,7 @@ def _assert_install_target(user_root: Path, target: Path) -> Path:
     cursor = root
     for part in relative.parts:
         cursor = cursor / part
-        if cursor.is_symlink():
+        if is_reparse_entry(cursor):
             raise ValueError(f"Ancestral de destino é link simbólico: {cursor}")
         try:
             st = cursor.lstat()
@@ -155,13 +166,13 @@ def inventory(repo):
         # Symlinks do repo-fonte não são seguidos — clone hostil com
         # `henke-x/leak -> ~/.ssh/config` instalaria conteúdo arbitrário na
         # área de skills (banca v7 — F-10).
-        if skill_dir.is_symlink() or not skill_dir.is_dir():
+        if is_reparse_entry(skill_dir) or not skill_dir.is_dir():
             continue
         repo_resolved = repo.resolve()
         for path in sorted(skill_dir.rglob("*")):
             # rglob pode descer em diretório-symlink (py<3.13): o resolved
             # tem que continuar dentro do repo — senão é link para fora.
-            if path.is_symlink() or not path.is_file():
+            if is_reparse_entry(path) or not path.is_file():
                 continue
             try:
                 if repo_resolved not in path.resolve().parents:
@@ -218,7 +229,7 @@ def inventory(repo):
                      or pkg_resolved in resolved.parents)
         if not (under_repo or under_pkg):
             continue
-        if src.is_symlink():
+        if is_reparse_entry(src):
             continue
         try:
             if src.stat().st_size > MAX_FILE_SIZE:
@@ -313,7 +324,7 @@ def safe_member(target, rel):
     cursor = target
     for part in rel_path.parts[:-1]:
         cursor = cursor / part
-        if cursor.is_symlink():
+        if is_reparse_entry(cursor):
             raise ValueError(f"Caminho de manifesto atravessa link simbólico: {rel}")
     return victim
 
@@ -356,7 +367,7 @@ def _publish(repo, targets, files, *, user_root):
         stale_map = {}
         for target in targets:
             _assert_install_target(user_root, target)
-            if target.is_symlink():
+            if is_reparse_entry(target):
                 raise ValueError(f"Destino com link simbólico: {target}")
             mkdir(target)
             stage = Path(tempfile.mkdtemp(prefix=".henke-install-", dir=target))
@@ -367,7 +378,7 @@ def _publish(repo, targets, files, *, user_root):
             victims = []
             for rel in stale:
                 victim = safe_member(target, rel)
-                if victim.is_symlink():
+                if is_reparse_entry(victim):
                     print(f"Aviso: zumbi ignorado por ser link simbólico: {victim}", file=sys.stderr)
                 elif victim.is_file():
                     # Só remove com prova de identidade via hash do manifesto v2.
@@ -390,11 +401,11 @@ def _publish(repo, targets, files, *, user_root):
                 cursor = target
                 for part in inside:
                     cursor = cursor / part
-                    if cursor.is_symlink():
+                    if is_reparse_entry(cursor):
                         raise ValueError(f"Destino com link simbólico: {cursor}")
                     if cursor.exists() and not cursor.is_dir():
                         raise FileExistsError(f"Caminho colide com arquivo existente (esperado diretório): {cursor}")
-                if destination.is_symlink():
+                if is_reparse_entry(destination):
                     raise ValueError(f"Destino com link simbólico: {destination}")
                 if destination.exists() and not destination.is_file():
                     raise ValueError(f"Destino não é arquivo: {destination}")
@@ -406,7 +417,7 @@ def _publish(repo, targets, files, *, user_root):
                 # skill instalada). O re-check por path não basta: resolve
                 # e confina às duas raízes legítimas (repo OU pacote).
                 _src = _resolve_source(repo, relative)
-                if _src.is_symlink():
+                if is_reparse_entry(_src):
                     raise ValueError(
                         f"Fonte virou link simbólico após o inventário: {relative}")
                 _roots = (Path(repo).resolve(),
@@ -426,7 +437,7 @@ def _publish(repo, targets, files, *, user_root):
                 backup.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(victim, backup)
             old_manifest = target / MANIFEST
-            if old_manifest.exists() and old_manifest.is_file() and not old_manifest.is_symlink():
+            if old_manifest.exists() and old_manifest.is_file() and not is_reparse_entry(old_manifest):
                 (stage / "old").mkdir(exist_ok=True)
                 shutil.copy2(old_manifest, stage / "old" / MANIFEST)
         for target, stage in zip(targets, transactions):
@@ -485,7 +496,7 @@ def _publish(repo, targets, files, *, user_root):
                     os.replace(backup, destination)
                 else:
                     try:
-                        if destination.is_file() or destination.is_symlink():
+                        if destination.is_file() or is_reparse_entry(destination):
                             destination.unlink()
                     except OSError:
                         pass

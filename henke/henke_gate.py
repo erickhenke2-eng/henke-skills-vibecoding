@@ -331,6 +331,21 @@ def main(argv=None):
             out = args.out or canonical_path
             canonical = Path(os.path.abspath(out)) == canonical_path or out.resolve() == canonical_path
             tip = _baseline_tip_path(repo) if canonical else None
+            if canonical and not tip.exists():
+                # C-13 / §2.4: sem recibo local, mas com cadeia de eventos na
+                # custódia → o local mudou entre sessões. Reportar, nunca
+                # recriar a âncora nem escolher outra custódia.
+                try:
+                    from henke.event_store import load_tip
+                    _events_tip = load_tip(repo)
+                except (ImportError, OSError, ValueError):
+                    _events_tip = None
+                if _events_tip is not None:
+                    print(
+                        "CUSTODY-LOCATION-MISMATCH: custódia de eventos presente "
+                        "sem recibo de baseline — verifique HENKE_SECRET_DIR antes "
+                        "de capturar.", file=sys.stderr,
+                    )
             if canonical:
                 out = safe_regular_file(canonical_path, repo)
             with _file_lock(tip) if tip is not None else nullcontext():

@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import secrets
 import sys
@@ -22,6 +23,26 @@ _POLICY_STUB_JSON = (
 )
 
 
+def _analisar_mode_declared(run_path: Path | None) -> bool:
+    """True se a sessão (HENKE_MODE) OU a run persistida declara modo ANALISAR.
+
+    F-05: modo ANALISAR é somente-leitura. A certificação Goldfish grava
+    artefatos (`review_status` na run e/ou envelope `.goldfish.json`), logo
+    não pode rodar em ANALISAR. Fail-closed: basta um dos dois declarar
+    ANALISAR para bloquear a escrita.
+    """
+    if os.environ.get("HENKE_MODE", "").strip().upper() == "ANALISAR":
+        return True
+    if run_path is not None:
+        try:
+            data = json.loads(run_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        if isinstance(data, dict):
+            return str(data.get("mode") or "").strip().upper() == "ANALISAR"
+    return False
+
+
 def _cmd_goldfish(
     repo_root: Path,
     spec_path: str | None = None,
@@ -37,10 +58,33 @@ def _cmd_goldfish(
       revisão em si.
     - SEM `--driver`: HARD STOP honesto — registra `review_status=goldfish_unavailable`
       na run (quando `--run` informado) e retorna 2.
+    - EM MODO ANALISAR (F-05): BLOQUEADO — não grava NADA (nem `review_status`
+      na run, nem envelope). Modo ANALISAR é somente-leitura; a resposta é
+      honesta e não-verde (exit 2), sem mutação de estado.
     """
     run_path = _resolve_run_ref(repo_root, run_ref) if run_ref else None
     if run_ref and run_path is None:
         print(f"ERRO: run '{run_ref}' não encontrada em {repo_root / '.henke' / 'runs'}.", file=sys.stderr)
+        return 2
+
+    # F-05: modo ANALISAR não pode escrever. Guard antes de QUALQUER escrita
+    # (run e envelope) — a leitura do arquivo da run é apenas leitura.
+    if _analisar_mode_declared(run_path):
+        motivo = ("modo ANALISAR é somente-leitura: a certificação Goldfish grava "
+                  "artefatos (review_status da run e/ou envelope .goldfish.json)")
+        if as_json:
+            print(json.dumps({
+                "status": "blocked",
+                "mode": "ANALISAR",
+                "reason": motivo,
+                "escrito": False,
+            }, ensure_ascii=False, indent=2))
+        print(
+            f"BLOQUEADO: {motivo}.\n"
+            "Nada foi escrito (run e envelope intactos).\n"
+            "Para certificar, rode em EXECUTAR (--mode EXECUTAR / HENKE_MODE=EXECUTAR).",
+            file=sys.stderr,
+        )
         return 2
 
     if not driver:

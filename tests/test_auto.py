@@ -28,6 +28,7 @@ if str(repo_root) not in sys.path:
 
 from henke import henke_auto
 from henke.run_state import approve_run, record_gate
+from henke.cli_exec import record_gate_with_exec_link
 import subprocess
 
 SUITE = Path(henke_auto.SUITE_ROOT)
@@ -56,8 +57,8 @@ def _record_physical_gate(rp: Path, repo, run_id: str, name: str, ec: int, summa
     ev_dir.mkdir(parents=True, exist_ok=True)
     ev = ev_dir / f"{name}.out"
     ev.write_text(f"fake gate output: {summary}\n", encoding="utf-8")
-    record_gate(rp, name, ec, summary,
-                command=f"fake-gate {name}", evidence_file=ev)
+    record_gate_with_exec_link(rp, name, ec, summary,
+                               command=f"fake-gate {name}", evidence_file=ev)
 
 
 def _fake_gates_ok(repo, gates, run_id, timeout_sec, test_cmd=None):

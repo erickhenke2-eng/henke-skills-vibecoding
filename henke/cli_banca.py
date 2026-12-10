@@ -19,6 +19,7 @@ este comando nunca executa um driver (mesma disciplina do goldfish).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -79,8 +80,46 @@ def _run_gate(script: Path, args: list[str], out_file: Path | None,
     return res.returncode
 
 
+def _repo_key(repo: Path) -> str:
+    """Chave curta e estável da identidade do repo (isolamento do dossiê, F-08)."""
+    norm = os.path.normcase(str(repo))
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:12]
+
+
+def _dossier_owner(out_dir: Path) -> str | None:
+    """Raiz registrada no `ledger.json` do dossiê existente (None se ausente/ilegível)."""
+    ledger_p = out_dir / "ledger.json"
+    if not ledger_p.is_file():
+        return None
+    try:
+        data = json.loads(ledger_p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    root = (data.get("metadata") or {}).get("root") if isinstance(data, dict) else None
+    return str(root) if root else None
+
+
+def _same_repo_path(stored: str, repo: Path) -> bool:
+    try:
+        a = os.path.normcase(os.path.abspath(stored.replace("/", os.sep)))
+        b = os.path.normcase(os.path.abspath(str(repo)))
+    except (OSError, ValueError):
+        return False
+    return a == b
+
+
 def _cmd_dossier(repo: Path, out_dir: Path) -> int:
     repo = repo.resolve()
+    # F-08: um dossiê nunca é reutilizado por outro repo. Recusa explícita
+    # (não sobrescreve nada) quando o --out já contém dossiê de outro repo.
+    _owner = _dossier_owner(out_dir)
+    if _owner is not None and not _same_repo_path(_owner, repo):
+        print(
+            f"ERRO: dossiê '{out_dir}' pertence a outro repositório "
+            f"({_owner}) — use um --out isolado por repo.",
+            file=sys.stderr,
+        )
+        return 2
     out_dir.mkdir(parents=True, exist_ok=True)
     rc_metrics = _run_gate(
         _PKG / "repo_signals.py", ["metrics", "--root", str(repo)],
@@ -168,13 +207,24 @@ reproduction e confidence. Sem prova física file:line = needs_validation
 
 
 def _cmd_consolidate(ledger_path: Path, critic_passes: list[str],
-                     verify: bool, min_pct: int) -> int:
+                     verify: bool, min_pct: int, quorum: int = 1) -> int:
     if not ledger_path.is_file():
         print(f"ERRO: ledger '{ledger_path}' inexistente.", file=sys.stderr)
         return 2
     if not critic_passes:
         print("ERRO: --critic <nome> obrigatório (>=1 passe adversarial).",
               file=sys.stderr)
+        return 2
+    if quorum < 1:
+        print("ERRO: --quorum deve ser >= 1.", file=sys.stderr)
+        return 2
+    if len(set(critic_passes)) < quorum:
+        # §2.7 eixo 4: quórum é M/N EXPLÍCITO, nunca `len > 0`.
+        print(
+            f"ERRO: QUORUM-NOT-MET: {len(set(critic_passes))}/{quorum} "
+            "revisores distintos nesta consolidação.",
+            file=sys.stderr,
+        )
         return 2
     try:
         data = json.loads(ledger_path.read_text(encoding="utf-8"))
@@ -191,6 +241,18 @@ def _cmd_consolidate(ledger_path: Path, critic_passes: list[str],
     for name in critic_passes:
         passes.append({"agent": name, "round": "cross-exam",
                        "scope": "banca adversarial"})
+    _distinct_total = {
+        p.get("agent") for p in passes
+        if isinstance(p, dict) and p.get("agent")
+    }
+    if len(_distinct_total) < quorum:
+        print(
+            f"ERRO: QUORUM-NOT-MET: {len(_distinct_total)}/{quorum} "
+            "revisores distintos no ledger acumulado.",
+            file=sys.stderr,
+        )
+        return 2
+    print(f"QUORUM {quorum}/{quorum}: {sorted(_distinct_total)}")
     ledger_path.write_text(
         json.dumps(data, indent=1, ensure_ascii=False) + "\n",
         encoding="utf-8")
@@ -208,14 +270,17 @@ def _cmd_consolidate(ledger_path: Path, critic_passes: list[str],
 
 def cmd_banca(args: argparse.Namespace) -> int:
     if args.banca_cmd == "dossier":
-        out = args.out or (Path(tempfile.gettempdir()) / "banca")
+        # F-08: o default já é isolado por identidade do repo.
+        out = args.out or (
+            Path(tempfile.gettempdir()) / "banca" / _repo_key(args.repo.resolve())
+        )
         return _cmd_dossier(args.repo, out)
     if args.banca_cmd == "envelope":
         return _cmd_envelope(args.dossier, args.auditor, args.front,
                              args.reports_dir)
     if args.banca_cmd == "consolidate":
         return _cmd_consolidate(args.ledger, args.critic, args.verify,
-                                args.min_pct)
+                                args.min_pct, getattr(args, "quorum", 1))
     print("ERRO: sub-ação de banca ausente.", file=sys.stderr)
     return 2
 
@@ -242,3 +307,5 @@ def register(sub) -> None:
     b_c.add_argument("--critic", action="append", default=[])
     b_c.add_argument("--verify", action="store_true")
     b_c.add_argument("--min-pct", type=int, default=90)
+    b_c.add_argument("--quorum", type=int, default=1,
+                     help="M/N: mínimo de revisores DISTINTOS (nunca `len > 0`)")

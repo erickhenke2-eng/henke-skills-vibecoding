@@ -127,6 +127,9 @@ Tabela de vereditos por exit code (idêntica ao que `rs_verify.py` aplica mecani
 
 Regra de fechamento: a run exige **≥1 portão com exit 0 real**; todo exit **1** reprova; exits **2** e **3** não reprovam por si só, mas uma run sem nenhum verde verdadeiro fica `blocked` (`ALL-GATES-N/A`). Corrija a raiz da falha em vez de tentar contornar a verificação.
 
+> **Vínculo de execução (`exec_log.jsonl`):** o escritor canônico é `henke/cli_exec.py` (`henke exec` e `henke check --record-run`); `record_gate` apenas CONFERE a linha apontada por `exec_log_seq`, que precisa carregar os 5 campos (`run_id`, `gate`, `command`, `exit_code`, `stdout_sha256`) — divergência ou ausência → `GATE-EXEC-UNLINKED`.
+> `manual=True` em portão de `mandatory_gates` → `GATE-MANUAL-NOT-EXECUTABLE`: portão obrigatório sempre tem execução efetiva.
+
 ---
 
 ## 5. Protocolo de Sentinels de Sessão (Wave 7)

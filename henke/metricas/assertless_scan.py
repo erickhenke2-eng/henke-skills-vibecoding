@@ -62,6 +62,14 @@ scanned once — an inflated `scanned` count is a false evidence line. Source is
 decoded as `utf-8-sig`, so a BOM written by a Windows editor is content, not a
 parse error.
 
+Reparse policy (RC3 §2.13): this scanner FOLLOWS links on purpose, mirroring
+pytest, so it does NOT prune reparse directories. Authority is enforced BY NAME
+via require_inside (an escape is an OSError, never a silent prune) and a read
+failure is never an empty directory: os.walk errors re-raise (halt_on_walk_error)
+and every unreadable/unparsable file returns 2. The summary therefore reports
+files_scanned and coverage_complete explicitly instead of implying coverage from
+a count.
+
 Exit codes — distinct meanings get distinct codes, and no error path may borrow
 a verdict's code:
   0  clean verdict  — every scanned test asserts on something
@@ -1619,6 +1627,9 @@ def collect(paths, allow_roots=()):
             # path; file-level duplicates still fold through file_key below.
             found, walked = [], set()
             for root, dirs, names in os.walk(p, followlinks=True, onerror=halt_on_walk_error):
+                # §2.13: NENHUMA poda de descida por reparse aqui — seguir links é
+                # deliberado (o pytest os atravessa) e a fuga é recusada por nome
+                # em require_inside. Só o ruído de build é podado.
                 # [HENKE-PATCH] poda de diretórios mortos (node_modules, target, dist...)
                 dirs[:] = [d for d in dirs if d not in _pg.MANIFEST_PRUNE]
                 try:
@@ -1763,10 +1774,13 @@ def run(argv):
         print(f"error: {e} ({excusal})", file=sys.stderr)
         return 2
 
+    files_scanned = len(files)
     scanned, findings = 0, []
     for f in files:
         out = scan_test_file(f, helpers)
         if out is None:
+            # §2.10/§2.13: arquivo ilegível/ilegal = cobertura incompleta →
+            # exit 2, nunca veredito verde sobre o que não foi lido.
             return 2
         n, file_findings = out
         scanned += n
@@ -1776,8 +1790,14 @@ def run(argv):
         print(f"error: no test functions found — nothing to audit ({excusal})", file=sys.stderr)
         return 3
 
+    # Chegar aqui prova que TODO arquivo coletado foi lido e parseado (erro de
+    # walk/leitura/parse já retornou 2) e que a travessia não podou descida.
+    coverage_complete = True
     lines = [f"{v:<13} {f}:{fn.lineno}  {fn.name}  {why}" for v, f, fn, why in findings]
-    lines.append(f"{scanned} test function(s) scanned, {len(findings)} finding(s) — {excusal}")
+    lines.append(
+        f"files_scanned={files_scanned} "
+        f"coverage_complete={str(coverage_complete).lower()} · "
+        f"{scanned} test function(s) scanned, {len(findings)} finding(s) — {excusal}")
     try:
         emit(lines)
     except (OSError, ValueError) as e:

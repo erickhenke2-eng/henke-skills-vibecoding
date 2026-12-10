@@ -256,6 +256,7 @@ class TestMetricGates(unittest.TestCase):
     def test_wave5_goldfish_cli_contracts(self):
         import tempfile
         from henke.run_state import init_run, record_gate, main as run_state_main
+        from henke.cli_exec import record_gate_with_exec_link
         from henke.henke_gate import check_baseline, capture_baseline
         from henke.metricas.mutant_hunt import main as mutant_main
         with tempfile.TemporaryDirectory() as tmp:
@@ -267,8 +268,8 @@ class TestMetricGates(unittest.TestCase):
             ev_dir.mkdir(parents=True, exist_ok=True)
             ev = ev_dir / "hazard_scan.out"
             ev.write_text("ok\n", encoding="utf-8")
-            record_gate(rf, "hazard_scan", 0, "ok",
-                        command="hazard_scan", evidence_file=str(ev))
+            record_gate_with_exec_link(rf, "hazard_scan", 0, "ok",
+                                       command="hazard_scan", evidence_file=str(ev))
             rc_ver = run_state_main(["verify", "--run", str(rf), "--json"])
             self.assertEqual(rc_ver, 0)
             mod = tp / "calc.py"

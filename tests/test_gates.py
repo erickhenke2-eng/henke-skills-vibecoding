@@ -25,6 +25,7 @@ if str(REPO_ROOT) not in sys.path:
 import henke.henke_gates as henke_gates
 from henke.henke_gates import MAX_REWORK, main as gates_main, run_gates
 from henke.run_state import derive_run_outcome, init_run, record_gate
+from henke.cli_exec import record_gate_with_exec_link
 
 GATE_OK_SRC = (
     "import sys\n"
@@ -167,8 +168,8 @@ class GatesRunnerTests(unittest.TestCase):
         for gate, ec in gate_exits.items():
             ev = self.repo / f"ev_{gate}.out"
             ev.write_text(f"evidencia {gate} exit {ec}", encoding="utf-8")
-            record_gate(run_path, gate, ec, f"{gate} → exit {ec}",
-                        command=f"python {gate}.py", evidence_file=ev)
+            record_gate_with_exec_link(run_path, gate, ec, f"{gate} → exit {ec}",
+                                       command=f"python {gate}.py", evidence_file=ev)
         return json.loads(run_path.read_text(encoding="utf-8"))
 
     def test_derive_na_gate_nao_reprova_mas_exige_verde(self):

@@ -87,6 +87,21 @@ def read_canonical_baseline(repo: Path | str) -> dict | None:
         path = safe_regular_file(repo_res / DEFAULT_BASELINE, repo_res)
         tip = _baseline_tip_path(repo_res)
         if not path.exists() and not tip.exists():
+            # C-13 / §2.4: recibo ausente com cadeia de eventos presente é
+            # divergência de LOCAL de custódia — dita pelo nome, nunca
+            # resolvida recriando âncora ou procurando em outro lugar.
+            try:
+                from henke.event_store import load_tip
+                _events_tip = load_tip(repo_res)
+            except (ImportError, OSError, ValueError):
+                _events_tip = None
+            if _events_tip is not None:
+                print(
+                    "CUSTODY-LOCATION-MISMATCH: baseline ausente, mas cadeia de "
+                    "eventos existe na custódia — verifique HENKE_SECRET_DIR/"
+                    "HENKE_CONFIG_DIR antes de recapturar.",
+                    file=sys.stderr,
+                )
             return None
         if not path.is_file() or not tip.is_file():
             raise ValueError("baseline ou recibo ausente; revise a custódia antes de recapturar com 'baseline --force'")

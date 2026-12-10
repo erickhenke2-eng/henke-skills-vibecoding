@@ -29,6 +29,14 @@ from pathlib import Path
 import re
 import sys
 
+# Ponte §5: `is_reparse_entry` é canônico em `henke/winpath.py`. O scanner roda
+# como script a partir de `henke/metricas/`, onde `henke` não é importável sem
+# o bootstrap — o mesmo padrão que `hazard_scan.py` já usa.
+_SUITE_ROOT = Path(__file__).resolve().parents[2]
+if str(_SUITE_ROOT) not in sys.path:
+    sys.path.insert(0, str(_SUITE_ROOT))
+from henke.winpath import is_reparse_entry  # noqa: E402
+
 for _s in (sys.stdout, sys.stderr, sys.stdin):
     if hasattr(_s, "reconfigure"):
         try:
@@ -228,15 +236,13 @@ def _extract_attrs(attrs_raw: str) -> list[tuple[str, str]]:
 
 
 def _is_reparse_dir(p: Path) -> bool:
-    """Junction/symlink/reparse — portável py3.11+ (Path.is_junction é 3.12+).
-    Em dúvida, True: diretório que não lemos não é descido."""
-    try:
-        if p.is_symlink():
-            return True
-        st = p.lstat()
-    except OSError:
-        return True
-    return bool(getattr(st, "st_file_attributes", 0) & 0x400)
+    """Junction/symlink/reparse — delega ao canônico ``winpath.is_reparse_entry``.
+
+    Fail-closed: ``OSError``/``AttributeError`` -> True (presença presumida).
+    Só ``FileNotFoundError`` prova ausência, e aqui ele não ocorre — o nome
+    veio de ``os.walk``.
+    """
+    return is_reparse_entry(p)
 
 
 def _scan_tag_close(content: str, start_after_name: int) -> int | None:
@@ -769,11 +775,17 @@ def scan_a11y_file(path: Path, root: Path | None = None) -> list[tuple[str, str,
     return scan_a11y_content(raw, loc)
 
 
-def scan_a11y_path(target: Path) -> tuple[int, list[tuple[str, str, str]], list[str]]:
+def scan_a11y_path(
+    target: Path,
+    coverage_gaps: list[str] | None = None,
+) -> tuple[int, list[tuple[str, str, str]], list[str]]:
     """Escaneia arquivo ou diretório recursivamente.
 
     Retorna (files_scanned, findings, unreadable). unreadable não-vazio é
-    erro de infraestrutura → exit 2, nunca verde por omissão."""
+    erro de infraestrutura → exit 2, nunca verde por omissão.
+
+    `coverage_gaps` (§2.10) recebe um motivo por reparse point podado: a poda
+    acontece ANTES da descida (§2.11) e a lacuna é DECLARADA, nunca silenciosa."""
     t = Path(target)
     if not t.exists():
         return 0, [], []
@@ -791,8 +803,17 @@ def scan_a11y_path(target: Path) -> tuple[int, list[tuple[str, str, str]], list[
     root_resolved = t.resolve()
     for dirpath, dirnames, filenames in os.walk(t):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
-        dirnames[:] = [d for d in dirnames
-                       if not _is_reparse_dir(Path(dirpath) / d)]
+        # Poda ANTES da descida (§2.11) + lacuna DECLARADA (§2.10): um
+        # reparse point nunca é atravessado em silêncio.
+        keep_dirs: list[str] = []
+        for d in dirnames:
+            dp = Path(dirpath) / d
+            if _is_reparse_dir(dp):
+                if coverage_gaps is not None:
+                    coverage_gaps.append(f"reparse_point:{dp}")
+                continue
+            keep_dirs.append(d)
+        dirnames[:] = keep_dirs
 
         for fn in sorted(filenames):
             fp = Path(dirpath) / fn
@@ -820,7 +841,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERRO: caminho inexistente: {args.path}", file=sys.stderr)
         return 2
 
-    files_scanned, findings, unreadable = scan_a11y_path(args.path)
+    coverage_gaps: list[str] = []
+    files_scanned, findings, unreadable = scan_a11y_path(
+        args.path, coverage_gaps=coverage_gaps
+    )
     if unreadable:
         print(
             f"ERRO: {len(unreadable)} arquivo(s) de UI ilegível(is): "
@@ -828,9 +852,26 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+    if coverage_gaps:
+        for gap in coverage_gaps:
+            print(f"COVERAGE-GAP: {gap}", file=sys.stderr)
+        print("NÃO-VEREDITO: cobertura incompleta (reparse).", file=sys.stderr)
+        if args.json:
+            print(json.dumps({
+                "files_scanned": files_scanned,
+                "coverage_complete": False,
+                "coverage_gaps": list(coverage_gaps),
+                "findings": [
+                    {"rule": r, "location": loc, "message": msg}
+                    for r, loc, msg in findings
+                ],
+            }, ensure_ascii=False, indent=2))
+        return 2
     if args.json:
         print(json.dumps({
             "files_scanned": files_scanned,
+            "coverage_complete": True,
+            "coverage_gaps": [],
             "findings": [
                 {"rule": r, "location": loc, "message": msg}
                 for r, loc, msg in findings

@@ -28,6 +28,7 @@ from henke import henke_cli, henke_router, process_runner, process_supervisor, r
 from henke import security_signals, validate_skills
 from henke.metricas import metaconfig_diff, scan_manifest
 from henke.run_state import derive_run_outcome, init_run, record_gate, verify_run_file
+from henke.cli_exec import record_gate_with_exec_link
 
 
 def _init_git_repo(root: Path) -> None:
@@ -387,7 +388,7 @@ class TestLedgerAntiStalePassAndAnalisarCustody(unittest.TestCase):
             run_path = self.repo / ".henke" / "runs" / "run-ext-cwd.json"
             ev_path = self.repo / ".henke" / "runs" / "ev_hs.log"
             ev_path.write_text("0 findings\n", encoding="utf-8")
-            record_gate(run_path, "hazard_scan", 0, "ok", command="hazard_scan .", evidence_file=ev_path)
+            record_gate_with_exec_link(run_path, "hazard_scan", 0, "ok", command="hazard_scan .", evidence_file=ev_path)
 
             run_data = json.loads(run_path.read_text(encoding="utf-8"))
             self.assertEqual(cli_runs._derive_outcome_safe(run_path, run_data), "verified")
@@ -401,7 +402,7 @@ class TestLedgerAntiStalePassAndAnalisarCustody(unittest.TestCase):
                 )
                 ext_ev = ext_state / "runs" / "ev_hs_ext.log"
                 ext_ev.write_text("0 findings\n", encoding="utf-8")
-                record_gate(ext_run, "hazard_scan", 0, "ok", command="hazard_scan .", evidence_file=ext_ev)
+                record_gate_with_exec_link(ext_run, "hazard_scan", 0, "ok", command="hazard_scan .", evidence_file=ext_ev)
                 ext_data = json.loads(ext_run.read_text(encoding="utf-8"))
                 self.assertEqual(cli_runs._derive_outcome_safe(ext_run, ext_data), "verified")
                 buf = io.StringIO()
@@ -472,7 +473,7 @@ class TestLedgerAntiStalePassAndAnalisarCustody(unittest.TestCase):
             rp = self.repo / ".henke" / "runs" / "inproc-run.json"
             evp = self.repo / ".henke" / "runs" / "ev.log"
             evp.write_text("0 findings\n", encoding="utf-8")
-            record_gate(rp, "hazard_scan", 0, "ok", command="hazard_scan .", evidence_file=evp)
+            record_gate_with_exec_link(rp, "hazard_scan", 0, "ok", command="hazard_scan .", evidence_file=evp)
             rdata = json.loads(rp.read_text(encoding="utf-8"))
             self.assertEqual(cli_runs._derive_outcome_safe(rp, rdata), "verified")
             self.assertEqual(cli_runs._derive_outcome_safe(rp, rdata, repo_root=self.repo), "verified")
@@ -1005,7 +1006,7 @@ class TestRouterPlainNormAuditPrecedenceAndPackaging(unittest.TestCase):
                 ev = repo / ".henke" / "evidence" / "hazard.txt"
                 ev.parent.mkdir(parents=True, exist_ok=True)
                 ev.write_text("ok\n", encoding="utf-8")
-                record_gate(rp, "hazard", 0, "ok", command="hazard_scan", evidence_file=ev)
+                record_gate_with_exec_link(rp, "hazard", 0, "ok", command="hazard_scan", evidence_file=ev)
                 auto_audit._audit_rework_changes(repo, rp, {"files_changed": []})
                 ok, issues = verify_run_file(rp)
                 self.assertTrue(ok, f"verify_run_file falhou após rework: {issues}")

@@ -30,6 +30,7 @@ from henke.rs_custody import (  # noqa: E402
 )
 from henke.rs_git import _hash_dirty_path, _is_dirty_header, _tracked_dirty_snapshot  # noqa: E402
 from henke.rs_mutations import _read_project_test_cmd, approve_run, init_run, record_gate  # noqa: E402
+from henke.cli_exec import record_gate_with_exec_link  # noqa: E402
 from henke.rs_verify import derive_run_outcome, verify_run_file  # noqa: E402
 from henke import auto_custody, auto_kernel  # noqa: E402
 from henke.auto_custody import _check_henke_confinement, _sync_unstale_anchor, _validate_resume  # noqa: E402
@@ -82,7 +83,7 @@ def _init_git_repo(repo: Path, spec_body: str | None = None) -> tuple[Path, str]
 def _record_clean_gate(repo: Path, run_path: Path, gate_name: str, exit_code: int = 0) -> None:
     ev = repo / f"_tmp_{gate_name}.out"
     ev.write_text(f"gate={gate_name};exit={exit_code}\n", encoding="utf-8")
-    record_gate(
+    record_gate_with_exec_link(
         run_path,
         gate_name,
         exit_code,
