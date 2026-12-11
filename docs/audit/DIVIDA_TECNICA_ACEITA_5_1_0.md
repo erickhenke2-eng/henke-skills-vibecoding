@@ -93,3 +93,9 @@ O hotfix `5.1.0-rc.2` manteve integralmente os thresholds originais (`ratchet --
 2. **Itens futuros `[A CONSTRUIR]` e `[PROSA]` em `PROTOCOLO.md` (`5.2.0+`):** vinculação criptográfica de binários nativos compilados em projetos consumidores Rust/C++ (`PROTOCOLO.md:126`), mutação poliglota externa JS/TS/Rust (`PROTOCOLO.md:289`; em Python `mutant_hunt.py` já está ativo) e `13` diretrizes semânticas `[PROSA]` auditadas por revisão Goldfish.
 3. **Orquestração externa em `henke banca` (`5.2.0+`):** montagem de dossiê (`init`) e apuração de quórum $M/N$ (`tally`) são determinísticas e locais; chamadas pagas a provedores LLM externos permanecem desacopladas sem chaves embutidas.
 4. **Migração PEP 639 em `pyproject.toml` (`6.0.0` / janela 2027):** transição futura de `license = { text = "MIT" }` para expressão SPDX `license = "MIT"` + `license-files` sob `setuptools >= 77.0` (`VERSIONING.md` §4 e `ROADMAP.md` §3).
+
+---
+
+## 4. Registro Estruturado de Waivers do `ratchet` (Ciclo M8 / `ADR-007`)
+
+A lista executável dos `78` arquivos de passivo histórico acima do teto `6.0` na base `ad6180f` está declarada em `.henke/POLICY.json` sob a chave `ratchet_waivers` (cada item com `path`, `adr: "ADR-007"`, `doc` e `reason`). O portão `henke/metricas/ratchet.py` preserva integralmente `--ceiling 6.0 --budget 5.0` e desconta do orçamento exclusivamente entradas válidas que casam baseline e atual sem regressão; qualquer regressão, arquivo novo acima do teto ou waiver sem justificativa continua falhando com `rc=1`.

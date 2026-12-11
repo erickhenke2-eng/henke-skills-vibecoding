@@ -498,7 +498,7 @@ def append_exec_log_entry(
                     _ledger_canon_key(existing, str(repo_root)) in (new_key, cmd_fallback_key)
                     for existing in _ledger_pre
                 )
-                if testes_descobertos > 0 or int(exit_code) != 0 or had_prior_match:
+                if _should_update_ledger(ledger_item, testes_descobertos, exit_code, had_prior_match):
                     filtered = [
                         existing for existing in _ledger_pre
                         if _ledger_canon_key(existing, str(repo_root)) not in (new_key, cmd_fallback_key)
@@ -666,6 +666,21 @@ def find_exec_log_entry(
     return found
 
 
+def _should_update_ledger(
+    ledger_item: dict, testes_descobertos: int, exit_code: int, had_prior_match: bool
+) -> bool:
+    """LEDGER.json só recebe entradas canonicamente auditáveis por audit_ledger.py."""
+    from henke import audit_ledger
+
+    if not audit_ledger.is_test_cmd(audit_ledger._full_command_str(ledger_item)):
+        return False
+    return testes_descobertos > 0 or int(exit_code) != 0 or had_prior_match
+
+
+def _child_pythonutf8() -> str:
+    return "0" if os.name == "nt" and os.environ.get("PYTHONUTF8") != "1" else "1"
+
+
 def _cmd_exec(
     repo_root: Path,
     ledger_path: Path,
@@ -786,7 +801,7 @@ def _cmd_exec(
                     return 2
             except OSError:
                 pass
-    child_env["PYTHONUTF8"] = "1"
+    child_env["PYTHONUTF8"] = _child_pythonutf8()
     child_env["PYTHONIOENCODING"] = "utf-8"
     # F-07 (banca v8): CWD poisoning — binário plantado no worktree não pode
     # ser resolvido como o comando pedido (`henke exec -- npm` num repo com

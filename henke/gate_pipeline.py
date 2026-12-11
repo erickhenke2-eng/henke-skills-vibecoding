@@ -34,6 +34,9 @@ for _s in (sys.stdout, sys.stderr, sys.stdin):
             pass
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
+_PKG_ROOT = SCRIPTS_DIR.parent
+if str(_PKG_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PKG_ROOT))
 REPO_SIGNALS = SCRIPTS_DIR / "repo_signals.py"
 METRICAS_DIR = SCRIPTS_DIR / "metricas"
 GATES = {
@@ -49,6 +52,31 @@ EVIDENCE_NAME = {
     "ratchet": "ratchet-current.tsv",
     "fence": "edges-current.json",
 }
+
+
+def _resolve_ratchet_waiver(repo: Path, explicit: Path | None) -> Path | None:
+    if explicit is not None:
+        return explicit
+    policy = repo / ".henke" / "POLICY.json"
+    if not policy.is_file():
+        return None
+    try:
+        doc = json.loads(policy.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return policy  # fail-closed: ratchet.py recusa POLICY.json malformada (exit 2)
+    if isinstance(doc, dict) and "ratchet_waivers" in doc:
+        return policy
+    return None
+
+
+def _build_gate_argv(gate: str, args: argparse.Namespace, repo: Path, run_artifact: Path) -> list[str]:
+    if gate == "ratchet":
+        argv = [sys.executable, "-Es", str(GATES[gate]), "--baseline", str(args.baseline), "--current", str(run_artifact)]
+        waiver_path = _resolve_ratchet_waiver(repo, args.waiver)
+        if waiver_path is not None:
+            argv += ["--waiver", str(waiver_path)]
+        return argv
+    return [sys.executable, "-Es", str(GATES[gate]), str(args.fence), str(run_artifact)]
 
 
 def _run(argv: list[str], cwd: Path | None = None,
@@ -79,6 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repo", required=True, type=Path)
     ap.add_argument("--baseline", type=Path, default=None, help="TSV baseline (ratchet)")
     ap.add_argument("--coverage", type=Path, default=None, help="Relatório de cobertura opcional (ratchet)")
+    ap.add_argument("--waiver", type=Path, default=None, help="JSON com ratchet_waivers estruturados (ratchet)")
     ap.add_argument("--fence", type=Path, default=None, help="fence.json de camadas (fence)")
     try:
         args = ap.parse_args(argv)
@@ -184,10 +213,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     # 2) Portão real sobre o artefato.
-    if gate == "ratchet":
-        gate_argv = [sys.executable, "-Es", str(GATES[gate]), "--baseline", str(args.baseline), "--current", str(run_artifact)]
-    else:
-        gate_argv = [sys.executable, "-Es", str(GATES[gate]), str(args.fence), str(run_artifact)]
+    gate_argv = _build_gate_argv(gate, args, repo, run_artifact)
     res = _run(gate_argv, cwd=repo)
     if res.stdout:
         sys.stdout.write(res.stdout)

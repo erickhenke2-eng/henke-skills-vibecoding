@@ -49,7 +49,9 @@ import ast
 import fnmatch
 import io
 import json
+import math
 import os
+import stat
 os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")  # CWD-poisoning (banca v10 A2)
 from pathlib import Path
 import re
@@ -1677,6 +1679,163 @@ def scan_file(path: Path, extra_exts: set | None = None,
     return 1, findings, False
 
 
+SAFE_ENV_TEMPLATE_NAMES = frozenset({
+    ".env.example",
+    ".env.sample",
+    ".env.template",
+})
+
+# Lista fechada de placeholders inocuos aceitos em templates .env versionados.
+SAFE_ENV_TEMPLATE_PLACEHOLDERS = frozenset({
+    "",
+    "changeme",
+    "change_me",
+    "change-me",
+    "example",
+    "placeholder",
+    "your_value",
+    "your-value",
+    "your_value_here",
+    "your_key_here",
+    "your_secret_here",
+    "your_token_here",
+    "todo",
+    "tbd",
+    "replace_me",
+    "replace-me",
+    "dummy",
+    "none",
+    "<changeme>",
+    "<example>",
+    "<placeholder>",
+    "<your-value>",
+    "<your_value>",
+})
+
+_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_MAX_ENV_TEMPLATE_BYTES = 256 * 1024
+
+
+_ENV_EMBEDDED_SECRET_RE = re.compile(
+    r"(?:sk-(?:proj-|live-|ant-)[A-Za-z0-9_-]{16,}"
+    r"|gh[pousr]_[A-Za-z0-9]{20,}"
+    r"|github_pat_[A-Za-z0-9_]{20,}"
+    r"|AKIA[0-9A-Z]{16}"
+    r"|AIza[0-9A-Za-z_-]{35}"
+    r"|xox[baprs]-[0-9A-Za-z-]{20,}"
+    r"|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"
+    r"|glpat-[A-Za-z0-9_-]{20,}"
+    r"|npm_[A-Za-z0-9]{36,}"
+    r"|pypi-[A-Za-z0-9_-]{16,}"
+    r"|dop_v1_[a-f0-9]{64})"
+)
+_ENV_TOKEN_RE = re.compile(r"[A-Za-z0-9_/+-]{20,}={0,2}")
+_ENV_URL_RE = re.compile(r"https?://[^\s'\"]+")
+
+
+def _shannon_entropy(token: str) -> float:
+    n = len(token)
+    if n == 0:
+        return 0.0
+    counts: dict[str, int] = {}
+    for ch in token:
+        counts[ch] = counts.get(ch, 0) + 1
+    return -sum((c / n) * math.log2(c / n) for c in counts.values())
+
+
+def _is_high_entropy_env_token(tok: str) -> bool:
+    if len(tok) < 20:
+        return False
+    if "_" in tok and (
+        re.fullmatch(r"[A-Z0-9_]+", tok) or re.fullmatch(r"[a-z0-9_]+", tok)
+    ):
+        return False
+    if re.fullmatch(r"[0-9a-fA-F]{32,}", tok):
+        has_d = any(c.isdigit() for c in tok)
+        has_a = any(c.isalpha() for c in tok)
+        return has_d and has_a and _shannon_entropy(tok) >= 3.3
+    classes = (
+        int(any(c.islower() for c in tok))
+        + int(any(c.isupper() for c in tok))
+        + int(any(c.isdigit() for c in tok))
+    )
+    return classes >= 2 and _shannon_entropy(tok) >= 4.0
+
+
+def _env_template_has_secret_or_entropy(text: str) -> bool:
+    """Pass 2 no conteudo bruto de .env.example/.sample/.template (inclui comentarios #)."""
+    for _label, pat in _SECRET_PATTERNS:
+        if pat.search(text):
+            return True
+    if _ENV_EMBEDDED_SECRET_RE.search(text):
+        return True
+    if _URL_CRED_RE.search(text):
+        return True
+    stripped_urls = _ENV_URL_RE.sub(" ", text)
+    for m in _ENV_TOKEN_RE.finditer(stripped_urls):
+        if _is_high_entropy_env_token(m.group(0)):
+            return True
+    return False
+
+
+def _is_untrusted_env_link(file_path: Path, root: Path | None = None) -> bool:
+    """Recusa symlink/junction no caminho nao resolvido e em ancestrais internos a root."""
+    from henke.winpath import is_reparse_path
+
+    try:
+        if file_path.is_symlink() or is_reparse_path(file_path):
+            return True
+        if root is not None:
+            rel = file_path.relative_to(root)
+            cur = root
+            for part in rel.parts:
+                cur = cur / part
+                if cur.is_symlink() or is_reparse_path(cur):
+                    return True
+        st = file_path.lstat()
+        return not stat.S_ISREG(st.st_mode)
+    except (OSError, ValueError):
+        return True
+
+
+def _is_safe_env_template_line(line: str) -> bool:
+    stripped = line.strip()
+    if not stripped or stripped.startswith("#"):
+        return True
+    if stripped.startswith("export "):
+        stripped = stripped[7:].strip()
+    if "=" not in stripped:
+        return False
+    key, raw_val = stripped.split("=", 1)
+    if not _ENV_KEY_RE.fullmatch(key.strip()):
+        return False
+    val = raw_val.strip()
+    if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+        val = val[1:-1].strip()
+    return val.lower() in SAFE_ENV_TEMPLATE_PLACEHOLDERS
+
+
+def is_safe_env_template(file_path: Path, *, root: Path | None = None) -> bool:
+    """True apenas para .env.example/.sample/.template regular, sem symlink, Pass 1 + Pass 2."""
+    if file_path.name.lower() not in SAFE_ENV_TEMPLATE_NAMES:
+        return False
+    if _is_untrusted_env_link(file_path, root=root):
+        return False
+    try:
+        raw = file_path.read_bytes()
+    except OSError:
+        return False
+    if len(raw) > _MAX_ENV_TEMPLATE_BYTES or b"\x00" in raw:
+        return False
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return False
+    if not all(_is_safe_env_template_line(ln) for ln in text.splitlines()):
+        return False
+    return not _env_template_has_secret_or_entropy(text)
+
+
 def _check_env_committed(target: Path) -> list[tuple[str, str, str, str]]:
     cwd = target if target.is_dir() else target.parent
     try:
@@ -1716,12 +1875,22 @@ def _check_env_committed(target: Path) -> list[tuple[str, str, str, str]]:
                  "git ls-files falhou — arquivos sensíveis commitados não auditados")]
     out = []
     target_resolved = target.resolve()
+    git_root_resolved = git_root.resolve()
     for rel in res.stdout.splitlines():
         rel_clean = rel.strip().strip('"').replace("\\", "/")
-        file_path = (git_root / rel_clean).resolve()
-        if target.is_dir() and not file_path.is_relative_to(target_resolved):
+        if not rel_clean:
             continue
-        name = file_path.name.lower()
+        raw_path = git_root / rel_clean
+        raw_in_resolved_root = git_root_resolved / rel_clean
+        if target.is_dir() and not raw_in_resolved_root.is_relative_to(target_resolved):
+            continue
+        name = raw_path.name.lower()
+        if (
+            not _is_untrusted_env_link(raw_path, root=git_root)
+            and name in SAFE_ENV_TEMPLATE_NAMES
+            and is_safe_env_template(raw_path, root=git_root)
+        ):
+            continue
         if (
             name.startswith(".env") or name.endswith(".env")
             or name in ("id_rsa", "id_ed25519", "id_dsa", "id_ecdsa", "credentials.json")
@@ -1729,7 +1898,7 @@ def _check_env_committed(target: Path) -> list[tuple[str, str, str, str]]:
             or name.endswith((".pem", ".key", ".p12", ".pfx", ".kubeconfig", ".env"))
             or fnmatch.fnmatch(name, "*service*account*.json")
         ):
-            out.append(("ENV-COMMITTED", str(file_path), "git-index", f"sensitive file '{rel_clean}' is tracked by git"))
+            out.append(("ENV-COMMITTED", str(raw_path), "git-index", f"sensitive file '{rel_clean}' is tracked by git"))
     return out
 
 

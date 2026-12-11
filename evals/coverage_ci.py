@@ -6,6 +6,13 @@ import atexit
 from contextlib import contextmanager
 import hashlib
 import json
+try:
+    import _json as _native_json
+    _NATIVE_ENCODE_ASCII = _native_json.encode_basestring_ascii
+    _NATIVE_MAKE_ENCODER = _native_json.make_encoder
+except ImportError:
+    _NATIVE_ENCODE_ASCII = None
+    _NATIVE_MAKE_ENCODER = None
 import marshal
 import os
 from pathlib import Path
@@ -42,12 +49,19 @@ def _load_collector(coverage_site: str | None):
         sys.path.pop(0)
 
 
+_IGNORED_PATH_PARTS = frozenset({"site-packages", "dist-packages"})
+
+
 def _source_path(filename: object) -> Path | None:
     if not isinstance(filename, str):
         return None
     path = Path(filename)
+    if path.name.casefold() == "collector_bootstrap.py":
+        return None
     if path.suffix.lower() in {".py", ".pyw"} and path.is_absolute():
         parts = {part.casefold() for part in path.parts[:-1]}
+        if parts.intersection(_IGNORED_PATH_PARTS):
+            return None
         if parts.intersection({"henke", "evals"}):
             return path
     return None
@@ -65,6 +79,7 @@ def _record_observed(observed: dict, path: Path, value: object) -> None:
 
 _TRACKED_AUDIT_EVENTS = frozenset({"exec", "function.__new__", "object.__setattr__"})
 _COMPILED_CACHE: dict[tuple[str, str, int], tuple[types.CodeType | None, frozenset[types.CodeType]]] = {}
+_STAT_CODES_CACHE: dict[tuple[str, int, int, int, int, int], tuple[types.CodeType | None, frozenset[types.CodeType]]] = {}
 
 
 def _walk_codes(root: types.CodeType) -> set[types.CodeType]:
@@ -129,6 +144,41 @@ def _observe_code_assignment(observed: dict, args: tuple) -> None:
     _mark_assigned_code(observed, code.co_filename, code)
 
 
+def _codes_for_path_stat(path: Path) -> tuple[types.CodeType | None, frozenset[types.CodeType]] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    stat_key = (str(path), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, sys.flags.optimize)
+    cached = _STAT_CODES_CACHE.get(stat_key)
+    if cached is not None:
+        return cached
+    try:
+        content = path.read_bytes()
+    except OSError:
+        return None
+    source_hash = hashlib.sha256(content).hexdigest()
+    result = _compiled_for_bytes(path, content, source_hash)
+    if len(_STAT_CODES_CACHE) < 512:
+        _STAT_CODES_CACHE[stat_key] = result
+    return result
+
+
+def _observe_function_new(observed: dict, args: tuple) -> None:
+    if not args or not isinstance(args[0], types.CodeType):
+        return
+    code = args[0]
+    path = _source_path(code.co_filename)
+    if path is None:
+        return
+    loaded = _codes_for_path_stat(path)
+    if loaded is None:
+        return
+    compiled, all_codes = loaded
+    if compiled is None or code not in all_codes:
+        _mark_assigned_code(observed, code.co_filename, code)
+
+
 def _observe_execution(observed: dict, event: str, args: tuple) -> None:
     if event not in _TRACKED_AUDIT_EVENTS:
         return
@@ -136,20 +186,7 @@ def _observe_execution(observed: dict, event: str, args: tuple) -> None:
         _observe_code_assignment(observed, args)
         return
     if event == "function.__new__":
-        if not args or not isinstance(args[0], types.CodeType):
-            return
-        code = args[0]
-        path = _source_path(code.co_filename)
-        if path is None:
-            return
-        try:
-            content = path.read_bytes()
-        except FileNotFoundError:
-            return
-        source_hash = hashlib.sha256(content).hexdigest()
-        compiled, all_codes = _compiled_for_bytes(path, content, source_hash)
-        if compiled is None or code not in all_codes:
-            _mark_assigned_code(observed, code.co_filename, code)
+        _observe_function_new(observed, args)
         return
     if not args or not isinstance(args[0], types.CodeType):
         return
@@ -190,12 +227,19 @@ def _fragment_hash(path: Path, observed: dict):
     return min(hashes) if len(hashes) == 1 else None
 
 
+def _dump_sources_json(sources: dict) -> str:
+    if _NATIVE_MAKE_ENCODER is not None and _NATIVE_ENCODE_ASCII is not None:
+        enc = _NATIVE_MAKE_ENCODER(None, None, _NATIVE_ENCODE_ASCII, None, ": ", ", ", True, False, True)
+        return "".join(enc(sources, 0))
+    return json.dumps(sources, sort_keys=True)
+
+
 def _export_fragment(cov, observed: dict) -> None:
     cov.save()
     data = cov.get_data()
     sources = {name: _fragment_hash(Path(name), observed) for name in data.measured_files()}
     Path(data.data_filename() + ".sources.json").write_text(
-        json.dumps(sources, sort_keys=True), encoding="utf-8",
+        _dump_sources_json(sources), encoding="utf-8",
     )
 
 
@@ -256,6 +300,12 @@ def make_config(canonical: Path, data: Path) -> str:
         "    */henke/**/*.py\n"
         "    */evals/*.py\n"
         "    */evals/**/*.py\n"
+        "omit =\n"
+        f"    {data.parent / 'collector_bootstrap.py'}\n"
+        "    */site-packages/*\n"
+        "    *\\site-packages\\*\n"
+        "    */dist-packages/*\n"
+        "    *\\dist-packages\\*\n"
         "parallel = true\n"
         "disable_warnings = module-not-imported, no-data-collected\n"
         f"data_file = {data}\n\n"
@@ -431,6 +481,8 @@ def _run_suite(repo: Path, out: Path, config: Path, henke_cli: Path | None = Non
         f"and runpy.run_path({str(bootstrap)!a})['start_process']({str(coverage_site)!a})\n"
     )
     environment = dict(os.environ, HENKE_COVERAGE_CONFIG=str(config), PYTHONIOENCODING="utf-8")
+    if os.name == "nt":
+        environment["PYTHONUTF8"] = "0"
     # Coverage can ship its own startup .pth. Use just one collector per process.
     environment.pop("COVERAGE_PROCESS_START", None)
     environment.pop("COVERAGE_PROCESS_CONFIG", None)
@@ -444,7 +496,7 @@ def _run_suite(repo: Path, out: Path, config: Path, henke_cli: Path | None = Non
                     "--timeout", "3300", "--", sys.executable, "-m", "unittest", "discover",
                     "-s", "tests", "-p", "test_*.py", "-v",
                 ],
-                cwd=repo, env=environment, stdout=stdout, stderr=stderr,
+                cwd=repo, env=environment, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
             ).returncode
     finally:
         hook.unlink(missing_ok=True)

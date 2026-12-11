@@ -9,5 +9,475 @@
     "non-publish"
   ],
   "allowed_cmds": [],
-  "enforce_bootstrap": true
+  "enforce_bootstrap": true,
+  "ratchet_waivers": [
+    {
+      "path": "evals/bench_corpus.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=51, crap_cov0=2652.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "evals/bench_wave7.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=12, crap_cov0=156.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "evals/canaries.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=16, crap_cov0=272.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "evals/canaries_metricas.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=282, crap_cov0=79806.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "evals/canaries_wave7.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=28, crap_cov0=812.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "evals/coverage_ci.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=15, crap_cov0=240.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/_isoboot.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=24, crap_cov0=600.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/_paths.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=7, crap_cov0=56.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/agent_bootstrap.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=22, crap_cov0=506.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/audit_ledger.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=88, crap_cov0=7832.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/auto_audit.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=94, crap_cov0=8930.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/auto_custody.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=38, crap_cov0=1482.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/auto_driver.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=30, crap_cov0=930.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/auto_gates.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=24, crap_cov0=600.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/auto_kernel.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=5, crap_cov0=30.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/auto_policy.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=17, crap_cov0=306.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/cli_banca.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=14, crap_cov0=210.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/cli_base.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=15, crap_cov0=240.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/cli_check.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=171, crap_cov0=29412.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/cli_exec.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=77, crap_cov0=6006.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/cli_exec_proc.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=22, crap_cov0=506.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/cli_kernel.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=4, crap_cov0=20.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/cli_ops.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=8, crap_cov0=72.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/cli_pipeline.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=22, crap_cov0=506.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/cli_runs.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=14, crap_cov0=210.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/ephemeral.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=9, crap_cov0=90.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/event_store.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=26, crap_cov0=702.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/exec_contract.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=9, crap_cov0=90.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/gate_cache.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=29, crap_cov0=870.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/gate_parallel.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=13, crap_cov0=182.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/gate_pipeline.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=34, crap_cov0=1190.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/gate_registry.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=3, crap_cov0=12.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/henke_auto.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=61, crap_cov0=3782.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/henke_clean.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=19, crap_cov0=380.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/henke_cli.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=90, crap_cov0=8190.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/henke_detect.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=26, crap_cov0=702.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/henke_driver_agent.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=34, crap_cov0=1190.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/henke_gate.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=49, crap_cov0=2450.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/henke_gates.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=58, crap_cov0=3422.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/henke_report.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=82, crap_cov0=6806.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/henke_router.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=74, crap_cov0=5550.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/henke_session.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=8, crap_cov0=72.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/henke_watch.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=18, crap_cov0=342.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/import_graph.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=6, crap_cov0=42.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/install_hook.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=18, crap_cov0=342.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/install_skills.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=60, crap_cov0=3660.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/metricas/a11y_scan.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=43, crap_cov0=1892.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/metricas/assertless_scan.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=57, crap_cov0=3306.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/metricas/contract_closure.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=48, crap_cov0=2352.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/metricas/coverage_ledger.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=133, crap_cov0=17822.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/metricas/crap_score.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=14, crap_cov0=210.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/metricas/fence_check.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=18, crap_cov0=342.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/metricas/hazard_scan.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=167, crap_cov0=28056.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/metricas/metaconfig_diff.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=23, crap_cov0=552.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/metricas/mutant_hunt.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=27, crap_cov0=756.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/metricas/polyglot.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=42, crap_cov0=1806.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/metricas/ratchet.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=19, crap_cov0=380.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/metricas/scan_manifest.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=77, crap_cov0=6006.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/metricas/tornado_scan.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=18, crap_cov0=342.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/metricas/ui_craft_scan.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=36, crap_cov0=1332.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/mission_classifier.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=56, crap_cov0=3192.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/process_runner.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=23, crap_cov0=552.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/process_supervisor.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=24, crap_cov0=600.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/repo_signals.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=37, crap_cov0=1406.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/report_generator.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=72, crap_cov0=5256.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/rs_custody.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=31, crap_cov0=992.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/rs_git.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=8, crap_cov0=72.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/rs_io.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=42, crap_cov0=1806.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/rs_mutations.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=64, crap_cov0=4160.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/rs_verify.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=105, crap_cov0=11130.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/run_state.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=31, crap_cov0=992.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/security_signals.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=20, crap_cov0=420.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/skill_selection.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=39, crap_cov0=1560.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/skills_manifest.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=4, crap_cov0=20.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/spec_drift.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=30, crap_cov0=930.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/state_paths.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=16, crap_cov0=272.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/validate_skills.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=46, crap_cov0=2162.00; teto 6.0 mantido, regressao bloqueada)"
+    },
+    {
+      "path": "henke/winpath.py",
+      "adr": "ADR-007",
+      "doc": "docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md",
+      "reason": "Passivo historico 5.1.0 aceito em ADR-007 (base ad6180f: max_mccabe=27, crap_cov0=756.00; teto 6.0 mantido, regressao bloqueada)"
+    }
+  ]
 }

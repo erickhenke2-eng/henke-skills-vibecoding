@@ -542,10 +542,36 @@ _DIFF_HUNK_FULL_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _DIFF_HUNK_NEW_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
 
+def _staged_symlink_paths(repo_root: Path, tree: str, git_env: dict[str, str]) -> set[str]:
+    """Coleta caminhos modo 120000 (symlink) do tree Git antes da extracao ZIP."""
+    sym_paths: set[str] = set()
+    lt_modes = subprocess.run(
+        ["git", "ls-tree", "-rz", tree],
+        cwd=str(repo_root), capture_output=True, env=git_env,
+    )
+    if lt_modes.returncode == 0:
+        for entry in lt_modes.stdout.split(b"\0"):
+            if not entry or b"\t" not in entry:
+                continue
+            meta, path_b = entry.split(b"\t", 1)
+            if meta.startswith(b"120000 "):
+                sym_paths.add(path_b.decode("utf-8", errors="replace").replace("\\", "/"))
+    return sym_paths
+
+
 def _check_staged_sensitive_paths(
-    listed_paths: set[str], extract_dir: Path,
+    listed_paths: set[str],
+    extract_dir: Path,
+    *,
+    symlink_paths: set[str] | None = None,
 ) -> list[tuple[str, str, str, str]]:
     """Detecta arquivos secretos em todo o índice staged sem depender de `.git` em extract_dir."""
+    from henke.metricas.hazard_scan import (
+        SAFE_ENV_TEMPLATE_NAMES,
+        _is_untrusted_env_link,
+        is_safe_env_template,
+    )
+
     hits: list[tuple[str, str, str, str]] = []
     for rel in sorted(listed_paths):
         rel_clean = rel.strip().strip('"').replace("\\", "/")
@@ -553,7 +579,13 @@ def _check_staged_sensitive_paths(
             rel_clean = rel_clean[2:]
         if not rel_clean:
             continue
-        name = Path(rel_clean).name.lower()
+        raw_path = extract_dir / rel_clean
+        name = raw_path.name.lower()
+        is_sym = (symlink_paths is not None and rel_clean in symlink_paths) or _is_untrusted_env_link(
+            raw_path, root=extract_dir
+        )
+        if not is_sym and name in SAFE_ENV_TEMPLATE_NAMES and is_safe_env_template(raw_path, root=extract_dir):
+            continue
         if (
             name.startswith(".env") or name.endswith(".env")
             or name in ("id_rsa", "id_ed25519", "id_dsa", "id_ecdsa", "credentials.json")
@@ -1062,6 +1094,138 @@ def _verify_native_index_lock(path: Path, locked: bool, data: bytes | None) -> b
     return True
 
 
+def _normalize_gate_id(token: str) -> str:
+    if "/" in token or "\\" in token or token.lower().endswith(".py"):
+        return Path(token).stem
+    return token
+
+
+def _load_record_run_meta(run_path: Path, anchor: dict) -> tuple[set[str], str, str | None, str | None]:
+    run_data = json.loads(run_path.read_text(encoding="utf-8"))
+    if not isinstance(run_data, dict):
+        raise ValueError("arquivo da run inválido")
+    raw_mandatory = run_data.get("mandatory_gates") or []
+    mandatory = {_normalize_gate_id(g) for g in raw_mandatory if isinstance(g, str) and g.strip()}
+    test_cmd = str(run_data.get("test_cmd") or "").strip()
+    return mandatory, test_cmd, anchor.get("spec_sha256"), anchor.get("head_start")
+
+
+def _init_record_run_ctx(
+    repo_root: Path,
+    record_run: str | None,
+    spec_path: str | None,
+    expected_hash: str | None,
+) -> tuple[Path | None, tuple[str | None, str | None] | None, str | None, set[str], str, str | None]:
+    """Valida e carrega contexto de `--record-run`; lança ValueError em erro de uso/custódia."""
+    if record_run is None:
+        return None, None, None, set(), "", spec_path
+    from henke.rs_custody import load_anchor_sidecar
+    from henke.rs_io import _safe_run_id
+    from henke.state_paths import state_dir
+
+    safe_run = _safe_run_id(record_run)
+    if not safe_run or safe_run != record_run:
+        raise ValueError("--record-run inválido (use apenas alfanumérico, '-' e '_').")
+    sdir = state_dir(repo_root)
+    record_run_path = sdir / "runs" / f"{safe_run}.json"
+    _validate_check_run_path(repo_root, record_run_path)
+    anchor = load_anchor_sidecar(safe_run, repo_root=repo_root, state_root=sdir)
+    if not anchor:
+        raise ValueError("run sem âncora de custódia")
+    mandatory, test_cmd, bound_hash, anchor_head = _load_record_run_meta(record_run_path, anchor)
+    bound_spec = anchor.get("spec_path")
+    resolved_spec = spec_path
+    if bound_spec:
+        if spec_path and (repo_root / spec_path).resolve() != (repo_root / bound_spec).resolve():
+            raise ValueError("--spec diverge da spec vinculada à run")
+        if not bound_hash or (expected_hash is not None and expected_hash != bound_hash):
+            raise ValueError("hash da spec diverge da âncora vinculada à run")
+        resolved_spec = str((repo_root / bound_spec).resolve())
+    return record_run_path, (bound_hash, anchor_head), safe_run, mandatory, test_cmd, resolved_spec
+
+
+_MUTANT_HUNT_DEFAULT_TIMEOUT = 1800.0
+
+
+def _mutant_run_timeout_sec(gate_timeout: float) -> float:
+    gt = float(gate_timeout)
+    if gt < 120.0:
+        return max(10.0, gt)
+    return _MUTANT_HUNT_DEFAULT_TIMEOUT
+
+
+def _gate_spec_timeout_sec(name: str, gate_timeout: float) -> float:
+    gt = float(gate_timeout)
+    if name == "mutant_hunt" and gt >= 120.0:
+        return max(gt, _MUTANT_HUNT_DEFAULT_TIMEOUT * 2.0)
+    return gt
+
+
+def _format_timeout_arg(seconds: float) -> str:
+    return str(int(seconds)) if seconds.is_integer() else str(seconds)
+
+
+def _append_extra_gates(
+    checks_to_run: list[tuple[str, Path, list[str]]],
+    repo_root: Path,
+    *,
+    staged: bool,
+    spec_path: str | None,
+    eff_hash: str | None,
+    anchor_head: str | None,
+    record_run_id: str | None,
+    record_mandatory: set[str],
+    record_test_cmd: str,
+    gate_timeout: float = 120.0,
+) -> str | None:
+    """Inclui ratchet, fence_check, metaconfig_diff e mutant_hunt quando insumos existem ou a run exige."""
+    if staged:
+        if record_run_id is not None:
+            return "--staged não pode ser combinado com --record-run (fail-closed)"
+        return None
+    if record_run_id is not None and spec_path is None:
+        missing_spec = sorted(g for g in ("spec_drift", "contract_closure") if g in record_mandatory)
+        if missing_spec:
+            return f"insumo obrigatório ausente: spec_path exigido por {', '.join(missing_spec)}"
+
+    pipeline_script = SCRIPTS_DIR / "gate_pipeline.py"
+    has_git = (repo_root / ".git").exists()
+
+    def _need(gate_name: str, has_input: bool) -> bool:
+        return has_input or (record_run_id is not None and gate_name in record_mandatory)
+
+    baseline = repo_root / ".henke" / "ratchet-baseline.tsv"
+    if _need("ratchet", baseline.is_file()):
+        checks_to_run.append(("ratchet", pipeline_script, ["ratchet", "--repo", str(repo_root), "--baseline", str(baseline)]))
+
+    fence_cfg = repo_root / ".henke" / "fence.json"
+    if _need("fence_check", fence_cfg.is_file()):
+        checks_to_run.append(("fence_check", pipeline_script, ["fence", "--repo", str(repo_root), "--fence", str(fence_cfg)]))
+
+    if _need("metaconfig_diff", bool(spec_path and has_git)):
+        meta_args = ["--repo", str(repo_root), "--against", anchor_head or "HEAD"]
+        if spec_path:
+            meta_args += ["--spec", str(Path(spec_path))]
+        if eff_hash:
+            meta_args += ["--expected-hash", eff_hash]
+        if record_run_id:
+            meta_args += ["--run-id", record_run_id]
+        checks_to_run.append(("metaconfig_diff", GATE_MAP["metaconfig"], meta_args))
+
+    if record_run_id is not None and "mutant_hunt" in record_mandatory:
+        mutant_timeout = _mutant_run_timeout_sec(gate_timeout)
+        mutant_args = [
+            "--auto-diff", "--repo", str(repo_root),
+            "--diff-against", anchor_head or "HEAD",
+            "--min-kill-rate", "100",
+            "--timeout", _format_timeout_arg(mutant_timeout),
+            "--test-cmd", record_test_cmd or "",
+        ]
+        checks_to_run.append(("mutant_hunt", GATE_MAP["mutant"], mutant_args))
+
+    return None
+
+
 def _cmd_check(
     repo_root: Path,
     spec_path: str | None = None,
@@ -1078,36 +1242,22 @@ def _cmd_check(
 ) -> int:
     repo_root = resolve_filesystem_path(repo_root)
     _drop_repo_syspath(repo_root)
-    record_run_path: Path | None = None
-    record_anchor: tuple[str | None, str | None] | None = None
-    if record_run is not None:
-        from henke.rs_custody import load_anchor_sidecar
-        from henke.rs_io import _safe_run_id
-        from henke.state_paths import state_dir
-
-        safe_run = _safe_run_id(record_run)
-        if not safe_run or safe_run != record_run:
-            print("ERRO: --record-run inválido (use apenas alfanumérico, '-' e '_').", file=sys.stderr)
-            return 2
-        sdir = state_dir(repo_root)
-        record_run_path = sdir / "runs" / f"{safe_run}.json"
-        try:
-            _validate_check_run_path(repo_root, record_run_path)
-            anchor = load_anchor_sidecar(safe_run, repo_root=repo_root, state_root=sdir)
-            if not anchor:
-                raise ValueError("run sem âncora de custódia")
-            bound_spec = anchor.get("spec_path")
-            bound_hash = anchor.get("spec_sha256")
-            if bound_spec:
-                if spec_path and (repo_root / spec_path).resolve() != (repo_root / bound_spec).resolve():
-                    raise ValueError("--spec diverge da spec vinculada à run")
-                if not bound_hash or (expected_hash is not None and expected_hash != bound_hash):
-                    raise ValueError("hash da spec diverge da âncora vinculada à run")
-                spec_path = str((repo_root / bound_spec).resolve())
-                record_anchor = (bound_hash, anchor.get("head_start"))
-        except (OSError, ValueError) as exc:
-            print(f"ERRO: run inválida para --record-run: {exc}", file=sys.stderr)
-            return 2
+    if staged and record_run:
+        print(
+            "ERRO: --staged não pode ser combinado com --record-run "
+            "(evidência de run exige árvore completa, fail-closed).",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        (
+            record_run_path, record_anchor, record_run_id,
+            record_mandatory, record_test_cmd, spec_path,
+        ) = _init_record_run_ctx(repo_root, record_run, spec_path, expected_hash)
+    except (OSError, ValueError) as exc:
+        print(f"ERRO: run inválida para --record-run: {exc}", file=sys.stderr)
+        return 2
+    if record_run_path is not None:
         # Evidência física não pode nascer de cache: cache hit não é execução
         # desta rodada e não teria stdout/stderr frescos para hashear.
         no_cache = True
@@ -1318,7 +1468,10 @@ def _cmd_check(
                         )
                         staged_index_env = index_env
                         staged_git_env = _wt_env
-                        staged_env_hits = _check_staged_sensitive_paths(listed, extract_dir)
+                        sym_paths = _staged_symlink_paths(repo_root, tree, _wt_env)
+                        staged_env_hits = _check_staged_sensitive_paths(
+                            listed, extract_dir, symlink_paths=sym_paths
+                        )
                     else:
                         co_res = ar_res
                 if co_res.returncode == 0 and target_root == repo_root:
@@ -1398,6 +1551,8 @@ def _cmd_check(
         # como processo supervisionado e declara exit 3 (n/a) quando não há UI.
         checks_to_run.append(("ui_craft_scan", GATE_MAP["ui-craft"], [str(scan_target_root)]))
 
+        spec_eff_hash: str | None = expected_hash or (record_anchor[0] if record_anchor else None)
+        spec_anchor_head: str | None = record_anchor[1] if record_anchor else None
         if spec_path:
             # PT-5: `--spec` sem spec_drift aprovava mutação fora do escopo —
             # o drift é o portão que compara spec contra o diff real.
@@ -1405,6 +1560,8 @@ def _cmd_check(
             # declarou esta spec; sem âncora o portão reprova (fail-closed).
             anchor_sha, anchor_head = record_anchor or _resolve_spec_anchor(repo_root, spec_path)
             eff_hash = expected_hash or anchor_sha
+            spec_eff_hash = eff_hash
+            spec_anchor_head = anchor_head
             # Em --staged, a spec validada também deve vir do snapshot do
             # índice, não do working tree com edições ainda não preparadas.
             staged_spec = (target_root / spec_path) if staged and not Path(spec_path).is_absolute() else Path(spec_path)
@@ -1438,6 +1595,22 @@ def _cmd_check(
                 GATE_MAP["drift"],
                 drift_args,
             ))
+
+        _extra_err = _append_extra_gates(
+            checks_to_run,
+            repo_root,
+            staged=staged,
+            spec_path=spec_path,
+            eff_hash=spec_eff_hash,
+            anchor_head=spec_anchor_head,
+            record_run_id=record_run_id,
+            record_mandatory=record_mandatory,
+            record_test_cmd=record_test_cmd,
+            gate_timeout=gate_timeout,
+        )
+        if _extra_err:
+            print(f"ERRO: {_extra_err}", file=sys.stderr)
+            return 2
 
         use_manifests = not staged and record_run_path is None
         effective_no_cache = no_cache or staged
@@ -1550,7 +1723,7 @@ def _cmd_check(
                     name,
                     (sys.executable, "-Es", str(script_path), *gate_args),
                     scan_target_root if (staged and name in _STAGED_DEBT_SCANNERS) else target_root,
-                    timeout_sec=float(gate_timeout),
+                    timeout_sec=_gate_spec_timeout_sec(name, gate_timeout),
                 )
                 for _idx, name, script_path, gate_args in uncached
             ]

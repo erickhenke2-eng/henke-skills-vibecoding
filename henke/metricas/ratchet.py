@@ -30,6 +30,7 @@ Exit codes:
      pass, and neither can one whose verdict reached nobody
 """
 import argparse
+import json
 import math
 import os
 import posixpath
@@ -269,6 +270,95 @@ def compare(base, cur, ceiling):
     return regressions, new_over
 
 
+def _check_repo_relative_key(raw_name, where):
+    name = key_of(raw_name)
+    ghost = first_invisible(name)
+    if ghost is not None:
+        raise InputError(
+            f"{where}: path key {ascii(name)} contains U+{ord(ghost):04X}, "
+            "an invisible codepoint that joins nothing; emit the path as plain text"
+        )
+    if name.startswith("/") or DRIVE.match(name) or name == ".." or name.startswith("../"):
+        raise InputError(
+            f"{where}: path key '{name}' is not repo-relative; "
+            "pass paths relative to the repo root so they join the baseline"
+        )
+    return name
+
+
+def parse_waivers(path):
+    """Parse structured ADR waiver list (`ratchet_waivers`) from JSON.
+
+    Returns `(valid_waivers, invalid_messages)`: malformed JSON/schema/path keys
+    raise InputError (exit 2); missing/empty `adr` or `reason` produce verdict
+    errors (exit 1) and never waive the file.
+    """
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise InputError(f"cannot read waiver {path}: {exc}") from exc
+    if not isinstance(raw, dict) or not isinstance(raw.get("ratchet_waivers"), list):
+        raise InputError(f"{path}: expected JSON object with 'ratchet_waivers' list")
+    waived, invalid = {}, []
+    for idx, item in enumerate(raw["ratchet_waivers"], 1):
+        if not isinstance(item, dict):
+            invalid.append(f"WAIVER-INVALID #{idx}: entry must be a JSON object")
+            continue
+        raw_path = item.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            invalid.append(f"WAIVER-INVALID #{idx}: missing or empty 'path'")
+            continue
+        name = _check_repo_relative_key(raw_path.strip(), f"{path}:waiver#{idx}")
+        if name in waived:
+            raise InputError(f"{path}: duplicate waiver for '{name}'")
+        adr = item.get("adr")
+        reason = item.get("reason")
+        doc = item.get("doc")
+        if not (isinstance(adr, str) and adr.strip() and isinstance(reason, str) and reason.strip()):
+            invalid.append(f"WAIVER-INVALID {name}: requires non-empty 'adr' and 'reason'")
+            continue
+        if doc is not None and not (isinstance(doc, str) and doc.strip()):
+            invalid.append(f"WAIVER-INVALID {name}: 'doc' must be a non-empty string")
+            continue
+        waived[name] = {
+            "adr": adr.strip(),
+            "reason": reason.strip(),
+            "doc": doc.strip() if isinstance(doc, str) else "",
+        }
+    return waived, invalid
+
+
+def _is_waived_unchanged(name, base, cur, waived):
+    if name not in waived or name not in base:
+        return False
+    if name not in cur:
+        return True
+    b_crap, b_comp, b_cov = base[name]
+    c_crap, c_comp, c_cov = cur[name]
+    return c_crap <= b_crap and c_comp <= b_comp and c_cov >= b_cov
+
+
+def _evaluate_budget(base, cur, ceiling, budget, waived):
+    merged = dict(base)
+    merged.update(cur)
+    over = [n for n, v in merged.items() if v[0] > ceiling]
+    waived_over = {n for n in over if _is_waived_unchanged(n, base, cur, waived)}
+    effective_over = [n for n in over if n not in waived_over]
+    pct = 100.0 * len(effective_over) / len(merged)
+    bust = pct > budget
+    shown = fmt_close(pct, budget, ".1f")
+    limit = fmt_close(budget, pct, ".1f")
+    if waived_over:
+        print(f"budget: {len(effective_over)}/{len(merged)} unwaived files over ceiling {ceiling:g} = "
+              f"{shown}% (limit {limit}%; {len(waived_over)} waived)")
+    else:
+        print(f"budget: {len(over)}/{len(merged)} files over ceiling {ceiling:g} = "
+              f"{shown}% (limit {limit}%)")
+    if bust:
+        print("BUDGET-BUST over-ceiling share exceeds the declared project allowance")
+    return bust
+
+
 def silence(stream):
     """Point a failed stream's fd at the void so shutdown cannot re-raise on it.
 
@@ -310,6 +400,7 @@ def main(argv=None):
     ap.add_argument("--current", required=True, help="TSV of the touched files as they stand now")
     ap.add_argument("--ceiling", type=float, default=6.0, help="absolute CRAP ceiling for new files (from crap-gate)")
     ap.add_argument("--budget", type=float, default=5.0, help="percent of project files allowed over the ceiling")
+    ap.add_argument("--waiver", default=None, help="JSON with structured ratchet_waivers (path, adr, reason)")
     try:
         args = ap.parse_args(argv)
     except SystemExit:
@@ -326,23 +417,19 @@ def main(argv=None):
             raise InputError(f"--budget must be a finite percentage in 0..100, got {args.budget}")
         base = parse_records(args.baseline)
         cur = parse_records(args.current)
-        refuse_key_variants([("baseline", base), ("current", cur)])
+        waived, invalid_waivers = parse_waivers(args.waiver) if args.waiver else ({}, [])
+        labelled = [("baseline", base), ("current", cur)]
+        if waived:
+            labelled.append(("waiver", waived))
+        refuse_key_variants(labelled)
 
         regressions, new_over = compare(base, cur, args.ceiling)
-        merged = dict(base)
-        merged.update(cur)
-        over = [n for n, v in merged.items() if v[0] > args.ceiling]
-        pct = 100.0 * len(over) / len(merged)
-        bust = pct > args.budget
+        for msg in invalid_waivers:
+            print(msg)
         # Both sides widen, not just the share. With no tolerance in the comparison
         # a bust can be narrower than .1f shows, and a line reading '4.8% (limit
         # 4.8%)' above a BUDGET-BUST is evidence that contradicts its own verdict.
-        shown = fmt_close(pct, args.budget, ".1f")
-        limit = fmt_close(args.budget, pct, ".1f")
-        print(f"budget: {len(over)}/{len(merged)} files over ceiling {args.ceiling:g} = "
-              f"{shown}% (limit {limit}%)")
-        if bust:
-            print("BUDGET-BUST over-ceiling share exceeds the declared project allowance")
+        bust = _evaluate_budget(base, cur, args.ceiling, args.budget, waived)
         print(f"{len(cur)} touched files, {regressions} regressions, {new_over} new over ceiling")
         sys.stdout.flush()
     except InputError as exc:
@@ -355,7 +442,7 @@ def main(argv=None):
         return report("io error", f"cannot emit the verdict: {exc}")
     except Exception as exc:  # noqa: BLE001 - no crash may wear a verdict's code
         return report("internal error", f"{type(exc).__name__}: {exc}")
-    return 1 if (regressions or new_over or bust) else 0
+    return 1 if (regressions or new_over or bust or invalid_waivers) else 0
 
 
 if __name__ == "__main__":

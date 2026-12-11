@@ -501,6 +501,83 @@ def _ignored_entry_unchanged(repo, status, surface, rel, ignored_paths, snapshot
             and _unchanged_ignored(repo, rel, snapshot))
 
 
+_CANONICAL_LEDGER_KEYS = frozenset({
+    "cmd", "args", "cwd", "shell", "executavel_resolvido", "argv_resolvido",
+    "snapshot", "exit", "testes_descobertos", "testes_passados",
+    "stdout_sha256", "entry_hash",
+})
+_HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+
+
+def _safe_regular_repo_file(repo: Path, target: Path) -> bool:
+    from henke.winpath import is_reparse_path
+
+    try:
+        parents = [target, *(repo / p for p in target.relative_to(repo).parents)]
+        return all(not is_reparse_path(p) for p in parents) and target.is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def _canonical_ledger_entry_ok(entry: object) -> bool:
+    if not isinstance(entry, dict) or set(entry.keys()) != _CANONICAL_LEDGER_KEYS:
+        return False
+    cmd = entry["cmd"]
+    ehash = entry["entry_hash"]
+    sha = entry["stdout_sha256"]
+    return (isinstance(cmd, str) and bool(cmd.strip()) and entry["shell"] is False
+            and isinstance(ehash, str) and bool(_HEX64_RE.fullmatch(ehash))
+            and isinstance(sha, str) and bool(_HEX64_RE.fullmatch(sha)))
+
+
+def _ledger_covers_exec_log(entries: list[dict], exec_log_path: Path, audit_ledger) -> bool:
+    try:
+        latest: dict = {}
+        for ln in exec_log_path.read_text(encoding="utf-8").splitlines():
+            if not ln.strip():
+                continue
+            rec = json.loads(ln)
+            if not isinstance(rec, dict) or rec.get("gate"):
+                continue
+            if not audit_ledger.is_test_cmd(audit_ledger._full_command_str(rec)):
+                continue
+            key = audit_ledger._record_canon_key(rec)
+            if int(rec.get("testes_descobertos", 0)) > 0 or int(rec.get("exit", 0)) != 0 or key in latest:
+                latest.pop(key, None)
+                latest[key] = rec
+        expected_hashes = [rec.get("entry_hash") for rec in latest.values()]
+        actual_hashes = [e["entry_hash"] for e in entries]
+        if len(entries) != len(latest) or len(set(actual_hashes)) != len(actual_hashes):
+            return False
+        return actual_hashes == expected_hashes
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return False
+
+
+def _is_canonical_runtime_ledger(repo: Path, status: str, surface: str) -> bool:
+    """Tolera .henke/LEDGER.json no worktree só com vínculo íntegro ao exec_log."""
+    if surface != "worktree" or status.startswith("D"):
+        return False
+    ledger_path = repo / ".henke" / "LEDGER.json"
+    exec_log_path = repo / ".henke" / "exec_log.jsonl"
+    if not (_safe_regular_repo_file(repo, ledger_path)
+            and _safe_regular_repo_file(repo, exec_log_path)):
+        return False
+    try:
+        entries = json.loads(ledger_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    if not isinstance(entries, list) or not entries or not all(_canonical_ledger_entry_ok(e) for e in entries):
+        return False
+    try:
+        from henke import audit_ledger
+    except ImportError:
+        import audit_ledger  # type: ignore[no-redef]
+    if audit_ledger.verify_exec_log(entries, exec_log_path, repo_root=repo, state_root=repo / ".henke"):
+        return False
+    return _ledger_covers_exec_log(entries, exec_log_path, audit_ledger)
+
+
 def check_metaconfig(repo: Path | str, against: str, spec: Path | str | None = None,
                      expected_hash: str | None = None, run_id: str | None = None) -> tuple[list[str], bool]:
     """Audita staged e worktree separadamente; retorna mutações e autorização."""
@@ -527,6 +604,8 @@ def check_metaconfig(repo: Path | str, against: str, spec: Path | str | None = N
         if rel_n == _sd.GATE_BASELINE_REL:
             if invalid_baseline or (baseline and surface == "worktree" and status == "A"):
                 continue
+        elif rel_n.lower() == ".henke/ledger.json" and _is_canonical_runtime_ledger(repo, status, surface):
+            continue
         elif rel_n in declared or (declared_list and _sd.is_path_in_scope(rel_n, declared_list)):
             continue
         if _ignored_entry_unchanged(repo, status, surface, rel_n, ignored_paths, snapshot):
