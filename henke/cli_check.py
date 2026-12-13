@@ -353,7 +353,13 @@ def _write_check_evidence(ev_root: Path, gate: str, data: bytes) -> Path:
     )
 
 
-def _record_check_evidence(repo_root: Path, run_path: Path, results: list[dict]) -> None:
+def _record_check_evidence(
+    repo_root: Path,
+    run_path: Path,
+    results: list[dict],
+    *,
+    pre_check_snap: str | None = None,
+) -> None:
     """Grava stdout/stderr/exit de cada portão executado e registra a tríade.
 
     E2 §2.14.2: `henke check` é quem EXECUTOU o portão, então é quem produz o
@@ -365,6 +371,7 @@ def _record_check_evidence(repo_root: Path, run_path: Path, results: list[dict])
     """
     from henke.cli_exec import ExecLogError, append_exec_log_entry
     from henke.rs_mutations import record_gate as internal_record_gate
+    from henke.run_state import stamp_verified_snapshot
     from henke.winpath import ensure_confined_dir
 
     _validate_check_run_path(repo_root, run_path)
@@ -373,6 +380,8 @@ def _record_check_evidence(repo_root: Path, run_path: Path, results: list[dict])
     state_root = run_res.parent.parent
     # `record_gate` resolve o log a partir do caminho CRU da run — mesma raiz.
     exec_root = Path(run_path).parent.parent
+    ledger_path = exec_root / "LEDGER.json"
+    target_snap = _validate_check_snapshot(repo_root, ledger_path, pre_check_snap=pre_check_snap)
     ev_root = state_root / "evidence" / run_id
     for directory in (ev_root.parent, ev_root):
         # F-02 (§2.12.1): valida o diretório de evidência ANTES do `mkdir`.
@@ -381,6 +390,7 @@ def _record_check_evidence(repo_root: Path, run_path: Path, results: list[dict])
         ensure_confined_dir(directory)
         if resolve_filesystem_path(directory) != directory:
             raise ValueError(f"diretório de evidência fora do confinamento: {directory}")
+    stamp_verified_snapshot(run_res, repo_root, target_snap)
     for item in results:
         gate = item["gate"]
         command = item["command"]
@@ -413,7 +423,7 @@ def _record_check_evidence(repo_root: Path, run_path: Path, results: list[dict])
                 run_id=run_id,
                 gate=gate,
                 exec_log_path=exec_root / "exec_log.jsonl",
-                ledger_path=exec_root / "LEDGER.json",
+                ledger_path=ledger_path,
             )
         except ExecLogError as exc:
             # Sem vínculo o portão NÃO vira verde: `henke check` falha com
@@ -431,6 +441,75 @@ def _record_check_evidence(repo_root: Path, run_path: Path, results: list[dict])
             exec_log_seq=seq,
             waiver_evidence=_waiver if isinstance(_waiver, dict) and _waiver else None,
         )
+    try:
+        _anchor_check_snapshot(repo_root, run_res, ledger_path, pre_check_snap=target_snap)
+    except ValueError:
+        stamp_verified_snapshot(run_res, repo_root, target_snap)
+        raise
+
+
+def _latest_ledger_test_snapshot(ledger_path: Path) -> str | None:
+    if not ledger_path.is_file():
+        return None
+    try:
+        entries = json.loads(ledger_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(entries, list):
+        return None
+    for entry in reversed(entries):
+        if not isinstance(entry, dict):
+            continue
+        snap = entry.get("code_snapshot_sha256")
+        if entry.get("exit") == 0 and int(entry.get("testes_descobertos") or 0) > 0 and isinstance(snap, str) and len(snap) == 64:
+            return snap
+    return None
+
+
+def _capture_record_snapshot(repo_root: Path) -> str:
+    from henke.rs_git import compute_repo_code_snapshot
+
+    snap = compute_repo_code_snapshot(repo_root)
+    if snap is None:
+        raise ValueError("TOCTOU-REPO-DRIFT: falha ao calcular snapshot do repositório em --record-run")
+    return snap
+
+
+def _capture_record_snapshot_if_needed(repo_root: Path, record_run_path: Path | None) -> str | None:
+    if record_run_path is None:
+        return None
+    return _capture_record_snapshot(repo_root)
+
+
+def _validate_check_snapshot(
+    repo_root: Path,
+    ledger_path: Path,
+    pre_check_snap: str | None = None,
+) -> str:
+    current = _capture_record_snapshot(repo_root)
+    if pre_check_snap is not None and pre_check_snap != current:
+        raise ValueError(
+            f"TOCTOU-REPO-DRIFT: código/testes alterados durante --record-run "
+            f"(antes={pre_check_snap[:12]}, depois={current[:12]})"
+        )
+    ledger_snap = _latest_ledger_test_snapshot(ledger_path)
+    if ledger_snap is not None and ledger_snap != current:
+        raise ValueError(
+            f"TOCTOU-REPO-DRIFT: snapshot atual ({current[:12]}) diverge do último teste verde no LEDGER.json ({ledger_snap[:12]})"
+        )
+    return current
+
+
+def _anchor_check_snapshot(
+    repo_root: Path,
+    run_res: Path,
+    ledger_path: Path,
+    pre_check_snap: str | None = None,
+) -> None:
+    from henke.run_state import stamp_verified_snapshot
+
+    current = _validate_check_snapshot(repo_root, ledger_path, pre_check_snap=pre_check_snap)
+    stamp_verified_snapshot(run_res, repo_root, current)
 
 
 def _validate_check_run_path(repo_root: Path, run_path: Path) -> None:
@@ -1144,21 +1223,44 @@ def _init_record_run_ctx(
     return record_run_path, (bound_hash, anchor_head), safe_run, mandatory, test_cmd, resolved_spec
 
 
-_MUTANT_HUNT_DEFAULT_TIMEOUT = 1800.0
+_MUTANT_HUNT_DEFAULT_TIMEOUT = 300.0
+_MUTANT_HUNT_GATE_TIMEOUT = 3600.0
 
 
 def _mutant_run_timeout_sec(gate_timeout: float) -> float:
     gt = float(gate_timeout)
     if gt < 120.0:
         return max(10.0, gt)
+    if gt > _MUTANT_HUNT_GATE_TIMEOUT:
+        return 600.0
     return _MUTANT_HUNT_DEFAULT_TIMEOUT
 
 
 def _gate_spec_timeout_sec(name: str, gate_timeout: float) -> float:
     gt = float(gate_timeout)
     if name == "mutant_hunt" and gt >= 120.0:
-        return max(gt, _MUTANT_HUNT_DEFAULT_TIMEOUT * 2.0)
+        return max(gt, _MUTANT_HUNT_GATE_TIMEOUT)
     return gt
+
+
+def _calibrate_mutant_test_cmd(cmd: str) -> str:
+    """Adiciona `-f` (`--failfast`) em `unittest` para abate rápido sem alterar o escopo dos testes."""
+    import shlex
+    raw = (cmd or "").strip()
+    if not raw:
+        return ""
+    try:
+        tokens = shlex.split(raw, posix=(os.name != "nt"))
+    except ValueError:
+        return raw
+    if "-f" in tokens or "--failfast" in tokens:
+        return raw
+    for idx in range(len(tokens) - 1):
+        if tokens[idx] == "-m" and tokens[idx + 1] == "unittest":
+            pos = idx + 3 if (idx + 2 < len(tokens) and tokens[idx + 2] == "discover") else idx + 2
+            updated = [*tokens[:pos], "-f", *tokens[pos:]]
+            return subprocess.list2cmdline(updated) if os.name == "nt" else shlex.join(updated)
+    return raw
 
 
 def _format_timeout_arg(seconds: float) -> str:
@@ -1219,11 +1321,16 @@ def _append_extra_gates(
             "--diff-against", anchor_head or "HEAD",
             "--min-kill-rate", "100",
             "--timeout", _format_timeout_arg(mutant_timeout),
-            "--test-cmd", record_test_cmd or "",
+            "--test-cmd", _calibrate_mutant_test_cmd(record_test_cmd or ""),
         ]
         checks_to_run.append(("mutant_hunt", GATE_MAP["mutant"], mutant_args))
 
     return None
+
+
+def _load_check_assert_helpers(repo_root: Path) -> tuple[str, ...]:
+    from henke.metricas.assertless_scan import load_policy_assert_helpers
+    return load_policy_assert_helpers(repo_root)
 
 
 def _cmd_check(
@@ -1254,6 +1361,7 @@ def _cmd_check(
             record_run_path, record_anchor, record_run_id,
             record_mandatory, record_test_cmd, spec_path,
         ) = _init_record_run_ctx(repo_root, record_run, spec_path, expected_hash)
+        pre_check_snap = _capture_record_snapshot_if_needed(repo_root, record_run_path)
     except (OSError, ValueError) as exc:
         print(f"ERRO: run inválida para --record-run: {exc}", file=sys.stderr)
         return 2
@@ -1540,7 +1648,15 @@ def _cmd_check(
         # 2. Universal assertless scan: PT-7 — rodava só se `tests/`
         # existia; test_*.py na raiz ou em spec/ passavam sem auditoria.
         # O scanner decide elegibilidade (TEST_FILE) e sai n/a quando vazio.
-        checks_to_run.append(("assertless_scan", GATE_MAP["assertless"], [str(scan_target_root)]))
+        try:
+            assert_helpers = _load_check_assert_helpers(target_root)
+        except ValueError as exc:
+            print(f"ERRO: {exc}", file=sys.stderr)
+            return 2
+        assertless_args = [str(scan_target_root)] + [
+            tok for name in assert_helpers for tok in ("--assert-helper", name)
+        ]
+        checks_to_run.append(("assertless_scan", GATE_MAP["assertless"], assertless_args))
         manifest_scanners.append("assertless")
 
         # 3. Universal a11y scan: executado incondicionalmente para evitar regressões
@@ -1844,7 +1960,9 @@ def _cmd_check(
 
         if record_run_path is not None:
             try:
-                _record_check_evidence(repo_root, record_run_path, results)
+                _record_check_evidence(
+                    repo_root, record_run_path, results, pre_check_snap=pre_check_snap,
+                )
             except (OSError, ValueError) as exc:
                 print(f"ERRO: falha ao gravar evidência confinada de --record-run: {exc}", file=sys.stderr)
                 return 2

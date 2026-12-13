@@ -189,6 +189,33 @@ def _cmd_approve_cli(args) -> int:
     return 0
 
 
+def stamp_verified_snapshot(
+    run_path: Path,
+    repo_root: Path,
+    snapshot_sha256: str,
+) -> dict:
+    """Ancora `verified_snapshot_sha256` na run e no `verdict_sidecar` sob lock."""
+    from henke.rs_custody import write_verdict_sidecar
+    from henke.rs_io import _atomic_write_json, _file_lock
+    from henke.rs_verify import derive_run_outcome
+    from henke.winpath import resolve_filesystem_path
+
+    if not (isinstance(snapshot_sha256, str) and len(snapshot_sha256) == 64):
+        raise ValueError("verified_snapshot_sha256 deve ser SHA-256 hex de 64 caracteres")
+    run_res = resolve_filesystem_path(Path(run_path))
+    repo_r = resolve_filesystem_path(Path(repo_root))
+    state_root = run_res.parent.parent if run_res.parent.name == "runs" else None
+    with _file_lock(run_res):
+        data = json.loads(run_res.read_text(encoding="utf-8"))
+        data["verified_snapshot_sha256"] = snapshot_sha256
+        derived, _reasons = derive_run_outcome(data, repo_root=repo_r, state_root=state_root)
+        data["outcome"] = derived
+        data["reasons"] = _reasons
+        _atomic_write_json(run_res, data)
+        write_verdict_sidecar(data, run_path=run_res, repo_root=repo_r, state_root=state_root)
+        return data
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Gerenciador de estado determinístico de runs (.henke/runs/).")
     sub = parser.add_subparsers(dest="subcmd", required=True)
@@ -313,8 +340,13 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"ERRO: JSON inválido em {run_target}: {exc}", file=sys.stderr)
                 return 2
             ok, reasons = verify_run_file(run_target)
+            _st_root = run_target.parent.parent if run_target.parent.name == "runs" else None
             derived, _ = (
-                derive_run_outcome(raw_json, repo_root=_repo_root_for_run(run_target))
+                derive_run_outcome(
+                    raw_json,
+                    repo_root=_repo_root_for_run(run_target),
+                    state_root=_st_root,
+                )
                 if isinstance(raw_json, dict)
                 else ("failed", [])
             )

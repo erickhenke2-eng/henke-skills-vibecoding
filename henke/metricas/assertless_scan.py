@@ -1690,6 +1690,39 @@ def excusal_line(names):
     return f"helpers declared: {', '.join(sorted(names)) or 'none'}"
 
 
+def _validate_policy_helper_name(item: object) -> str:
+    import keyword
+    if not isinstance(item, str) or not item.isidentifier() or keyword.iskeyword(item):
+        raise ValueError(f"POLICY.json: identificador inválido em assert_helpers: {item!r}")
+    return item
+
+
+def load_policy_assert_helpers(repo_root: Path) -> tuple[str, ...]:
+    """Lê `assert_helpers` opcionais de `<repo>/.henke/POLICY.json` (vazio se ausente)."""
+    import json as _json
+    from henke.winpath import is_reparse_path
+    henke_dir = Path(repo_root) / ".henke"
+    policy_path = henke_dir / "POLICY.json"
+    if is_reparse_path(henke_dir) or is_reparse_path(policy_path):
+        raise ValueError("POLICY.json ou .henke é reparse point ao carregar assert_helpers")
+    if not policy_path.exists():
+        return ()
+    if not policy_path.is_file():
+        raise ValueError("POLICY.json inválido ao carregar assert_helpers")
+    try:
+        raw = _json.loads(policy_path.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise ValueError(f"POLICY.json ilegível ao carregar assert_helpers: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ValueError("POLICY.json: raiz JSON deve ser um objeto ao carregar assert_helpers")
+    items = raw.get("assert_helpers")
+    if items is None:
+        return ()
+    if not isinstance(items, list):
+        raise ValueError("POLICY.json: 'assert_helpers' deve ser uma lista de identificadores Python")
+    return tuple(sorted({_validate_policy_helper_name(item) for item in items}))
+
+
 def declared_from_argv(argv):
     """Read `--assert-helper` straight from argv, so a failure that happens before
     (or instead of) a successful parse still carries the excusal record."""

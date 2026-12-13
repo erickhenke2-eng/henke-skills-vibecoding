@@ -229,3 +229,106 @@ def _tracked_dirty_snapshot(repo_root: Path) -> dict[str, str]:
         path_rel: _hash_dirty_path(Path(repo_root) / path_rel)
         for path_rel in _iter_dirty_paths(res.stdout) if path_rel
     }
+
+
+_SNAPSHOT_EXCLUDE_DIRS = frozenset({
+    ".git", ".henke", "__pycache__", ".pytest_cache",
+    ".mypy_cache", ".ruff_cache", ".tox", ".venv", "venv", "node_modules",
+})
+
+
+def _snapshot_excluded(rel_posix: str) -> bool:
+    parts = [seg for seg in rel_posix.split("/") if seg]
+    if not parts:
+        return True
+    if any(seg in _SNAPSHOT_EXCLUDE_DIRS for seg in parts):
+        return True
+    name = parts[-1]
+    return name.endswith((".pyc", ".pyo")) or name.startswith(".coverage")
+
+
+def _git_ls_files_z(repo: Path, *extra: str) -> list[str] | None:
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(repo),
+             "-c", "core.fsmonitor=false", "-c", "diff.external=",
+             "ls-files", "-z", *extra],
+            capture_output=True, timeout=30, env=_git_env_for(repo),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if res.returncode != 0:
+        return None
+    return [
+        p.replace("\\", "/")
+        for p in res.stdout.decode("utf-8", errors="replace").split("\0")
+        if p
+    ]
+
+
+def _walk_snapshot_paths(repo: Path) -> list[str]:
+    out: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(repo):
+        base = Path(dirpath)
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if d not in _SNAPSHOT_EXCLUDE_DIRS and not is_reparse_path(base / d)
+        )
+        for fname in sorted(filenames):
+            rel = (base / fname).relative_to(repo).as_posix()
+            if not _snapshot_excluded(rel):
+                out.append(rel)
+    return sorted(out)
+
+
+def _snapshot_rel_paths(repo: Path) -> list[str] | None:
+    if not (repo / ".git").exists():
+        return _walk_snapshot_paths(repo)
+    tracked = _git_ls_files_z(repo)
+    untracked = _git_ls_files_z(repo, "--others", "--exclude-standard")
+    if tracked is None or untracked is None:
+        return None
+    return sorted({rel for rel in (*tracked, *untracked) if not _snapshot_excluded(rel)})
+
+
+def _first_reparse_segment(repo: Path, rel: str) -> Path | None:
+    cur = repo
+    for part in Path(rel).parts:
+        cur = cur / part
+        if is_reparse_path(cur) or cur.is_symlink():
+            return cur
+    return None
+
+
+def _hash_snapshot_entry(repo: Path, rel: str) -> str:
+    p = repo / rel
+    try:
+        reparse_seg = _first_reparse_segment(repo, rel)
+        if reparse_seg is not None:
+            try:
+                target = os.readlink(reparse_seg)
+            except OSError:
+                target = "<unreadable>"
+            return "LINK:" + hashlib.sha256(target.encode("utf-8", errors="replace")).hexdigest()
+        if not p.exists():
+            return "DELETED"
+        if p.is_file():
+            return "FILE:" + hashlib.sha256(p.read_bytes()).hexdigest()
+        return "OTHER"
+    except OSError:
+        return "ERROR"
+
+
+def compute_repo_code_snapshot(repo_root: Path | str) -> str | None:
+    """Hash SHA-256 determinístico de código/testes (exclui .henke/, __pycache__/, .pytest_cache/, *.pyc)."""
+    repo = Path(repo_root).resolve()
+    if not repo.is_dir():
+        return None
+    rels = _snapshot_rel_paths(repo)
+    if rels is None:
+        return None
+    digest = hashlib.sha256()
+    for rel in rels:
+        entry = _hash_snapshot_entry(repo, rel)
+        digest.update(f"{rel}\0{entry}\n".encode("utf-8"))
+    return digest.hexdigest()

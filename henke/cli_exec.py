@@ -227,6 +227,27 @@ def _write_exec_ledger(path: Path, entries: list[dict] | bytes) -> None:
             temporary.unlink(missing_ok=True)
 
 
+def _compute_exec_code_snapshot(repo_root: Path) -> str:
+    from henke.rs_git import compute_repo_code_snapshot
+
+    snap = compute_repo_code_snapshot(repo_root)
+    if snap is None:
+        raise ExecLogError(
+            f"TOCTOU-REPO-DRIFT: falha ao calcular snapshot do repositório '{repo_root}'"
+        )
+    return snap
+
+
+def _verify_exec_snapshot(repo_root: Path, pre_snap: str) -> str:
+    post_snap = _compute_exec_code_snapshot(repo_root)
+    if post_snap != pre_snap:
+        raise ExecLogError(
+            f"TOCTOU-REPO-DRIFT: código/testes alterados durante henke exec "
+            f"(antes={pre_snap[:12]}, depois={post_snap[:12]})"
+        )
+    return post_snap
+
+
 class ExecLogError(RuntimeError):
     """Falha de custódia na escrita canônica do ``exec_log.jsonl``."""
 
@@ -250,6 +271,7 @@ def append_exec_log_entry(
     is_test_invocation: bool = False,
     mirror_event: bool = True,
     current_identity: object | None = None,
+    code_snapshot_sha256: str | None = None,
 ) -> tuple[int, str, dict]:
     """Escreve UMA entrada canônica em ``exec_log.jsonl`` — fonte única de escrita.
 
@@ -423,6 +445,8 @@ def append_exec_log_entry(
             log_entry["run_id"] = str(run_id)
         if gate:
             log_entry["gate"] = str(gate)
+        if code_snapshot_sha256:
+            log_entry["code_snapshot_sha256"] = str(code_snapshot_sha256)
         # r4-A: o pipe (prev|cmd|exit|…|reason) deixava args/cwd/snapshot
         # FORA do hash — forjá-los mantinha entry_hash e âncora. Hash do
         # registro inteiro (fórmula JSON que o verificador já aceita).
@@ -492,6 +516,8 @@ def append_exec_log_entry(
                     "stdout_sha256": stdout_sha256,
                     "entry_hash": entry_hash,
                 }
+                if code_snapshot_sha256:
+                    ledger_item["code_snapshot_sha256"] = str(code_snapshot_sha256)
                 new_key = _ledger_canon_key(ledger_item, str(repo_root))
                 cmd_fallback_key = ("cmd", tuple(cmd.split()), os.path.normcase(str(repo_root)))
                 had_prior_match = any(
@@ -808,6 +834,11 @@ def _cmd_exec(
     # npm.cmd forjado executaria o plantado).
     child_env["NoDefaultCurrentDirectoryInExePath"] = "1"
     timeout_sec = _resolve_exec_timeout(repo_root, cli_timeout)
+    try:
+        _pre_exec_snap = _compute_exec_code_snapshot(repo_root)
+    except (ExecLogError, OSError, ValueError) as exc:
+        print(f"ERRO: {exc}", file=sys.stderr)
+        return 2
 
     try:
         # DS-12: subprocess.run(timeout) abandona netos — Popen + nova sessão
@@ -864,6 +895,7 @@ def _cmd_exec(
     # pelos portões que gravam vínculo de execução (§2.14.2).
     try:
         _persisted_exit = rc if not timed_out else 124
+        _code_snap = _verify_exec_snapshot(repo_root, _pre_exec_snap)
         _seq, _entry_hash, _log_entry = append_exec_log_entry(
             repo_root,
             cmd=cmd_str,
@@ -884,6 +916,7 @@ def _cmd_exec(
             ),
             mirror_event=True,
             current_identity=current_identity,
+            code_snapshot_sha256=_code_snap,
         )
     except (ExecLogError, TimeoutError, OSError) as exc:
         # banca-v18 (rev B-F12): OSError de _file_lock (mkdir EACCES/ELOOP

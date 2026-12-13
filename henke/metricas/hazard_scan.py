@@ -1836,6 +1836,16 @@ def is_safe_env_template(file_path: Path, *, root: Path | None = None) -> bool:
     return not _env_template_has_secret_or_entropy(text)
 
 
+def _parse_ls_files_stage_line(line: str) -> tuple[str, str]:
+    """Extrai (mode, rel_path) de saída `git ls-files --stage` (120000 = symlink)."""
+    if "\t" in line:
+        meta, rel = line.split("\t", 1)
+        parts = meta.strip().split()
+        mode = parts[0] if parts else ""
+        return mode, rel.strip().strip('"').replace("\\", "/")
+    return "", line.strip().strip('"').replace("\\", "/")
+
+
 def _check_env_committed(target: Path) -> list[tuple[str, str, str, str]]:
     cwd = target if target.is_dir() else target.parent
     try:
@@ -1860,7 +1870,7 @@ def _check_env_committed(target: Path) -> list[tuple[str, str, str, str]]:
         res = subprocess.run(
             ["git", "-c", "core.quotePath=false",
              "-c", "core.fsmonitor=false", "-c", "diff.external=",
-             "ls-files"],
+             "ls-files", "--stage"],
             cwd=str(git_root), capture_output=True, text=True, encoding="utf-8",
             errors="replace", timeout=5,
             env=sanitized_child_env(git_root),
@@ -1877,7 +1887,7 @@ def _check_env_committed(target: Path) -> list[tuple[str, str, str, str]]:
     target_resolved = target.resolve()
     git_root_resolved = git_root.resolve()
     for rel in res.stdout.splitlines():
-        rel_clean = rel.strip().strip('"').replace("\\", "/")
+        mode, rel_clean = _parse_ls_files_stage_line(rel)
         if not rel_clean:
             continue
         raw_path = git_root / rel_clean
@@ -1886,7 +1896,8 @@ def _check_env_committed(target: Path) -> list[tuple[str, str, str, str]]:
             continue
         name = raw_path.name.lower()
         if (
-            not _is_untrusted_env_link(raw_path, root=git_root)
+            mode != "120000"
+            and not _is_untrusted_env_link(raw_path, root=git_root)
             and name in SAFE_ENV_TEMPLATE_NAMES
             and is_safe_env_template(raw_path, root=git_root)
         ):

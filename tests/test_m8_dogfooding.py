@@ -455,7 +455,7 @@ class TestM8ItemCAndDCheckRecordAndPipelineIso(unittest.TestCase):
                 self.assertIsInstance(seq, int, f"{g} sem exec_log_seq")
                 self.assertEqual(exec_lines[seq]["gate"], g)
                 self.assertEqual(exec_lines[seq]["stdout_sha256"], ginfo.get("evidence_sha256"))
-            self.assertIn("--timeout 1800", gates["mutant_hunt"].get("command", ""))
+            self.assertIn("--timeout 300", gates["mutant_hunt"].get("command", ""))
 
             ver = subprocess.run(
                 [sys.executable, str(HENKE_CLI), "run", "verify", str(run_path), "--json"],

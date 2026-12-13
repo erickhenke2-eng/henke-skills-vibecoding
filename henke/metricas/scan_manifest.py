@@ -270,7 +270,7 @@ def _eligible(spec: ScannerSpec, rel: str, mod) -> bool:
 
 
 def _scan_one(repo_root: Path, spec: ScannerSpec, path: Path, rel: str, mod,
-              *, content: str | None = None):
+              *, content: str | None = None, assert_helpers: frozenset[str] = frozenset()):
     """(status, findings) ou None em erro de leitura/parse (nunca findings vazios por erro).
 
     `content` (a11y) permite escanear exatamente os bytes já lidos pelo
@@ -291,7 +291,7 @@ def _scan_one(repo_root: Path, spec: ScannerSpec, path: Path, rel: str, mod,
         status = "skipped_oversize" if ov else "scanned"
         return status, sc, findings, [[r, p_s, int(ln), m] for r, p_s, ln, m in supp_log]
     if spec.scanner_id == "assertless":
-        out = mod.scan_test_file(path, set())
+        out = mod.scan_test_file(path, set(assert_helpers))
         if out is None:
             return None
         n, fnd = out
@@ -491,6 +491,19 @@ def _write_signed_manifest(repo_root: Path, spec: ScannerSpec,
     _write_manifest_atomic(repo_root, spec, manifest)
 
 
+def _load_assert_helpers_for_spec(spec: ScannerSpec, mod, repo_root: Path) -> tuple[str, ...]:
+    if spec.scanner_id != "assertless" or not hasattr(mod, "load_policy_assert_helpers"):
+        return ()
+    return tuple(mod.load_policy_assert_helpers(repo_root))
+
+
+def _scanner_args_sha256(spec: ScannerSpec, assert_helpers: tuple[str, ...]) -> str:
+    sig = f"{spec.scanner_id}|{spec.scanner_version}"
+    if assert_helpers:
+        sig += "|assert_helpers=" + ",".join(assert_helpers)
+    return hashlib.sha256(sig.encode()).hexdigest()
+
+
 def run_incremental_scan(repo_root: Path, spec: ScannerSpec, *,
                          full: bool = False, import_graph=None) -> IncrementalScanResult:
     """Executa scan incremental transacional para `spec`."""
@@ -499,7 +512,8 @@ def run_incremental_scan(repo_root: Path, spec: ScannerSpec, *,
     mod = _load_scanner_module(spec)
     version = str(getattr(mod, "SCANNER_VERSION", spec.scanner_version))
     spec = ScannerSpec(spec.scanner_id, version, spec.script_path, spec.config_paths)
-    args_sha256 = hashlib.sha256(f"{spec.scanner_id}|{spec.scanner_version}".encode()).hexdigest()
+    assert_helpers = _load_assert_helpers_for_spec(spec, mod, repo)
+    args_sha256 = _scanner_args_sha256(spec, assert_helpers)
     fp = _fingerprint(spec, args_sha256, repo_root=repo)
     scan_excludes, _ = _load_repo_scan_excludes(repo)
 
@@ -613,7 +627,7 @@ def run_incremental_scan(repo_root: Path, spec: ScannerSpec, *,
                     reasons.append(f"scan_error:{rel}:{type(exc).__name__}")
                     failed = True
                     break
-            out = _scan_one(repo, spec, fpath, rel, mod, content=content)
+            out = _scan_one(repo, spec, fpath, rel, mod, content=content, assert_helpers=frozenset(assert_helpers))
             if out is None:
                 reasons.append(f"scan_error:{rel}")
                 failed = True

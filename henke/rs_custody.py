@@ -1308,6 +1308,8 @@ def write_verdict_sidecar(
         "fields": list(_VERDICT_ANCHORED_FIELDS),
         "updated_at": _now_iso(),
     }
+    if "verified_snapshot_sha256" in run_data:
+        payload["verified_snapshot_sha256"] = run_data.get("verified_snapshot_sha256")
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         with _file_lock(p):
@@ -1354,7 +1356,15 @@ def verdict_sidecar_divergence(run_data: dict, sidecar: dict | None) -> list[str
             out.append("gates")
     elif sc_gates != run_gates:
         out.append("gates")
+    if _snapshot_sidecar_diverges(run_data, sidecar):
+        out.append("verified_snapshot_sha256")
     return out
+
+
+def _snapshot_sidecar_diverges(run_data: dict, sidecar: dict) -> bool:
+    if "verified_snapshot_sha256" not in sidecar and "verified_snapshot_sha256" not in run_data:
+        return False
+    return sidecar.get("verified_snapshot_sha256") != run_data.get("verified_snapshot_sha256")
 
 
 # --- Custódia HMAC independente de transição exec_log v2 -> v3 ---

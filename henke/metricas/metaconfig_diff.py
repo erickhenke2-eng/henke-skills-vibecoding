@@ -519,15 +519,29 @@ def _safe_regular_repo_file(repo: Path, target: Path) -> bool:
         return False
 
 
+_OPTIONAL_LEDGER_KEYS = frozenset({"code_snapshot_sha256"})
+
+
+def _valid_optional_ledger_fields(entry: dict) -> bool:
+    if "code_snapshot_sha256" not in entry:
+        return True
+    cs = entry["code_snapshot_sha256"]
+    return isinstance(cs, str) and bool(_HEX64_RE.fullmatch(cs))
+
+
 def _canonical_ledger_entry_ok(entry: object) -> bool:
-    if not isinstance(entry, dict) or set(entry.keys()) != _CANONICAL_LEDGER_KEYS:
+    if not isinstance(entry, dict):
+        return False
+    keys = set(entry.keys())
+    if not (_CANONICAL_LEDGER_KEYS <= keys <= (_CANONICAL_LEDGER_KEYS | _OPTIONAL_LEDGER_KEYS)):
         return False
     cmd = entry["cmd"]
     ehash = entry["entry_hash"]
     sha = entry["stdout_sha256"]
     return (isinstance(cmd, str) and bool(cmd.strip()) and entry["shell"] is False
             and isinstance(ehash, str) and bool(_HEX64_RE.fullmatch(ehash))
-            and isinstance(sha, str) and bool(_HEX64_RE.fullmatch(sha)))
+            and isinstance(sha, str) and bool(_HEX64_RE.fullmatch(sha))
+            and _valid_optional_ledger_fields(entry))
 
 
 def _ledger_covers_exec_log(entries: list[dict], exec_log_path: Path, audit_ledger) -> bool:

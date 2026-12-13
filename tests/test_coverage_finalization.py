@@ -164,6 +164,7 @@ assert sys.gettrace() is None
         project, out, config, environment, source = self.fixture("guard-finalizer")
         shutil.copytree(ROOT / "henke", project / "henke", dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        (project / "calc.py").write_text("def value():\n    return 7\n", encoding="utf-8")
         tests = project / "tests"
         tests.mkdir()
         (tests / "test_guard.py").write_text(
@@ -173,7 +174,6 @@ assert sys.gettrace() is None
             "class Guard(unittest.TestCase):\n"
             "    def test_finalizer_policy(self):\n"
             "        target = Path.cwd() / 'calc.py'\n"
-            "        target.write_text('def value():\\n    return 7\\n', encoding='utf-8')\n"
             "        report = run_mutant_hunt(target, [sys.executable, '-c',\n"
             "            'import atexit, sys, calc; atexit.register(lambda: sys.settrace(None))'],\n"
             "            diff_lines={2}, cwd=Path.cwd())\n"

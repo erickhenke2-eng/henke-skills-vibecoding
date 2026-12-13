@@ -143,7 +143,11 @@ def _exit_ok(
     return _waiver_evidence_valid(gate, info, repo_root=repo_root)
 
 
-def derive_run_outcome(run_data: dict, repo_root: Path | None = None) -> tuple[str, list[str]]:
+def derive_run_outcome(
+    run_data: dict,
+    repo_root: Path | None = None,
+    state_root: Path | None = None,
+) -> tuple[str, list[str]]:
     """Deriva mecanicamente ('verified' | 'failed' | 'blocked', reasons) a partir de run_data."""
     if not isinstance(run_data, dict):
         return "failed", ["INVALID-RUN-DATA: estrutura de run não é um objeto JSON"]
@@ -359,7 +363,70 @@ def derive_run_outcome(run_data: dict, repo_root: Path | None = None) -> tuple[s
     if run_data.get("requires_human_auth") is True and human_approval_of(run_data) != "approved":
         return "blocked", ["HUMAN-AUTH-REQUIRED: human_approval pendente de aprovação humana"]
 
+    snap_err = _check_verified_snapshot(run_data, repo_root, state_root=state_root)
+    if snap_err:
+        return "failed", [snap_err]
+
     return "verified", []
+
+
+def _is_hex64(value: object) -> bool:
+    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdefABCDEF" for c in value)
+
+
+def _ledger_has_code_snapshot(repo_root: Path | None, state_root: Path | None) -> bool:
+    candidates: list[Path] = []
+    if state_root is not None:
+        candidates.append(Path(state_root) / "LEDGER.json")
+    if repo_root is not None:
+        candidates.append(Path(repo_root) / ".henke" / "LEDGER.json")
+    for lp in candidates:
+        if is_reparse_path(lp) or not lp.is_file():
+            continue
+        try:
+            entries = json.loads(lp.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
+            continue
+        if isinstance(entries, list) and any(
+            isinstance(e, dict) and _is_hex64(e.get("code_snapshot_sha256"))
+            for e in entries
+        ):
+            return True
+    return False
+
+
+def _check_verified_snapshot(
+    run_data: dict,
+    repo_root: Path | None,
+    state_root: Path | None = None,
+) -> str | None:
+    raw_repo = repo_root if repo_root is not None else (
+        Path(run_data["repo_root"])
+        if isinstance(run_data.get("repo_root"), str) and run_data["repo_root"].strip()
+        else None
+    )
+    if "verified_snapshot_sha256" not in run_data:
+        if _ledger_has_code_snapshot(raw_repo, state_root):
+            return (
+                "TOCTOU-REPO-DRIFT: LEDGER.json possui code_snapshot_sha256 "
+                "mas a run não ancorou verified_snapshot_sha256"
+            )
+        return None
+    expected = run_data.get("verified_snapshot_sha256")
+    if not _is_hex64(expected):
+        return "TOCTOU-REPO-DRIFT: verified_snapshot_sha256 inválido na run"
+    if raw_repo is None:
+        return "TOCTOU-REPO-DRIFT: repositório indisponível para verificar snapshot"
+    from henke.rs_git import compute_repo_code_snapshot
+    current = compute_repo_code_snapshot(raw_repo)
+    if current is None:
+        return "TOCTOU-REPO-DRIFT: não foi possível calcular snapshot atual do repositório"
+    if current != expected:
+        return (
+            f"TOCTOU-REPO-DRIFT: código/testes modificados após check/exec "
+            f"(esperado={expected[:12]}, atual={current[:12]})"
+        )
+    return None
 
 
 def _verify_spec_and_manual_binding(
@@ -459,7 +526,7 @@ def verify_run_file(run_path: Path) -> tuple[bool, list[str]]:
     repo_root = custody_repo if custody_repo is not None else resolve_filesystem_path(Path.cwd())
 
     declared = data.get("outcome")
-    derived, reasons = derive_run_outcome(data, repo_root=repo_root)
+    derived, reasons = derive_run_outcome(data, repo_root=repo_root, state_root=state_root)
 
     _sc_run_id = _safe_run_id(str(data.get("run_id") or p.stem))
     # O repo auditado só é inferível do caminho quando o state_dir é o

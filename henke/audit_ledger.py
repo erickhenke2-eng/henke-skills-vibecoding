@@ -824,7 +824,7 @@ def _verify_log_chain_core(
             "testes_descobertos": tests_r,
             "testes_passados": passed_r,
             "stdout_sha256": sha_r,
-            **{k: rec[k] for k in _CTX_FIELDS if k in rec},
+            **{k: rec[k] for k in (*_CTX_FIELDS, "code_snapshot_sha256") if k in rec},
         })
 
     eff_state = Path(state_root).resolve() if state_root is not None else log_p.resolve().parent
@@ -1018,7 +1018,7 @@ def verify_exec_log(
                 continue
             if e_sha is not None and vrec["stdout_sha256"] != str(e_sha).strip():
                 continue
-            if any(k in entry and entry[k] != vrec.get(k) for k in _CTX_FIELDS):
+            if any(k in entry and entry[k] != vrec.get(k) for k in (*_CTX_FIELDS, "code_snapshot_sha256")):
                 continue
             matched_rec = vrec
             verified_records.remove(vrec)

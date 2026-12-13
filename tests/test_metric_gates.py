@@ -285,9 +285,20 @@ class TestMetricGates(unittest.TestCase):
                 "--test-cmd", f'"{sys.executable}" "{tst}"', "--json"
             ])
             self.assertEqual(rc_mut, 0)
-        base = capture_baseline(repo_root)
-        viols, _ = check_baseline(base, repo_root, ["*"], allow_commit=False)
-        self.assertTrue(any("WILDCARD-SCOPE-FORBIDDEN" in v for v in viols), viols)
+            git_bl = tp / "git_bl"
+            git_bl.mkdir()
+            (git_bl / "a.py").write_text("x = 1\n", encoding="utf-8")
+            for gcmd in (
+                ["git", "init", "-q"],
+                ["git", "config", "user.email", "t@t.local"],
+                ["git", "config", "user.name", "t"],
+                ["git", "add", "a.py"],
+                ["git", "commit", "-qm", "init"],
+            ):
+                subprocess.run(gcmd, cwd=str(git_bl), check=True, capture_output=True)
+            base = capture_baseline(git_bl)
+            viols, _ = check_baseline(base, git_bl, ["*"], allow_commit=False)
+            self.assertTrue(any("WILDCARD-SCOPE-FORBIDDEN" in v for v in viols), viols)
 
 
 

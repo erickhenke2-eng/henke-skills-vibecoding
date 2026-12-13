@@ -310,7 +310,10 @@ def make_config(canonical: Path, data: Path) -> str:
         "disable_warnings = module-not-imported, no-data-collected\n"
         f"data_file = {data}\n\n"
         f"[paths]\nsource =\n    {canonical}\n    */henke\n    *\\henke\n"
-        f"evals =\n    {canonical.parent / 'evals'}\n    */evals\n    *\\evals\n"
+        f"evals =\n    {canonical.parent / 'evals'}\n    */evals\n    *\\evals\n\n"
+        "[report]\n"
+        "exclude_lines =\n"
+        "    (?i:[#]\\s*pragma:\\s*posix-only\\b)\n"
     )
 
 
@@ -464,7 +467,65 @@ def _suite_cli(henke_cli: Path | None = None) -> Path:
     return path.resolve()
 
 
-def _run_suite(repo: Path, out: Path, config: Path, henke_cli: Path | None = None) -> int:
+_DEFAULT_TIMEOUT_SEC = 3300
+_POSIX_ONLY_RE = re.compile(r"#\s*pragma:\s*posix-only\b", re.IGNORECASE)
+_NO_COVER_RE = re.compile(r"#\s*pragma:\s*no\s*cover\b", re.IGNORECASE)
+
+
+def _scan_file_pragmas(path: Path) -> tuple[list[int], list[int]]:
+    import io
+    import tokenize
+
+    posix_lines: list[int] = []
+    no_cover_lines: list[int] = []
+    try:
+        src = path.read_text(encoding="utf-8", errors="replace")
+        for tok in tokenize.generate_tokens(io.StringIO(src).readline):
+            if tok.type != tokenize.COMMENT:
+                continue
+            if _POSIX_ONLY_RE.search(tok.string):
+                posix_lines.append(tok.start[0])
+            elif _NO_COVER_RE.search(tok.string):
+                no_cover_lines.append(tok.start[0])
+    except (OSError, tokenize.TokenError, IndentationError):
+        return [], []
+    return posix_lines, no_cover_lines
+
+
+def _collect_pragma_report(repo: Path, files: dict) -> dict:
+    henke_dir = (repo / "henke").resolve()
+    posix_files: dict[str, list[int]] = {}
+    no_cover_files: dict[str, list[int]] = {}
+    if henke_dir.is_dir():
+        for pyf in sorted(henke_dir.rglob("*.py")):
+            rel = pyf.relative_to(repo.resolve()).as_posix()
+            p_lines, nc_lines = _scan_file_pragmas(pyf)
+            if p_lines:
+                posix_files[rel] = p_lines
+            if nc_lines:
+                no_cover_files[rel] = nc_lines
+    excluded_total = sum(
+        int((data.get("summary") or {}).get("excluded_lines", 0))
+        for data in files.values()
+        if isinstance(data, dict)
+    )
+    return {
+        "posix_only_excluded_lines": excluded_total,
+        "posix_only_comment_lines": sum(len(v) for v in posix_files.values()),
+        "posix_only_files": posix_files,
+        "no_cover_ignored_policy": True,
+        "no_cover_comment_lines": sum(len(v) for v in no_cover_files.values()),
+        "no_cover_files": no_cover_files,
+    }
+
+
+def _run_suite(
+    repo: Path,
+    out: Path,
+    config: Path,
+    henke_cli: Path | None = None,
+    timeout_sec: int = _DEFAULT_TIMEOUT_SEC,
+) -> int:
     import coverage
 
     suite_cli = _suite_cli(henke_cli)
@@ -493,7 +554,7 @@ def _run_suite(repo: Path, out: Path, config: Path, henke_cli: Path | None = Non
             return subprocess.run(
                 [
                     sys.executable, "-Es", str(suite_cli), "exec", "--repo", str(repo),
-                    "--timeout", "3300", "--", sys.executable, "-m", "unittest", "discover",
+                    "--timeout", str(int(timeout_sec)), "--", sys.executable, "-m", "unittest", "discover",
                     "-s", "tests", "-p", "test_*.py", "-v",
                 ],
                 cwd=repo, env=environment, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
@@ -541,13 +602,27 @@ def _report_coverage(repo: Path, out: Path, config: Path) -> int:
     report.load()
     # Preserve the canonical henke/ denominator; evals is measured for provenance/ratchet.
     percent = report.report(include=["*/henke/*"], skip_empty=True)
-    report.json_report(outfile=str(out / "coverage.json"))
-    content = json.loads((out / "coverage.json").read_text(encoding="utf-8"))
+    json_path = out / "coverage.json"
+    report.json_report(outfile=str(json_path))
+    content = json.loads(json_path.read_text(encoding="utf-8"))
+    pragmas = _collect_pragma_report(repo, content.get("files") or {})
+    content["henke_pragmas"] = pragmas
+    json_path.write_text(json.dumps(content, indent=2), encoding="utf-8")
+    print(
+        f"pragma: posix-only excluídas: {pragmas['posix_only_excluded_lines']} linha(s) "
+        f"(no-cover não excluído: {pragmas['no_cover_comment_lines']} ocorrência(s))",
+    )
     return _evaluate_floors(percent, content["files"], repo)
 
 
-def _collect_and_report(repo: Path, out: Path, config: Path, henke_cli: Path | None = None) -> int:
-    status = _run_suite(repo, out, config, henke_cli)
+def _collect_and_report(
+    repo: Path,
+    out: Path,
+    config: Path,
+    henke_cli: Path | None = None,
+    timeout_sec: int = _DEFAULT_TIMEOUT_SEC,
+) -> int:
+    status = _run_suite(repo, out, config, henke_cli, timeout_sec=timeout_sec)
     summary = (out / "unittest-stderr.log").read_text(encoding="utf-8", errors="replace")
     print("\n".join(summary.splitlines()[-6:]), flush=True)
     if status:
@@ -556,12 +631,18 @@ def _collect_and_report(repo: Path, out: Path, config: Path, henke_cli: Path | N
     return _report_coverage(repo, out, config)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--henke-cli", type=Path, help="entrypoint Henke absoluto e confiável para custodiar a suíte")
-    args = parser.parse_args()
+    parser.add_argument(
+        "--timeout", type=int, default=_DEFAULT_TIMEOUT_SEC,
+        help="timeout em segundos da suíte sob henke exec (default: 3300)",
+    )
+    args = parser.parse_args(argv)
+    if args.timeout <= 0:
+        parser.error("--timeout deve ser inteiro positivo")
     repo, out = args.repo.resolve(), args.out.resolve()
     if not (repo / "henke").is_dir() or Path.cwd().resolve() != repo:
         parser.error("execute a partir da raiz indicada em --repo")
@@ -574,7 +655,7 @@ def main() -> int:
     out.mkdir()
     config = out / "henke.coveragerc"
     config.write_text(make_config((repo / "henke").resolve(), out / "fragment"), encoding="utf-8")
-    return _collect_and_report(repo, out, config, henke_cli)
+    return _collect_and_report(repo, out, config, henke_cli, timeout_sec=args.timeout)
 
 
 if __name__ == "__main__":
