@@ -131,7 +131,8 @@ def _cli_version() -> str:
     try:
         return version("henke-skills")
     except PackageNotFoundError:
-        return "unknown"
+        from henke import __version__
+        return __version__
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -331,6 +332,7 @@ def main(argv: list[str] | None = None) -> int:
     p_install = sub.add_parser("install-hook", help="Instala o pre-commit hook nativo no repositório Git")
     p_install.add_argument("--repo", type=Path, default=Path("."), help="Repositório alvo")
     p_install.add_argument("--force", action="store_true", help="Sobrescreve hook pré-existente sem criar backup .legacy")
+    p_install.add_argument("--refresh-baseline", action="store_true", help="Atualiza hooks em .henke/gate-baseline.json autenticado")
 
     
     p_report_html = sub.add_parser("report-html", help="Gera o dashboard visual local em HTML autocontido")
@@ -576,7 +578,7 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_audit_copy(args.repo.resolve(), args.out)
 
     if args.subcmd == "install-hook":
-        return _cmd_install_hook(args.repo.resolve(), force=args.force)
+        return _cmd_install_hook(args.repo.resolve(), force=args.force, refresh_baseline=args.refresh_baseline)
 
     if args.subcmd == "ledger" and args.ledger_cmd == "reset":
         from henke.rs_custody import _exec_tip_path, _exec_tip_path_legacy, load_exec_tip

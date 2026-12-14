@@ -108,10 +108,47 @@ def _git_root_commit(repo_root: Path) -> str | None:
     return roots[0] if roots else None
 
 
+_PROTECTED_IGNORED_NAMES = frozenset({
+    ".npmrc", ".pypirc", ".netrc", "claude.md", "agents.md",
+    ".windsurfrules", ".cursorrules",
+})
+_PROTECTED_HENKE_NAMES = frozenset({
+    "policy.json", "project.json", "config.json", "fence.json",
+    "ratchet-baseline.tsv", "coverage-ledger.json", "diario.md", "decisoes.md",
+})
+_UNSET = object()
+
+
+def _is_protected_ignored(parts: list[str]) -> bool:
+    base = parts[-1].lower()
+    if base == ".env" or base.startswith(".env.") or base in _PROTECTED_IGNORED_NAMES:
+        return True
+    return len(parts) == 2 and parts[0].lower() == ".henke" and base in _PROTECTED_HENKE_NAMES
+
+
+def _should_prune_ignored(rel: str, compiled) -> bool:
+    from henke.gate_cache import _is_builtin_ignored, _is_rel_excluded
+
+    norm = rel.replace("\\", "/").strip("/")
+    parts = [s for s in norm.split("/") if s]
+    if not parts or _is_builtin_ignored(parts, False):
+        return True
+    if _is_protected_ignored(parts):
+        return False
+    return _is_rel_excluded(norm, False, compiled)
+
+
+def _filter_ignored_paths(repo_root: Path, raw_paths) -> list[str]:
+    from henke.gate_cache import _compile_scan_excludes, _load_repo_scan_excludes
+
+    pats, _ = _load_repo_scan_excludes(Path(repo_root))
+    compiled = _compile_scan_excludes(pats)
+    return sorted(p for p in raw_paths if p and not _should_prune_ignored(p, compiled))
+
+
 def _git_ignored(repo_root: Path) -> list[str] | None:
-    """Arquivos ignorados presentes no worktree (status --ignored → '!!').
-    Snapshot ancorado no init: escrita em path ignorado é invisível a TODOS
-    os portões de diff — só a diferença de snapshots a expõe (banca v8 F2).
+    """Arquivos ignorados relevantes presentes no worktree (status --ignored → '!!').
+    Poda pastas pesadas canônicas e `.henke/scan-excludes` preservando metaconfigs/secrets.
     None = git indisponível (auditoria fica sem baseline, não inventa)."""
     try:
         res = subprocess.run(
@@ -125,31 +162,32 @@ def _git_ignored(repo_root: Path) -> list[str] | None:
         return None
     if res.returncode != 0:
         return None
-    return sorted(
-        ent[3:].strip() for ent in (res.stdout or "").split("\0")
-        if ent.startswith("!! ") and ent[3:].strip()
-    )
+    raw = (ent[3:].strip() for ent in (res.stdout or "").split("\0") if ent.startswith("!! "))
+    return _filter_ignored_paths(repo_root, raw)
 
 
-def _git_ignored_hashes(repo_root: Path) -> dict[str, dict] | None:
-    """{path: {sha256,size}} dos ignorados presentes (DS-8): o conjunto de
-    NOMES sozinho não vê reescrita de conteúdo — `.env`/`dist/payload.js`
-    sobrescritos mantêm o mesmo `!!` e passam invisíveis a todo portão.
-    None = git indisponível."""
-    names = _git_ignored(repo_root)
-    if names is None:
+def _hash_ignored_entry(repo_root: Path, rel: str) -> dict | None:
+    p = Path(repo_root) / rel
+    try:
+        if p.is_file() and not is_reparse_path(p):
+            return {"sha256": hashlib.sha256(p.read_bytes()).hexdigest(), "size": p.stat().st_size}
+        if p.is_dir():
+            return {"sha256": None, "size": -1}
+    except OSError:
+        return {"sha256": None, "size": -2}
+    return None
+
+
+def _git_ignored_hashes(repo_root: Path, names=_UNSET) -> dict[str, dict] | None:
+    """{path: {sha256,size}} dos ignorados auditados (DS-8). None = git indisponível."""
+    resolved = _git_ignored(repo_root) if names is _UNSET else names
+    if resolved is None:
         return None
     out: dict[str, dict] = {}
-    for rel in names:
-        p = Path(repo_root) / rel
-        try:
-            if p.is_file() and not is_reparse_path(p):
-                out[rel] = {"sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
-                            "size": p.stat().st_size}
-            elif p.is_dir():
-                out[rel] = {"sha256": None, "size": -1}
-        except OSError:
-            out[rel] = {"sha256": None, "size": -2}
+    for rel in resolved:
+        entry = _hash_ignored_entry(repo_root, rel)
+        if entry is not None:
+            out[rel] = entry
     return out
 
 

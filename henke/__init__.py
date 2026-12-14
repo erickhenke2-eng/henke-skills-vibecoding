@@ -6,4 +6,5 @@ em Python >= 3.10 e zero ciclos de inicialização.
 """
 from __future__ import annotations
 
-__all__: list[str] = []
+__version__ = "5.1.0rc2"
+__all__: list[str] = ["__version__"]

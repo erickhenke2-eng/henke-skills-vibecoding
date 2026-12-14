@@ -84,17 +84,43 @@ def _is_reparse_dir(p: Path) -> bool:
     return is_reparse_entry(p)
 
 
+def _load_polyglot_excludes(root: Path):
+    from henke.gate_cache import _compile_scan_excludes, _load_repo_scan_excludes
+
+    curr = root.resolve() if root.is_dir() else root.resolve().parent
+    for cand in (curr, *curr.parents):
+        if (cand / ".henke" / "scan-excludes").is_file():
+            pats, _ = _load_repo_scan_excludes(cand)
+            return cand, _compile_scan_excludes(pats)
+    return curr, ()
+
+
+def _is_polyglot_excluded(cand: Path, excl_root: Path, is_dir: bool, compiled) -> bool:
+    if not compiled:
+        return False
+    from henke.gate_cache import _is_rel_excluded
+
+    try:
+        rel = cand.resolve().relative_to(excl_root).as_posix()
+    except ValueError:
+        return False
+    return _is_rel_excluded(rel, is_dir, compiled)
+
+
 def iter_source_files(root: Path, exts=None):
-    """os.walk com poda in-place de diretórios mortos (O(N) em arquivos vivos)."""
+    """os.walk com poda in-place de diretórios mortos e `.henke/scan-excludes` (O(N) em arquivos vivos)."""
+    excl_root, compiled = _load_polyglot_excludes(Path(root))
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [
             d for d in dirnames
             if d not in PRUNE_DIRS and d not in _DOT_PRUNE
             and not _is_reparse_dir(Path(dirpath) / d)
+            and not _is_polyglot_excluded(Path(dirpath) / d, excl_root, True, compiled)
         ]
         for fn in filenames:
-            if exts is None or Path(fn).suffix.lower() in exts:
-                yield Path(dirpath) / fn
+            fp = Path(dirpath) / fn
+            if (exts is None or fp.suffix.lower() in exts) and not _is_polyglot_excluded(fp, excl_root, False, compiled):
+                yield fp
 
 
 def mask_c_like(text: str, lang: str = "") -> str:

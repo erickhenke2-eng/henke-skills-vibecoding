@@ -12,6 +12,7 @@ from henke.auto_kernel import (
     load_anchor_sidecar,
     record_gate,
 )
+from henke.rs_git import _filter_ignored_paths
 from henke.winpath import is_reparse_entry
 
 # A3 (banca v10): excluir TODO .henke/ deixava o driver regravar
@@ -85,10 +86,10 @@ def _audit_driver_changes(repo_root: Path, run_path: Path, declared_changes: lis
                 env=_child_env(repo_root),
             )
             if _si.returncode == 0:
-                cur_ig = {
+                cur_ig = set(_filter_ignored_paths(repo_root, (
                     e[3:].strip() for e in _si.stdout.split("\0")
-                    if e.startswith("!! ") and e[3:].strip()
-                }
+                    if e.startswith("!! ")
+                )))
                 _gone_ut: list[str] = []
                 _ut_start = None
                 if isinstance(_sc, dict):
@@ -258,10 +259,10 @@ def _audit_rework_changes(repo_root: Path, run_path: Path, driver_result: dict |
                 env=_child_env(repo_root),
             )
             if _si2.returncode == 0:
-                _cur2 = {
+                _cur2 = set(_filter_ignored_paths(repo_root, (
                     e[3:].strip() for e in _si2.stdout.split("\0")
-                    if e.startswith("!! ") and e[3:].strip()
-                }
+                    if e.startswith("!! ")
+                )))
                 _newig2 = sorted(
                     p for p in _cur2 - set(_ign2)
                     if (not p.startswith(".henke/") or p.lower() in _NEVER_DECLARED)

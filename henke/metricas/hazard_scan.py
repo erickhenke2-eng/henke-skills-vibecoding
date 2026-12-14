@@ -1930,6 +1930,25 @@ def _load_scan_excludes(target: Path, extra_excludes: list[str] | None = None) -
     return excludes
 
 
+def _resolve_excludes_root(target_res: Path) -> Path:
+    curr = target_res if target_res.is_dir() else target_res.parent
+    for p in (curr, *curr.parents):
+        if (p / ".henke" / "scan-excludes").is_file():
+            return p
+    return curr
+
+
+def _path_is_excluded(cand: Path, target_res: Path, excl_root: Path, excludes: list[str]) -> bool:
+    cand_res = cand.resolve()
+    for base in (excl_root, target_res):
+        try:
+            if _is_excluded(cand_res.relative_to(base).as_posix(), excludes):
+                return True
+        except ValueError:
+            pass
+    return False
+
+
 def _is_excluded(rel_str: str, excludes: list[str]) -> bool:
     rel_norm = rel_str.replace("\\", "/").strip("/")
     for pat in excludes:
@@ -1973,6 +1992,7 @@ def scan_path(target: Path, dist_mode: bool = False,
     all_findings.extend(_check_env_committed(target))
 
     target_res = target.resolve()
+    excl_root = _resolve_excludes_root(target_res)
     for dirpath, dirnames, filenames in os.walk(target):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         # Poda ANTES da descida (§2.11): reparse point nunca é atravessado —
@@ -1989,21 +2009,13 @@ def scan_path(target: Path, dist_mode: bool = False,
         if all_excludes:
             dirnames[:] = [
                 d for d in dirnames
-                if not _is_excluded(
-                    str((Path(dirpath) / d).resolve().relative_to(target_res)),
-                    all_excludes
-                )
+                if not _path_is_excluded(Path(dirpath) / d, target_res, excl_root, all_excludes)
             ]
 
         for fn in sorted(filenames):
             p = Path(dirpath) / fn
-            if all_excludes:
-                try:
-                    rel_p = str(p.resolve().relative_to(target_res))
-                    if _is_excluded(rel_p, all_excludes):
-                        continue
-                except ValueError:
-                    pass
+            if all_excludes and _path_is_excluded(p, target_res, excl_root, all_excludes):
+                continue
             if not _is_scan_eligible(p) and not (dist_mode and p.suffix.lower() in DIST_EXTS):
                 continue
             # Arquivo linkado (symlink/junction): não lido — o alvo pode estar

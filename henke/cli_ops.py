@@ -105,10 +105,10 @@ def _cmd_audit_copy(repo_root: Path, out_dir: Path) -> int:
 
 
 
-def _cmd_install_hook(repo_root: Path, force: bool = False) -> int:
+def _cmd_install_hook(repo_root: Path, force: bool = False, refresh_baseline: bool = False) -> int:
     from henke.install_hook import install_hook
 
-    ok, msg = install_hook(repo_root, force=force)
+    ok, msg = install_hook(repo_root, force=force, refresh_baseline=refresh_baseline)
     if ok:
         print(f"[OK] {msg}")
         return 0

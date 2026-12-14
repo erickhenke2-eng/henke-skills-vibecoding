@@ -186,6 +186,95 @@ class TestHotfixNoCacheAndExcludes(unittest.TestCase):
         self.assertNotEqual(k_after_excludes, k_after_src)
 
 
+    def test_vanguard_dogfood_bottlenecks_bilateral(self) -> None:
+        from henke import henke_gate, install_hook, repo_signals, rs_git
+        from henke.metricas import hazard_scan, polyglot
+        from henke.spec_drift import read_gate_baseline
+
+        self._init_git_repo()
+        (self.repo / ".gitignore").write_text(
+            "node_modules/\npublic/cards/\nrelease/\n.playtest/\n.env\n.henke/\n",
+            encoding="utf-8",
+        )
+        (self.repo / ".henke").mkdir(exist_ok=True)
+        (self.repo / ".henke" / "scan-excludes").write_text(
+            "public/\n.playtest/\nresearch/\nelectron/server.cjs\n.henke/\n",
+            encoding="utf-8",
+        )
+        (self.repo / "src").mkdir()
+        (self.repo / "src" / "app.ts").write_text("export const x = 1;\n", encoding="utf-8")
+        subprocess.run(["git", "add", ".gitignore", "src/app.ts"], cwd=str(self.repo), check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "base"], cwd=str(self.repo), check=True)
+
+        # 1) _git_ignored + _git_ignored_hashes podam pastas pesadas/scan-excludes mas mantêm .env e POLICY.json
+        for bulk in ("node_modules/pkg/package.json", "public/cards/c1.png", "release/app.exe", ".playtest/log.json"):
+            bp = self.repo / bulk
+            bp.parent.mkdir(parents=True, exist_ok=True)
+            bp.write_bytes(b"bulk-payload")
+        (self.repo / ".env").write_text("SECRET_TOKEN=abc\n", encoding="utf-8")
+        (self.repo / ".henke" / "POLICY.json").write_text("{}\n", encoding="utf-8")
+
+        ign = rs_git._git_ignored(self.repo)
+        self.assertEqual(ign, [".env", ".henke/POLICY.json", ".henke/scan-excludes"])
+        hashes = rs_git._git_ignored_hashes(self.repo, names=ign)
+        self.assertIsNotNone(hashes)
+        self.assertIn(".env", hashes)  # type: ignore[arg-type]
+        self.assertIn(".henke/POLICY.json", hashes)  # type: ignore[arg-type]
+
+        # 2) polyglot.iter_source_files e repo_signals podam research/ de .henke/scan-excludes
+        res_ts = self.repo / "research" / "refs" / "engine.ts"
+        res_ts.parent.mkdir(parents=True, exist_ok=True)
+        res_ts.write_text("import { x } from '../../src/app';\nexport const y = x;\n", encoding="utf-8")
+        found_rels = {p.resolve().relative_to(self.repo).as_posix() for p in polyglot.iter_source_files(self.repo)}
+        self.assertIn("src/app.ts", found_rels)
+        self.assertNotIn("research/refs/engine.ts", found_rels)
+        edges, _ = repo_signals.build_dependency_edges(self.repo)
+        self.assertEqual(edges, [])
+
+        # 3) hazard_scan em subpasta electron/ respeita electron/server.cjs (>2MB) do .henke/scan-excludes raiz
+        elec = self.repo / "electron"
+        elec.mkdir()
+        bundle = elec / "server.cjs"
+        bundle.write_bytes(b"// bundle\n" + (b"var a = 1;\n" * 220_000))  # > 2.2 MB
+        (elec / "preload.js").write_text("const ok = 1;\n", encoding="utf-8")
+        sc_ex, fnd_ex, ov_ex = hazard_scan.scan_path(elec)
+        self.assertEqual(sc_ex, 1)
+        self.assertEqual(fnd_ex, [])
+        self.assertEqual(ov_ex, 0)
+        # Controle bilateral: outro bundle >2MB fora de scan-excludes dispara oversize=1
+        other_bundle = elec / "unlisted_bundle.cjs"
+        other_bundle.write_bytes(bundle.read_bytes())
+        _, _, ov_raw = hazard_scan.scan_path(elec)
+        self.assertEqual(ov_raw, 1)
+        other_bundle.unlink()
+
+        # 4) install_hook(refresh_baseline=True) sincroniza hooks no gate-baseline.json autenticado
+        import hashlib, json
+        from henke.spec_drift import _baseline_tip_path
+
+        with mock.patch.dict(os.environ, {"HENKE_SECRET_DIR": str(self.state / "secrets")}):
+            bl_data = henke_gate.capture_baseline(self.repo)
+            bl_data["_self_rel"] = ".henke/gate-baseline.json"
+            raw_bl = (json.dumps(bl_data, indent=2) + "\n").encode("utf-8")
+            bl_file = self.repo / ".henke" / "gate-baseline.json"
+            bl_file.write_bytes(raw_bl)
+            tip_p = _baseline_tip_path(self.repo)
+            tip_p.parent.mkdir(parents=True, exist_ok=True)
+            tip_p.write_text(hashlib.sha256(raw_bl).hexdigest() + "\n", encoding="ascii")
+
+            ok_h, msg_h = install_hook.install_hook(self.repo, force=True, refresh_baseline=True)
+            self.assertTrue(ok_h, msg_h)
+            valid_bl = read_gate_baseline(self.repo)
+            self.assertIsNotNone(valid_bl)
+            self.assertIn("pre-commit", valid_bl["hooks"])  # type: ignore[index]
+
+            # Controle bilateral: baseline adulterada sem recibo .tip válido é recusada (fail-closed)
+            bl_file.write_text('{"tampered": true}\n', encoding="utf-8")
+            ok_bad, msg_bad = install_hook.install_hook(self.repo, force=True, refresh_baseline=True)
+            self.assertFalse(ok_bad)
+            self.assertIn("GATE-BASELINE-INVALID", msg_bad)
+
+
 class TestCliVersionFlag(unittest.TestCase):
     def _expected_version(self) -> str:
         pyp = Path(__file__).resolve().parents[1] / "pyproject.toml"
@@ -220,6 +309,26 @@ class TestCliVersionFlag(unittest.TestCase):
                 self.assertEqual(res.returncode, 0)
                 self.assertEqual(res.stdout.strip(), f"henke {expected}")
 
+
+    def test_synced_script_without_pyproject_or_site_returns_embedded_version(self) -> None:
+        import henke
+        expected = self._expected_version()
+        self.assertEqual(henke.__version__, expected)
+        with tempfile.TemporaryDirectory() as td:
+            mirror = Path(td) / "henke"
+            mirror.mkdir()
+            src_pkg = Path(__file__).resolve().parents[1] / "henke"
+            for py in src_pkg.glob("*.py"):
+                (mirror / py.name).write_bytes(py.read_bytes())
+            res = subprocess.run(
+                [sys.executable, "-I", "-S", str(mirror / "henke_cli.py"), "--version"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=30,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout.strip(), f"henke {expected}")
 
 if __name__ == "__main__":
     unittest.main()

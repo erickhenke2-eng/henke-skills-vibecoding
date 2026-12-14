@@ -182,10 +182,52 @@ def _git_common_dir(repo: Path) -> Path | None:
         return None
 
 
+def _refresh_hook_baseline(repo: Path) -> Tuple[bool, str]:
+    import hashlib
+    import json
+    from henke.rs_io import atomic_write_bytes
+    from henke.spec_drift import (
+        _baseline_tip_path,
+        _git_config_fingerprint,
+        _hooks_fingerprint,
+        read_canonical_baseline,
+    )
+
+    try:
+        data = read_canonical_baseline(repo)
+        if data is None:
+            return (True, "")
+        data["hooks"] = _hooks_fingerprint(repo)
+        data["git_config_sha256"] = _git_config_fingerprint(repo)
+        raw = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+        tip = _baseline_tip_path(repo)
+        atomic_write_bytes(repo / ".henke" / "gate-baseline.json", raw)
+        atomic_write_bytes(tip, (hashlib.sha256(raw).hexdigest() + "\n").encode("ascii"))
+        return (True, "Baseline .henke/gate-baseline.json atualizada com o novo hook.")
+    except Exception as exc:
+        return (False, f"Erro ao atualizar .henke/gate-baseline.json: {exc}")
+
+
+def _finalize_hook_baseline(repo: Path, target_file: Path, refresh_baseline: bool) -> Tuple[bool, str]:
+    msg = f"Pre-commit hook instalado com sucesso em {target_file}"
+    baseline_file = repo / ".henke" / "gate-baseline.json"
+    if not baseline_file.is_file():
+        return (True, msg)
+    if refresh_baseline:
+        ok_bl, bl_msg = _refresh_hook_baseline(repo)
+        return (ok_bl, f"{msg}\n{bl_msg}" if bl_msg else msg)
+    msg += (
+        "\nAVISO: .henke/gate-baseline.json pré-existente detectado — "
+        "verifique se a linha de base está atualizada ou arquive antes do commit."
+    )
+    return (True, msg)
+
+
 def install_hook(
     repo_path: Path | str,
     hook_type: str = "pre-commit",
     force: bool = False,
+    refresh_baseline: bool = False,
 ) -> Tuple[bool, str]:
     """Instala o hook do Henke no repositório Git informado.
 
@@ -276,13 +318,6 @@ def install_hook(
         except Exception:
             pass
 
-        msg = f"Pre-commit hook instalado com sucesso em {target_file}"
-        baseline_file = repo / ".henke" / "gate-baseline.json"
-        if baseline_file.is_file():
-            msg += (
-                "\nAVISO: .henke/gate-baseline.json pré-existente detectado — "
-                "verifique se a linha de base está atualizada ou arquive antes do commit."
-            )
-        return (True, msg)
+        return _finalize_hook_baseline(repo, target_file, refresh_baseline)
     except Exception as exc:
         return (False, f"Erro ao instalar hook: {exc}")
