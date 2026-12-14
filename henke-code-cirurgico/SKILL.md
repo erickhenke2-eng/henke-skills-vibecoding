@@ -1,5 +1,6 @@
 ---
 name: henke-code-cirurgico
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Realiza mudanças mínimas e precisas no código sem quebrar nada em volta:
   o bisturi que só toca onde precisa. Use quando o usuário quiser uma alteração

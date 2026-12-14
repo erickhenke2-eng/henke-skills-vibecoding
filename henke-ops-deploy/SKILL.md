@@ -1,5 +1,6 @@
 ---
 name: henke-ops-deploy
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 disable-model-invocation: true
 description: >
   Publica o projeto: build de produção, deploy pro serviço certo, verificação

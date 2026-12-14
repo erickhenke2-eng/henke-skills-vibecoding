@@ -1,5 +1,6 @@
 ---
 name: henke-ui-desktop
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Fluidez física, gestos 1:1 e ergonomia nativa para Apps Desktop (Electron, Tauri,
   WebView2 em Svelte/Vue/React) e Web Apps densos, mantendo compatibilidade com sites:

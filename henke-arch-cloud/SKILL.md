@@ -1,5 +1,6 @@
 ---
 name: henke-arch-cloud
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Arquitetura e blindagem Multi-Cloud agnóstica (AWS, Google Cloud GCP,
   Cloudflare e Containers/Serverless): desenha e audita IAM de menor privilégio

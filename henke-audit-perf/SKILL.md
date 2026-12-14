@@ -1,5 +1,6 @@
 ---
 name: henke-audit-perf
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Diagnóstico e auditoria forense de performance, escalabilidade e consumo de
   recursos: caça hotspots de complexidade (crap_score.py), concorrência sem

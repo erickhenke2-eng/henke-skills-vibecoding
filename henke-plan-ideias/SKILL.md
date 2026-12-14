@@ -1,5 +1,6 @@
 ---
 name: henke-plan-ideias
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Transforma uma ideia vaga ou confusa em um conceito de produto viável e concreto:
   proposta de valor, público, mecânica central e primeiro passo. Use quando o usuário

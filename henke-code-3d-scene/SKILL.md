@@ -1,5 +1,6 @@
 ---
 name: henke-code-3d-scene
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Monta cenas 3D no navegador com Three.js/React Three Fiber: geometrias, luzes,
   câmera, controles e performance. Use quando o usuário pedir "adiciona 3D",

@@ -1,5 +1,6 @@
 ---
 name: henke-ui-estados
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Cobre todos os estados de uma interface: carregando, vazio, erro, sucesso e
   preenchido. Garante que nenhuma tela fique "em branco" ou "travada" sem feedback.

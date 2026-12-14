@@ -1,5 +1,6 @@
 ---
 name: henke-arch-seguranca
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 when_not: terraform, iam policy, bucket s3, google cloud, cloudflare
 description: >
   Blindagem estrutural do projeto: protege contra vazamento de senhas e chaves,

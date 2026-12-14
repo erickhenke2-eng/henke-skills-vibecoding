@@ -1,5 +1,6 @@
 ---
 name: henke-audit-seguranca
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 when_not: pentest, red team, teste de invasao, exploracao ativa
 description: >
   Auditoria de segurança profunda: vulnerabilidades, vetores de ataque,

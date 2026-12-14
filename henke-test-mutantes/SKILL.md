@@ -1,5 +1,6 @@
 ---
 name: henke-test-mutantes
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Caça a testes fracos e falsos-verdes por mutação cirúrgica de AST focada no
   diff (henke/metricas/mutant_hunt.py): injeta mutações controladas em

@@ -1,5 +1,6 @@
 ---
 name: henke-blindagem
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: Aplique as diretrizes universais de arquitetura em 3 gavetas, idempotência, escrita atômica, controle de concorrência e segurança para aplicativos locais de automação e processamento de mídia (Python, Rust, Node/TS, Electron/Tauri, Svelte/Vue).
 ---
 

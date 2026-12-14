@@ -1,5 +1,6 @@
 ---
 name: henke-mem-diario
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Mantém o diário de bordo do projeto em .henke/DIARIO.md: o que foi feito, por quê
   e o que falta. Todas as outras skills Henke alimentam esse arquivo silenciosamente;

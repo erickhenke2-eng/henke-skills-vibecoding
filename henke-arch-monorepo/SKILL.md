@@ -1,5 +1,6 @@
 ---
 name: henke-arch-monorepo
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Organiza projetos com múltiplas partes (frontend + backend + shared) num monorepo
   limpo, com scripts de 1 comando que rodam tudo junto. Use quando o usuário tiver

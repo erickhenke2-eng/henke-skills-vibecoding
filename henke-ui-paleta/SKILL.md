@@ -1,5 +1,6 @@
 ---
 name: henke-ui-paleta
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Define a identidade visual do app: paleta de 3-5 cores harmônicas com contraste
   garantido, modo claro/escuro impecável e legibilidade real. Use quando o usuário

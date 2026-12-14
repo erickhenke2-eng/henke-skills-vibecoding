@@ -1,5 +1,6 @@
 ---
 name: henke-ui-antislop
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Direção visual para landing pages, sites e telas novas; remove clichês de IA em
   interfaces existentes. Use ao criar uma página ou protótipo visual, definir a

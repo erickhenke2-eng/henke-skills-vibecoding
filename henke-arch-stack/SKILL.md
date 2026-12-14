@@ -1,5 +1,6 @@
 ---
 name: henke-arch-stack
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Seleção enxuta de tecnologias: recomenda as ferramentas mais leves e consolidadas
   que resolvem o problema, bloqueando frameworks pesados e hype desnecessário. Use

@@ -1,5 +1,6 @@
 ---
 name: henke-plan-historias
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Traduz desejos e conceitos em cartões de tarefa mastigados, com critério de
   "está pronto" claro, para a IA executar sem errar o alvo. Use quando o usuário

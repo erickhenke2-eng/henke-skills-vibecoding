@@ -1,5 +1,6 @@
 ---
 name: henke-code-integracao
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Integra APIs externas e serviços de terceiros com o projeto: pagamentos, emails,
   storage, auth social e outras APIs. Use quando o usuário pedir "integra com X",

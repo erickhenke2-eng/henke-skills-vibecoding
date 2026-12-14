@@ -1,5 +1,6 @@
 ---
 name: henke-debug-raiz
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Método universal de investigação: quando não se sabe onde está o bug, isola
   camadas, bissecta o código e persegue a trilha até a raiz real. Use quando o

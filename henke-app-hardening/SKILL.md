@@ -1,5 +1,6 @@
 ---
 name: henke-app-hardening
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Hardening defensivo para aplicativos desktop comerciais híbridos no modelo
   "Cérebro no Servidor, Músculo no PC": Electron+Vite/Vue com backend remoto,

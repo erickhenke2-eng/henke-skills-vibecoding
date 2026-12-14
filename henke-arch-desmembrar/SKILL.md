@@ -1,5 +1,6 @@
 ---
 name: henke-arch-desmembrar
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Desmembra arquivos gigantes (500+ linhas) em módulos pequenos e independentes
   sem quebrar nada. Use quando o usuário reclamar de arquivo enorme, quando uma

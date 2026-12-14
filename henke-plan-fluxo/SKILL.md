@@ -1,5 +1,6 @@
 ---
 name: henke-plan-fluxo
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Mapeia a jornada completa do usuário no produto: telas, botões, cliques, estados
   de transição e onde cada fluxo termina. Use quando o usuário pedir "desenha o fluxo",

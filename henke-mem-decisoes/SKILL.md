@@ -1,5 +1,6 @@
 ---
 name: henke-mem-decisoes
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Cofre das decisões do projeto em .henke/DECISOES.md: registra o "porquê" de cada
   escolha técnica para que nenhuma IA desfaça o que já foi decidido. Use quando uma

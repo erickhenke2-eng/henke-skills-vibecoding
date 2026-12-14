@@ -1,5 +1,6 @@
 ---
 name: henke-ops-observa
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Observabilidade estruturada, telemetria e diagnóstico de produção: implementa
   logs JSON estruturados com correlação de trace_id e run_id, redaction de

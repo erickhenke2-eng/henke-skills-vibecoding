@@ -1,5 +1,6 @@
 ---
 name: henke-refactor-duplicado
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Encontra e unifica código duplicado: mesma lógica em vários lugares, cópias
   modificadas, funções idênticas com nomes diferentes. Extrai a lógica comum

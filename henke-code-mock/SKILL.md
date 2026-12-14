@@ -1,5 +1,6 @@
 ---
 name: henke-code-mock
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Cria dados falsos realistas pra desenvolvimento: perfis, listas, imagens e
   cenários que fazem a tela parecer viva antes do backend estar pronto.

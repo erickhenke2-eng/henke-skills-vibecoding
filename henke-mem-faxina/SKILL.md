@@ -1,5 +1,6 @@
 ---
 name: henke-mem-faxina
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 disable-model-invocation: true
 description: >
   Caçador de entulho: encontra arquivos mortos, rascunhos esquecidos, dependências

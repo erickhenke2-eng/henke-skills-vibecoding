@@ -1,5 +1,6 @@
 ---
 name: henke-arch-banco
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Modelagem simples de banco de dados: desenha tabelas e relacionamentos em português
   claro, com migrações limpas e sem mistérios. Use quando o usuário pedir "cria o banco",

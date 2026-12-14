@@ -1,5 +1,6 @@
 ---
 name: henke-ui-estresse
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Stress-test adversarial de UI com dados de pior caso plausíveis (worst-case data):
   nomes longos/CJK/RTL/emojis ZWJ, URLs/e-mails sem espaço, caminhos Windows longos,

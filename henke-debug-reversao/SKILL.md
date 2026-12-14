@@ -1,5 +1,6 @@
 ---
 name: henke-debug-reversao
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 disable-model-invocation: true
 description: >
   Quando a melhor correção é voltar atrás: identifica o que quebrou, reverte

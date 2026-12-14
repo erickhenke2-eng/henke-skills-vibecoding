@@ -1,5 +1,6 @@
 ---
 name: henke-code-autentica
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Implementa autenticação completa e segura: login, cadastro, sessões, rotas
   protegidas e logout. Garante que só quem tem permissão acesse o que deve.

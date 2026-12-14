@@ -1,5 +1,6 @@
 ---
 name: henke-ui-auditoria
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Auditoria visual completa: dá uma nota de 0-10 pra interface avaliando clichês,
   contraste, responsividade, acessibilidade e acabamento. Use pra revisar o design

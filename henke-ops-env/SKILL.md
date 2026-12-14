@@ -1,5 +1,6 @@
 ---
 name: henke-ops-env
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Configura variáveis de ambiente e secrets: cria .env, .env.example, garante
   que segredos não vazam, organiza config por ambiente (dev/prod). Use quando

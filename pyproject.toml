@@ -5,10 +5,10 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "henke-skills"
 version = "5.1.0rc2"
-description = "Suíte Henke v5.0 — 61 Macro-Skills, Portões Mecânicos Determinísticos e CLI Global henke"
+description = "Suíte Henke v5.1.0-rc2 — 61 Macro-Skills, 17 Portões Mecânicos Determinísticos e CLI Global henke"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = { text = "LicenseRef-Henke-Proprietary-FreeUse (Copyright (c) 2026 Erick Henke — Uso Gratuito com Atribuicao, Venda/Redistribuicao Proibidas; veja LICENSE)" }
 dependencies = [
     "PyYAML>=6.0.2,<7",
 ]

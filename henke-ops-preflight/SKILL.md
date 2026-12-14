@@ -1,5 +1,6 @@
 ---
 name: henke-ops-preflight
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Checklist completo antes de subir pro ar: build verde, testes passando, env
   configurado, segurança verificada, funcionalidade testada. Garante que o app

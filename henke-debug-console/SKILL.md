@@ -1,5 +1,6 @@
 ---
 name: henke-debug-console
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Análise profunda de console e logs: erros vermelhos, warnings amarelos,
   erros de fetch, mensagens de debug. Transforma ruído em diagnóstico claro.

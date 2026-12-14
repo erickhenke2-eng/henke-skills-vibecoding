@@ -1,5 +1,6 @@
 ---
 name: henke-ui-feedback
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Adiciona micro-interações e resposta instantânea aos elementos clicáveis:
   hover, clique, foco e transições suaves. Use quando a interface parecer "morta",

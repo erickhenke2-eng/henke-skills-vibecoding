@@ -1,5 +1,6 @@
 ---
 name: henke-plan-mvp
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Guilhotina de escopo: pega o conceito ou a lista de desejos e corta até sobrar
   só a versão mínima que já pode ser usada e testada hoje. Use quando o usuário

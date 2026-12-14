@@ -1,5 +1,6 @@
 ---
 name: henke-mem-retomada
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Responde "onde foi que eu parei?" em 1 minuto: lê o diário, checa o estado real
   do código e entrega um resumo do que funciona, do que está pela metade e do que

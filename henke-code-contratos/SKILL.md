@@ -1,5 +1,6 @@
 ---
 name: henke-code-contratos
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Engenharia e fechamento bilateral de contratos formais (Zod, TypeBox,
   Pydantic, OpenAPI, tRPC, JSON Schema e canais IPC): desenha schemas como

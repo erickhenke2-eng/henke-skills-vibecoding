@@ -1,5 +1,6 @@
 ---
 name: henke-debug-rede
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Diagnóstico de problemas de comunicação front-back: fetch falhando, CORS,
   timeout, payload errado, resposta inesperada. Analisa a aba Network do

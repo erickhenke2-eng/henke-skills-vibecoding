@@ -1,5 +1,6 @@
 ---
 name: henke-ui-tipografia
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Arruma a tipografia e o respiro da interface: escala de fontes, pesos, entrelinhas
   e espaçamentos consistentes que fazem o app parecer profissional. Use quando a

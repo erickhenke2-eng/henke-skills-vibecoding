@@ -1,5 +1,6 @@
 ---
 name: henke-plan-destrava
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Mata o bloqueio criativo: analisa o estado atual do projeto e sugere as próximas
   3 features mais lógicas, úteis e divertidas de implementar. Use quando o usuário

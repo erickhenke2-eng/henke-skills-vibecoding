@@ -1,5 +1,6 @@
 ---
 name: henke-plan-radar
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Pesquisa referências reais na web (concorrentes, designs, mecânicas de jogos,
   fluxos de apps) e entrega um dossiê visual e prático para alimentar o projeto.

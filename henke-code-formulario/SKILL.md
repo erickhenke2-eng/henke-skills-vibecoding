@@ -1,5 +1,6 @@
 ---
 name: henke-code-formulario
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Constrói formulários completos com validação, máscaras e UX fluida: campos
   que respondem, erros que ajudam e envio que confirma. Use quando o usuário

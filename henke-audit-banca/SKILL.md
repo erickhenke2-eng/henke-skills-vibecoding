@@ -1,5 +1,6 @@
 ---
 name: henke-audit-banca
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Banca adversarial multi-modelo (Protocolo Goldfish Todos-contra-Todos com
   quorum M/N): orquestra 2 ou mais modelos ou subagentes independentes sobre um

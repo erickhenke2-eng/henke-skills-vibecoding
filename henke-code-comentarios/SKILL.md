@@ -1,5 +1,6 @@
 ---
 name: henke-code-comentarios
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Documenta o código de forma útil: docstrings que explicam o "porquê" e o
   "como usar", não o óbvio. Remove comentários ruins e adiciona documentação

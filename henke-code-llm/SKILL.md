@@ -1,5 +1,6 @@
 ---
 name: henke-code-llm
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Engenharia segura e determinística de integrações com LLMs, RAG, Tool-Calling
   e Agentes de IA: bloqueia Prompt Injection direto e indireto, exige validação

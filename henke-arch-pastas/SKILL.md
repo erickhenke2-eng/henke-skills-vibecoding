@@ -1,5 +1,6 @@
 ---
 name: henke-arch-pastas
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Monta ou reorganiza a estrutura de pastas do projeto de forma limpa e intuitiva:
   separa visual, lógica e dados em diretórios óbvios. Use quando o usuário pedir

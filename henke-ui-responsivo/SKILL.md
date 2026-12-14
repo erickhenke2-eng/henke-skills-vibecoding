@@ -1,5 +1,6 @@
 ---
 name: henke-ui-responsivo
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Adapta interfaces para celular, tablet e desktop sem quebrar o layout.
   Garante que o app funcione bem em qualquer tamanho de tela. Use quando o

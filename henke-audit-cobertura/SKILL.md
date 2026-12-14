@@ -1,5 +1,6 @@
 ---
 name: henke-audit-cobertura
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Auditoria determinística de cobertura de código e repositório (>=90%) com
   coverage_ledger.py: indexa 100% dos arquivos elegíveis com SHA-256, prioriza

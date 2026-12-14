@@ -1,5 +1,6 @@
 ---
 name: henke-skills
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 description: >
   Orquestrador mestre e cérebro central da Suíte Henke. Recebe qualquer comando
   em linguagem natural e despacha automaticamente as macro-skills corretas na

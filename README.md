@@ -5,6 +5,9 @@
 
 A **Suíte Henke** usa o padrão aberto **Agent Skills (`SKILL.md`)** e é compatível nativamente com **Google Antigravity**, **Gemini CLI**, **Claude Code**, **Codex**, **Devin**, **Cursor** e qualquer harness de IA agentic moderno.
 
+> 📦 **Release Atual:** [`v5.1.0-rc2` (Download Direto)](https://github.com/erickhenke2-eng/henke-skills-vibecoding/releases/tag/v5.1.0-rc2) · 🖥️ **Plataforma Homologada:** **Windows-first** (validada em Windows 11 + Python 3.12 com `1.293` testes, `17` portões, `85,13%` de cobertura e Red Team `8/8 PASS`; Linux/macOS em fase experimental)  
+> 🔒 **Licença Proprietária de Uso Gratuito ([`LICENSE`](./LICENSE)):** **100% gratuita para usar** nos seus projetos com **atribuição obrigatória** a **Erick Henke**. **Proibido vender, revender ou embutir em outros harnesses/produtos.**
+
 ---
 
 ## 🎯 Por que essa suíte existe? (O pesadelo clássico do vibecoding)
@@ -16,7 +19,7 @@ Quem cria sistemas com IA no fluxo de vibecoding conhece bem o ciclo da loucura:
 4. **O Chute Aleatório no Debug:** O servidor dá erro 500 e a IA tenta 7 chutes no escuro, quebrando o banco, o contrato front-back e a sua paciência.
 5. **A Vitória Teatral (Falso-Verde):** A IA afirma que "todos os testes passaram com 100% de sucesso", mas quando você vai ver, ela escreveu testes sem nenhuma asserção real (`assertless`), criou mocks circulares ou usou truques de CSS (`.sr-only`) para forçar o teste a passar.
 
-A **Suíte Henke v5.0** reúne **61 Macro-Skills**, a **CLI unificada `henke`** (`henke/henke_cli.py`) e **portões mecânicos determinísticos**.
+A **Suíte Henke v5.1.0-rc2** reúne **61 Macro-Skills**, a **CLI unificada `henke`** (`henke/henke_cli.py`) e **17 portões mecânicos determinísticos**.
 
 ---
 
@@ -96,13 +99,15 @@ Você **não precisa memorizar** 61 skills nem adivinhar qual chamar primeiro. B
 
 A eficácia da Suíte Henke é testada contra um corpus físico de **defeitos reais** e **controles legítimos**:
 
-| Métrica | Base Original (`f2f9c64`) | Wave 1 (`f847f25`) | **Atual (v5.0)** |
+| Métrica | Base Original (`f2f9c64`) | Wave 1 (`f847f25`) | **Atual (`v5.1.0-rc2` — Wave 9)** |
 |---|---|---|---|
 | **Cobertura Instrumental de Defeitos** | `3/15` (20,0%) | `11/15` (73,3%) | **`100,0%`** |
 | **Defeitos Detectados (Recall)** | `3/15` (20,0%) | `11/15` (73,3%) | **`100,0%`** |
 | **Controles Legítimos Aprovados (Zero Falso-Positivo)** | `0` | `1/1` (100%) | **`100%`** |
 | **Canários Bilaterais (`canaries_metricas.py`)** | `5/5` | `38/38` | **`85/85` (100% PASS)** |
 | **Inventário Validado (`validate_skills.py`)** | `49/49` | `49/49` | **`61/61` (100% PASS)** |
+| **Suíte Unitária & Cobertura Real (Windows 11 / Py 3.12)** | — | — | **`1.293 passed` · `85,13%` global (`>= 92%` nos 8 módulos críticos)** |
+| **Bateria Adversarial Red Team Windows (TOCTOU/NTFS/Hooks)** | — | — | **`8/8 PASS` (`17` portões ativos)** |
 
 > **Prova física em monorepo real (`virusclip`):** O scanner varreu **491 arquivos** em segundos sem estourar limites, indexou **264 unidades de código** no `coverage_ledger.py` com SHA-256 e priorizou automaticamente as 3 superfícies mais perigosas sem nenhuma intervenção humana.
 
@@ -198,7 +203,9 @@ A eficácia da Suíte Henke é testada contra um corpus físico de **defeitos re
 
 ### 1. Instalação Oficial (CLI `henke` + 61 Macro-Skills)
 
-**Windows (PowerShell):**
+> 💡 Você também pode baixar os pacotes prontos (`.whl`, `.tar.gz` e `.zip`) direto na página de [**Releases (`v5.1.0-rc2`)**](https://github.com/erickhenke2-eng/henke-skills-vibecoding/releases/tag/v5.1.0-rc2).
+
+**Windows (PowerShell — Plataforma Homologada Oficial):**
 ```powershell
 git clone https://github.com/erickhenke2-eng/henke-skills-vibecoding.git
 Set-Location .\henke-skills-vibecoding
@@ -207,7 +214,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1      # ou: python -B -m h
 henke doctor --json
 ```
 
-**Linux / macOS (Bash):**
+**Linux / macOS (Bash — Experimental; foco atual homologado em Windows):**
 ```bash
 git clone https://github.com/erickhenke2-eng/henke-skills-vibecoding.git
 cd henke-skills-vibecoding
@@ -238,7 +245,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1      # ou: python -B -m h
 henke sync-agents --repo "E:\Projetos\meu-app"
 ```
 
-**Linux / macOS (Bash):**
+**Linux / macOS (Bash — Experimental; foco atual homologado em Windows):**
 ```bash
 cd henke-skills-vibecoding
 git pull --ff-only
@@ -346,6 +353,12 @@ python evals/bench_corpus.py --suite-dir .
 
 ---
 
-## 📜 Licença
+## 📜 Licença Proprietária de Uso Gratuito & Atribuição
 
-Distribuído sob a licença **MIT**. Veja [`LICENSE`](./LICENSE) para mais detalhes.
+**Copyright (c) 2026 Erick Henke. Todos os direitos reservados.**  
+Distribuído sob a **Licença Proprietária de Uso Gratuito — Suíte Henke** ([`LICENSE`](./LICENSE)):
+
+- **✅ Uso 100% Gratuito para Desenvolvedores:** você pode baixar, instalar, estudar e usar a Suíte Henke e todas as suas **61 Macro-Skills** gratuitamente à vontade no seu fluxo de trabalho (inclusive para criar, auditar e publicar seus próprios projetos e softwares comerciais).
+- **🙏 Atribuição Obrigatória (Respeito à Autoria):** qualquer cópia local, fork de estudo, vídeo, artigo, aula ou demonstração pública deve preservar os avisos de `Copyright (c) 2026 Erick Henke`, o arquivo [`LICENSE`](./LICENSE) e o metadado `license` de cada `SKILL.md`, atribuindo crédito visível a **Erick Henke** e a este repositório oficial.
+- **🚫 Proibido Vender, Revender ou Embutir em Outros Harnesses:** ninguém vai vender o que foi feito para ser gratuito à comunidade. É estritamente **proibido** vender, revender, cobrar acesso (em cursos, pacotes, mentorias ou marketplaces pagos), oferecer como SaaS pago ou embutir/redistribuir estas skills, o `PROTOCOLO.md` ou a CLI `henke` dentro de outros harnesses, IDEs, plugins ou produtos de terceiros sem autorização prévia e por escrito de **Erick Henke**.
+- **Componentes de Terceiros:** adaptações específicas preservam integralmente suas licenças e créditos originais (`henke-ui-antislop/LICENSE.demolab` sob Apache 2.0 e cinco portões métricos base em `henke/metricas/` portados de `Island-Dev-Crew/uncle-bob-skills` sob MIT). Leia os termos completos em [`LICENSE`](./LICENSE).

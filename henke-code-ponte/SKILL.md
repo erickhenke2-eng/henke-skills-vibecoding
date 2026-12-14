@@ -1,5 +1,6 @@
 ---
 name: henke-code-ponte
+license: "Proprietary Free-Use — Copyright (c) 2026 Erick Henke. Uso gratuito com atribuicao obrigatoria; venda, revenda ou redistribuicao em outros harnesses/produtos proibidas (veja LICENSE)."
 when_not: zod, typebox, pydantic, openapi, trpc, contrato formal
 description: >
   Conecta frontend e backend com tipos compartilhados e contratos claros:

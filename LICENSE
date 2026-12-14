@@ -1,21 +1,101 @@
-MIT License
+HENKE SUITE PROPRIETARY FREE-USE LICENSE
+Licença Proprietária de Uso Gratuito — Suíte Henke
 
-Copyright (c) 2026 Erick Henke
+Copyright (c) 2026 Erick Henke (https://github.com/erickhenke2-eng/henke-skills-vibecoding)
+Todos os direitos reservados / All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+================================================================================
+VERSÃO OFICIAL EM PORTUGUÊS (PT-BR)
+================================================================================
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. TITULARIDADE E PROPRIEDADE INTELECTUAL EXCLUSIVA
+A Suíte Henke — incluindo as 61 Macro-Skills (`SKILL.md`), o `PROTOCOLO.md`, os
+prompts, a documentação, a CLI `henke` e os portões mecânicos autorais — é obra
+proprietária de titularidade exclusiva de Erick Henke. Todos os direitos não
+concedidos expressamente nesta Licença permanecem reservados ao autor, incluindo
+todos os direitos de exploração comercial, relicenciamento e integração oficial
+em seu próprio harness, IDE, plataforma ou produtos derivados.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+2. CONCESSÃO DE USO GRATUITO (FREE TO USE)
+Erick Henke concede gratuitamente a qualquer pessoa física, desenvolvedor,
+estudante, equipe ou empresa uma licença mundial, não exclusiva, intransferível,
+sem royalties e revogável em caso de violação destes termos para:
+  (a) Baixar, instalar, estudar e executar localmente a Suíte Henke e suas
+      Macro-Skills em seu ambiente de desenvolvimento;
+  (b) Utilizar a Suíte Henke como ferramenta de trabalho e apoio no
+      desenvolvimento, auditoria e manutenção de seus próprios projetos, sites
+      e softwares (pessoais ou comerciais), sem que o código dos projetos
+      próprios do usuário fique contaminado por esta Licença.
+
+3. ATRIBUIÇÃO OBRIGATÓRIA (CRÉDITO E RESPEITO À AUTORIA)
+Qualquer cópia local, fork pessoal de estudo, apresentação, vídeo, artigo, aula,
+benchmark ou referência pública que utilize ou demonstre a Suíte Henke ou suas
+Macro-Skills DEVE:
+  (a) Manter intactos este arquivo `LICENSE`, os avisos `Copyright (c) 2026
+      Erick Henke` e o campo `license` no cabeçalho YAML de cada `SKILL.md`;
+  (b) Atribuir crédito explícito e visível a Erick Henke com link para o
+      repositório oficial: https://github.com/erickhenke2-eng/henke-skills-vibecoding
+
+4. PROIBIÇÃO ESTRITA DE VENDA, REVENDA E EMPACOTAMENTO EM OUTROS HARNESSES
+Esta suíte foi disponibilizada para uso gratuito pela comunidade. Sem a
+autorização prévia, expressa e por escrito de Erick Henke, é ESTRITAMENTE
+PROIBIDO:
+  (a) Vender, revender, alugar, sublicenciar, cobrar assinatura/acesso ou
+      monetizar direta ou indiretamente este repositório, a CLI `henke`, os
+      portões ou qualquer uma das Macro-Skills (`SKILL.md`), seja de forma
+      isolada ou incluída em pacotes, templates pagos, cursos, mentorias,
+      comunidades pagas ou marketplaces;
+  (b) Oferecer a Suíte Henke, suas skills ou seus portões como serviço pago
+      hospedado, API comercial ou plataforma SaaS de terceiros;
+  (c) Embutir, redistribuir, clonar, traduzir para redistribuição ou reempacotar
+      as Macro-Skills (`SKILL.md`), o `PROTOCOLO.md` ou o motor `henke` dentro
+      de qualquer outro harness de IA, agente, extensão, IDE, plugin, SDK ou
+      produto distribuído a terceiros (seja ele gratuito ou pago);
+  (d) Remover, ocultar ou adulterar marcas de autoria, avisos de copyright ou
+      travas de licença.
+
+O descumprimento de qualquer cláusula acima encerra automaticamente a permissão
+de uso concedida na Seção 2, sujeitando o infrator às medidas legais cabíveis.
+
+5. COMPONENTES DE TERCEIROS (THIRD-PARTY NOTICES)
+Esta licença proprietária rege a compilação da Suíte Henke e todo o código e
+conteúdo originais de Erick Henke, preservando e respeitando integralmente as
+licenças originais dos seguintes componentes de terceiros incluídos/adaptados:
+  - `henke-ui-antislop` (seções derivadas de Google Gemini DemoLab): sob
+    Apache License 2.0, conforme `henke-ui-antislop/LICENSE.demolab` e
+    `henke-ui-antislop/NOTICE.demolab`;
+  - Cinco portões métricos base em `henke/metricas/` (`assertless_scan.py`,
+    `crap_score.py`, `fence_check.py`, `ratchet.py`, `tornado_scan.py`):
+    portados e expandidos a partir de `Island-Dev-Crew/uncle-bob-skills` (MIT).
+
+6. ISENÇÃO DE GARANTIA E LIMITAÇÃO DE RESPONSABILIDADE
+A SUÍTE HENKE É FORNECIDA GRATUITAMENTE "NO ESTADO EM QUE SE ENCONTRA" ("AS IS"),
+SEM GARANTIAS DE QUALQUER NATUREZA, EXPRESSAS OU IMPLÍCITAS. EM NENHUMA HIPÓTESE
+O AUTOR SERÁ RESPONSÁVEL POR QUAISQUER DANOS DIRETOS OU INDIRETOS DECORRENTES DO
+USO OU DA IMPOSSIBILIDADE DE USO DESTE SOFTWARE E DE SUAS SKILLS.
+
+================================================================================
+ENGLISH SUMMARY & BINDING TERMS
+================================================================================
+
+1. PROPRIETARY OWNERSHIP: The Henke Suite (all 61 `SKILL.md` files, protocols,
+   prompts, documentation, `henke` CLI, and original deterministic gates) is
+   proprietary intellectual property exclusively owned by Erick Henke. All
+   commercial, relicensing, and native harness-integration rights are reserved.
+2. FREE USE GRANT: You may download, install, inspect, and use the Henke Suite
+   free of charge in your own software development workflow (including building
+   your own personal or commercial applications).
+3. MANDATORY ATTRIBUTION: You must retain all `Copyright (c) 2026 Erick Henke`
+   notices, this `LICENSE` file, and all `SKILL.md` license headers, and credit
+   Erick Henke (https://github.com/erickhenke2-eng/henke-skills-vibecoding) in
+   any public reference, demo, or study fork.
+4. STRICT NO-SALE & NO-BUNDLING: You may NOT sell, resell, rent, sublicense,
+   monetize (including inside paid courses/packs/marketplaces or hosted SaaS),
+   or bundle/redistribute these skills, protocols, or CLI inside any third-party
+   AI harness, IDE, plugin, or distributed product (free or paid) without prior
+   written permission from Erick Henke.
+5. THIRD-PARTY NOTICES: Third-party adaptations remain governed by their
+   respective notices (`henke-ui-antislop/LICENSE.demolab` under Apache-2.0;
+   five base metric scripts in `henke/metricas/` ported from
+   `Island-Dev-Crew/uncle-bob-skills` under MIT).
+6. NO WARRANTY: THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
