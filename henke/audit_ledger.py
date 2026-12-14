@@ -301,6 +301,7 @@ _TEST_CMD_RE = re.compile(
     r"make\s+(?:test|tests|check)\b|rspec\b|phpunit\b|"
     r"mvn(?:w)?\s+(?:test|verify)\b|gradle(?:w)?\s+test\b|sbt\s+test\b|"
     r"mix\s+test\b|"
+    r"node(?:js)?(?:\.(?:exe|cmd|bat|com))?\s+(?:-\S+\s+)*--test(?![-\w])|"
     r"(?:npm|pnpm|yarn|bun)(?:\.(?:cmd|exe|bat|com|ps1))?\s+"
     # F1 (opus v15): `\S*test\S*` casava 'latest'/'attest'/'pretest' — script
     # token exige prefixo 'test'/'t' (mesma borda do is_test_cmd).
@@ -383,6 +384,8 @@ def _strip_interp_argv(full_cmd: str) -> str:
             continue
         j = i + 1
         keep_until = j  # tokens toks[i:keep_until] permanecem visíveis
+        node_test_end: int | None = None
+        hit_eval = False
         while j < len(toks):
             f = toks[j]
             if f == "-":
@@ -392,15 +395,21 @@ def _strip_interp_argv(full_cmd: str) -> str:
                 # e mintava crédito para um programa arbitrário do stdin.
                 j += 1
                 keep_until = j
+                hit_eval = True
                 break
             if f in _EVAL_FLAG.get(kind, set()):
                 j += 2  # flag eval + payload: some tudo (flag, código, argv)
                 keep_until = i + 1
+                hit_eval = True
                 break
             if kind in ("python", "py") and f == "-m":
                 j += 2  # -m <mod>: o módulo É o runner — permanece visível
                 keep_until = j
                 break
+            if kind == "node" and f == "--test":
+                j += 1
+                node_test_end = j
+                continue
             if f in ("-W", "-X"):
                 j += 2
                 continue
@@ -410,6 +419,8 @@ def _strip_interp_argv(full_cmd: str) -> str:
             j += 1  # script path permanece (padrão `python tests/x.py`)
             keep_until = j
             break
+        if not hit_eval and node_test_end is not None and keep_until < node_test_end:
+            keep_until = node_test_end
         out.extend(toks[i:keep_until])
         k = j
         while k < len(toks) and toks[k] not in ("&&", "||", ";", "|"):

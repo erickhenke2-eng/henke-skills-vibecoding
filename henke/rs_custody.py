@@ -655,6 +655,48 @@ def _exec_tip_path_legacy(repo_root: Path | str) -> Path:
     return _config_dir(repo_root) / "exec-tips" / f"{_legacy_repo_key(repo_root)}.json"
 
 
+def _legacy_tip_belongs_to_repo(cand: Path, repo_r: Path, want_sd: str | None) -> bool:
+    if not cand.is_file():
+        return False
+    try:
+        data = json.loads(cand.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError):
+        return True
+    if not isinstance(data, dict):
+        return True
+    if data.get("state_dir") and want_sd and str(data.get("state_dir")) != want_sd:
+        return False
+    if data.get("repo") and not _same_repo_path(data.get("repo"), repo_r):
+        return False
+    return True
+
+
+def exec_tip_reset_paths(
+    repo_root: Path | str,
+    state_root: Path | None = None,
+) -> list[Path]:
+    """Retorna todas as âncoras exec-tips elegíveis para remoção em `henke ledger reset`."""
+    repo_r = resolve_filesystem_path(repo_root)
+    sd_r = _canonical_state_dir_for(repo_r, state_root)
+    want_sd = os.path.normcase(str(sd_r)) if sd_r is not None else None
+    primary = _exec_tip_path(repo_r, sd_r)
+    paths: list[Path] = [primary]
+    seen = {os.path.normcase(str(primary))}
+    if _uses_default_state_dir(repo_r, sd_r):
+        tips_dir = _config_dir(repo_r) / "exec-tips"
+        cands = [_exec_tip_path_legacy(repo_r)]
+        cands.extend(tips_dir / f"{k}.json" for k in _legacy_repo_key_variants(repo_r))
+        cands.append(tips_dir / f"{_repo_anchor_key(repo_r)}.json")
+        for cand in cands:
+            key = os.path.normcase(str(cand))
+            if key in seen:
+                continue
+            if _legacy_tip_belongs_to_repo(cand, repo_r, want_sd):
+                seen.add(key)
+                paths.append(cand)
+    return paths
+
+
 def record_exec_tip(
     repo_root: Path | str,
     entry_hash: str,

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import re
@@ -329,6 +330,146 @@ class TestCliVersionFlag(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertEqual(res.stdout.strip(), f"henke {expected}")
+
+
+class TestLedgerResetLegacyAnchorsAndNodeTestRunner(unittest.TestCase):
+    def test_ledger_reset_removes_legacy_variants_and_repo_anchor_key_without_touching_other_repo(self) -> None:
+        from henke import henke_cli
+        from henke.rs_custody import (
+            _config_dir,
+            _exec_tip_path,
+            _legacy_repo_key_variants,
+            _repo_anchor_key,
+            load_exec_tip,
+        )
+        from henke.winpath import resolve_filesystem_path
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            cfg = base / "appdata"
+            repo = base / "repo-a"
+            other = base / "repo-b"
+            repo.mkdir()
+            other.mkdir()
+            for r in (repo, other):
+                subprocess.run(["git", "init", "-q"], cwd=str(r), check=True)
+                subprocess.run(["git", "config", "user.email", "t@e.com"], cwd=str(r), check=True)
+                subprocess.run(["git", "config", "user.name", "T"], cwd=str(r), check=True)
+                (r / "a.txt").write_text(f"hi-{r.name}\n", encoding="utf-8")
+                subprocess.run(["git", "add", "a.txt"], cwd=str(r), check=True)
+                subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=str(r), check=True)
+
+            env_patch = {
+                "APPDATA": str(cfg),
+                "XDG_CONFIG_HOME": str(cfg),
+                "HENKE_SECRET_DIR": str(base / "secrets"),
+            }
+            with mock.patch.dict(os.environ, env_patch, clear=False):
+                os.environ.pop("HENKE_STATE_DIR", None)
+                repo_r = resolve_filesystem_path(repo)
+                other_r = resolve_filesystem_path(other)
+                tips_dir = _config_dir(repo_r) / "exec-tips"
+                tips_dir.mkdir(parents=True, exist_ok=True)
+                (repo_r / ".henke").mkdir(exist_ok=True)
+                (repo_r / ".henke" / "exec_log.jsonl").write_text("legacy\n", encoding="utf-8")
+
+                # Plant legacy variant + repo_anchor_key for repo-a AND separate anchor for repo-b
+                var_path = tips_dir / f"{_legacy_repo_key_variants(repo_r)[0]}.json"
+                anc_path = tips_dir / f"{_repo_anchor_key(repo_r)}.json"
+                other_anc = tips_dir / f"{_repo_anchor_key(other_r)}.json"
+                var_path.write_text(
+                    json.dumps({"repo": str(repo_r), "tip": "a" * 64}),
+                    encoding="utf-8",
+                )
+                anc_path.write_text(
+                    json.dumps({"repo": str(repo_r), "tip": "b" * 64}),
+                    encoding="utf-8",
+                )
+                other_anc.write_text(
+                    json.dumps({"repo": str(other_r), "tip": "c" * 64}),
+                    encoding="utf-8",
+                )
+
+                self.assertIsNotNone(load_exec_tip(repo_r))
+                buf = io.StringIO()
+                with mock.patch.object(henke_cli, "_ensure_isolated_main"), mock.patch.object(sys, "argv", ["henke", "ledger", "reset", "--repo", str(repo_r), "--reason", "migrar-v2-limpo"]), \
+                     mock.patch("sys.stdout", buf):
+                    rc = henke_cli.main()
+                self.assertEqual(rc, 0, buf.getvalue())
+                self.assertIsNone(load_exec_tip(repo_r))
+                self.assertFalse(var_path.exists())
+                self.assertFalse(anc_path.exists())
+                self.assertFalse(_exec_tip_path(repo_r).exists())
+                # Repo B's anchor must remain untouched
+                self.assertTrue(other_anc.exists())
+                self.assertEqual(load_exec_tip(other_r), "c" * 64)
+
+    def test_node_test_classifier_and_parser_bilateral(self) -> None:
+        from henke.audit_ledger import is_test_cmd
+        from henke.cli_exec_proc import parse_test_runner_output
+        from henke.exec_contract import evaluate_execution
+
+        # Positive cases
+        for cmd in (
+            "node --test",
+            "node --test tests/a.test.mjs",
+            r"C:\Program Files\nodejs\node.exe --test tests/a.test.mjs",
+            "node --experimental-strip-types --test tests/a.test.ts",
+            "node --test --test-reporter=tap tests/a.test.mjs",
+            "npm run test:node:safe",
+        ):
+            with self.subTest(positive=cmd):
+                self.assertTrue(is_test_cmd(cmd), f"should classify as test: {cmd}")
+
+        # Negative cases (fail-closed against injection/forging)
+        for cmd in (
+            'node -e "console.log(\'node --test\')"',
+            'node --test -e "console.log(1)"',
+            "node --test-reporter=tap app.js",
+            "node app.js --test",
+            "node - --test",
+            'echo "node --test"',
+        ):
+            with self.subTest(negative=cmd):
+                self.assertFalse(is_test_cmd(cmd), f"must NOT classify as test: {cmd}")
+
+        # Spec reporter (Node 20/22/24 default) with skip + fail
+        spec_out = (
+            "✔ a (0.8ms)\n"
+            "ℹ tests 3\n"
+            "ℹ suites 0\n"
+            "ℹ pass 1\n"
+            "ℹ fail 1\n"
+            "ℹ cancelled 0\n"
+            "ℹ skipped 1\n"
+            "ℹ todo 0\n"
+        )
+        self.assertEqual(parse_test_runner_output(spec_out, ""), (2, 1))
+
+        # TAP reporter chained across 2 invocations (as in `node --test a && node --test b`)
+        tap_chained = (
+            "TAP version 13\n"
+            "# tests 4\n# suites 0\n# pass 4\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n"
+            "TAP version 13\n"
+            "# tests 3\n# suites 0\n# pass 2\n# fail 0\n# cancelled 1\n# skipped 0\n# todo 0\n"
+        )
+        self.assertEqual(parse_test_runner_output(tap_chained, ""), (7, 6))
+
+        # All skipped -> 0 discovered (anti-tautology)
+        all_skip = "ℹ tests 5\nℹ pass 0\nℹ fail 0\nℹ cancelled 0\nℹ skipped 5\nℹ todo 0\n"
+        self.assertEqual(parse_test_runner_output(all_skip, ""), (0, 0))
+        v_skip = evaluate_execution("node --test tests/a.test.mjs", 0, all_skip, "")
+        self.assertTrue(v_skip.is_test)
+        self.assertFalse(v_skip.credit_eligible)
+        self.assertEqual(v_skip.reason, "zero_tests_discovered")
+
+        # Clean green evaluation -> credit_eligible=True
+        ok_out = "ℹ tests 57\nℹ suites 0\nℹ pass 57\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\n"
+        v_ok = evaluate_execution("node --test tests/a.test.mjs", 0, ok_out, "")
+        self.assertTrue(v_ok.is_test)
+        self.assertTrue(v_ok.credit_eligible)
+        self.assertEqual((v_ok.discovered, v_ok.passed), (57, 57))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -42,6 +42,15 @@ _CARGO_TEST_RE = re.compile(
     r"test result:\s+\w+\.\s+(\d+)\s+passed;\s+(\d+)\s+failed",
     flags=re.I,
 )
+_NODE_TEST_BLOCK_RE = re.compile(
+    r"(?m)^[ \t]*(?:#|\u2139)[ \t]+tests[ \t]+(\d+)[ \t]*\n"
+    r"(?:[ \t]*(?:#|\u2139)[ \t]+suites[ \t]+\d+[ \t]*\n)?"
+    r"[ \t]*(?:#|\u2139)[ \t]+pass[ \t]+(\d+)[ \t]*\n"
+    r"[ \t]*(?:#|\u2139)[ \t]+fail[ \t]+(\d+)[ \t]*\n"
+    r"[ \t]*(?:#|\u2139)[ \t]+cancelled[ \t]+(\d+)[ \t]*\n"
+    r"[ \t]*(?:#|\u2139)[ \t]+skipped[ \t]+(\d+)[ \t]*\n"
+    r"[ \t]*(?:#|\u2139)[ \t]+todo[ \t]+(\d+)[ \t]*$"
+)
 _GO_TEST_OK_RE = re.compile(r"(?m)^ok\s+\S+")
 _GO_TEST_FAIL_RE = re.compile(r"(?m)^FAIL\s+\S+")
 _CANARY_RE = re.compile(r"(\d+)/(\d+)\s+can[aá]rios\s+aprovados", flags=re.I)
@@ -64,6 +73,40 @@ def _parse_jv_stream(stream_text: str) -> tuple[int, int] | None:
     return passed + failed, passed
 
 
+def _parse_unittest_output(combined: str) -> tuple[int, int] | None:
+    """Extrai (descobertos, passados) do sumário Python unittest."""
+    m_ut = list(_UNITTEST_RAN_RE.finditer(combined))
+    if not m_ut:
+        return None
+    ran = int(m_ut[-1].group(1))
+    failed_count = 0
+    for m_f in _UNITTEST_FAIL_RE.finditer(combined):
+        # lookbehind barra "expected failures=" de contar como failures=.
+        for num in re.findall(r"(?<!expected )(?:failures|errors)=(\d+)", m_f.group(1), flags=re.I):
+            failed_count += int(num)
+    # banca r4 — H10: "Ran N" inclui os pulados, mas skip não executa
+    # asserção — suíte 100% skip é vitória por tautologia. Pulados saem
+    # dos descobertos E dos passados.
+    skipped = sum(int(n) for n in _UNITTEST_SKIP_RE.findall(combined))
+    # banca r4 — F2: expected failures fora dos descobertos (irmão do skip);
+    # unexpected successes contam como falha (unittest sai != 0 neles).
+    xfail = sum(int(n) for n in _UNITTEST_XFAIL_RE.findall(combined))
+    usucc = sum(int(n) for n in _UNITTEST_USUCCESS_RE.findall(combined))
+    discovered = max(0, ran - skipped - xfail)
+    passed = max(0, discovered - failed_count - usucc)
+    return discovered, passed
+
+
+def _parse_node_test_output(combined: str) -> tuple[int, int] | None:
+    """Extrai (descobertos, passados) de blocos `node --test` (spec `ℹ` ou TAP `#`)."""
+    blocks = list(_NODE_TEST_BLOCK_RE.finditer(combined))
+    if not blocks:
+        return None
+    passed = sum(int(m.group(2)) for m in blocks)
+    failed = sum(int(m.group(3)) + int(m.group(4)) for m in blocks)
+    return passed + failed, passed
+
+
 def parse_test_runner_output(stdout: str, stderr: str) -> tuple[int, int]:
     """Extrai deterministicamente (testes_descobertos, testes_passados) da saída de um test runner."""
     out_clean = _ANSI_RE.sub("", (stdout or "").replace("\r\n", "\n").replace("\r", "\n"))
@@ -75,25 +118,9 @@ def parse_test_runner_output(stdout: str, stderr: str) -> tuple[int, int]:
     # "Tests: N passed" na saída; o regex do Jest, rodando primeiro sobre
     # stdout+stderr, casaria essa linha e inflaria a contagem de uma run
     # unittest. "Ran N tests in" é assinatura inequívoca de unittest.
-    m_ut = list(_UNITTEST_RAN_RE.finditer(combined))
-    if m_ut:
-        ran = int(m_ut[-1].group(1))
-        failed_count = 0
-        for m_f in _UNITTEST_FAIL_RE.finditer(combined):
-            # lookbehind barra "expected failures=" de contar como failures=.
-            for num in re.findall(r"(?<!expected )(?:failures|errors)=(\d+)", m_f.group(1), flags=re.I):
-                failed_count += int(num)
-        # banca r4 — H10: "Ran N" inclui os pulados, mas skip não executa
-        # asserção — suíte 100% skip é vitória por tautologia. Pulados saem
-        # dos descobertos E dos passados.
-        skipped = sum(int(n) for n in _UNITTEST_SKIP_RE.findall(combined))
-        # banca r4 — F2: expected failures fora dos descobertos (irmão do skip);
-        # unexpected successes contam como falha (unittest sai != 0 neles).
-        xfail = sum(int(n) for n in _UNITTEST_XFAIL_RE.findall(combined))
-        usucc = sum(int(n) for n in _UNITTEST_USUCCESS_RE.findall(combined))
-        discovered = max(0, ran - skipped - xfail)
-        passed = max(0, discovered - failed_count - usucc)
-        return discovered, passed
+    ut_res = _parse_unittest_output(combined)
+    if ut_res is not None:
+        return ut_res
 
     # 2. Jest / Vitest ("Tests: 1 failed, 4 passed, 5 total" ou Vitest 5
     # "Tests  53 failed | 5006 passed | 138 skipped (5197)").
@@ -112,6 +139,11 @@ def parse_test_runner_output(stdout: str, stderr: str) -> tuple[int, int]:
         passed = sum(int(m.group(1)) for m in m_cargo)
         failed = sum(int(m.group(2)) for m in m_cargo)
         return passed + failed, passed
+
+    # 3b. Node.js native test runner (`node --test`, spec `ℹ` ou TAP `#`).
+    node_res = _parse_node_test_output(combined)
+    if node_res is not None:
+        return node_res
 
     # 4. Canários Henke ("5/5 canários aprovados") — ÚLTIMO match: um
     # "N/M canários" plantado antes do placar real não pode inflar o total.
@@ -140,7 +172,7 @@ def parse_test_runner_output(stdout: str, stderr: str) -> tuple[int, int]:
 
 
 _TEST_CMD_RE = re.compile(
-    r"\b(pytest|jest|vitest|mocha|cargo\s+test|go\s+test|unittest|npm\s+test|bun\s+test|pnpm\s+test|yarn\s+test)\b",
+    r"\b(pytest|jest|vitest|mocha|cargo\s+test|go\s+test|unittest|node(?:js)?(?:\.(?:exe|cmd|bat|com))?\s+(?:-\S+\s+)*--test(?![-\w])|npm\s+test|bun\s+test|pnpm\s+test|yarn\s+test)\b",
     re.IGNORECASE,
 )
 

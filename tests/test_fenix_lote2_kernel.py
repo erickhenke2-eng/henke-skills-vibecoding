@@ -823,7 +823,13 @@ class TestCheckAggregationCacheManifestAndSupervisor(unittest.TestCase):
 
             with mock.patch.object(cli_check, "run_process", return_value=ok_stub), \
                  contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                rc_gate_ok = cli_check._cmd_gate("hazard", ["--no-cache"], repo_root=repo_g)
+                rc_gate_nc = cli_check._cmd_gate("hazard", ["--no-cache"], repo_root=repo_g)
+            self.assertEqual(rc_gate_nc, 0)
+            self.assertIsNone(gate_cache.get_cached_gate(key, repo_root=repo_g))
+
+            with mock.patch.object(cli_check, "run_process", return_value=ok_stub), \
+                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                rc_gate_ok = cli_check._cmd_gate("hazard", [], repo_root=repo_g)
             self.assertEqual(rc_gate_ok, 0)
             self.assertIsNotNone(gate_cache.get_cached_gate(key, repo_root=repo_g))
 

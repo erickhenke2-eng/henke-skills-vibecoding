@@ -581,7 +581,7 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_install_hook(args.repo.resolve(), force=args.force, refresh_baseline=args.refresh_baseline)
 
     if args.subcmd == "ledger" and args.ledger_cmd == "reset":
-        from henke.rs_custody import _exec_tip_path, _exec_tip_path_legacy, load_exec_tip
+        from henke.rs_custody import exec_tip_reset_paths, load_exec_tip
         from henke.state_paths import state_dir as _state_dir
         from henke.winpath import resolve_filesystem_path
 
@@ -608,8 +608,7 @@ def main(argv: list[str] | None = None) -> int:
         prior_tip = load_exec_tip(repo_r) if is_canon else load_exec_tip(repo_r, state_root=target_sdir)
         for p in (
             target_sdir / "exec_log.jsonl",
-            _exec_tip_path(repo_r, state_root=target_sdir),
-            *([_exec_tip_path_legacy(repo_r)] if is_canon else []),
+            *exec_tip_reset_paths(repo_r, state_root=target_sdir),
         ):
             try:
                 p.unlink(missing_ok=True)
