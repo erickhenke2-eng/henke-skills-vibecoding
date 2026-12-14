@@ -1915,8 +1915,20 @@ def _guard_stat_hits_inodes(path_s, target_inodes):
     return False
 
 
-def _guard_hits_body(raw, targets, target_inodes=()):
-    if not targets and not target_inodes:
+def _guard_in_roots(norm_p, roots, strict):
+    for root in roots:
+        if not root:
+            continue
+        pref = root if root.endswith(_sep) else (root + _sep)
+        if not strict and norm_p == root:
+            return True
+        if norm_p.startswith(pref):
+            return True
+    return False
+
+
+def _guard_hits_body(raw, targets, target_inodes=(), roots=()):
+    if not targets and not target_inodes and not roots:
         return False
     fail_closed, paths = _extract_path(raw)
     if fail_closed:
@@ -1964,9 +1976,11 @@ def _guard_hits_body(raw, targets, target_inodes=()):
                     abs_p = _join(cwd_norm, cand) if cwd_norm else _collapse(cand)
             else:
                 abs_p = _join(cwd_s, cand) if cwd_s else _collapse(cand)
-            if _norm_case(abs_p) in targets:
+            norm_abs = _norm_case(abs_p)
+            if norm_abs in targets or (roots and _in_roots(norm_abs, roots, False)):
                 return True
-            if _norm_case(_resolve(abs_p)) in targets:
+            norm_res = _norm_case(_resolve(abs_p))
+            if norm_res in targets or (roots and _in_roots(norm_res, roots, False)):
                 return True
             if target_inodes and _stat_hits_inodes(abs_p, target_inodes):
                 return True
@@ -1975,10 +1989,10 @@ def _guard_hits_body(raw, targets, target_inodes=()):
     return False
 
 
-def _guarded_hits_body(tid, raw, targets, target_inodes=()):
+def _guarded_hits_body(tid, raw, targets, target_inodes=(), roots=()):
     _in_guard_add(tid)
     try:
-        return _hits(raw, targets, target_inodes)
+        return _hits(raw, targets, target_inodes, roots)
     finally:
         _in_guard_discard(tid)
 
@@ -2043,7 +2057,7 @@ def _guard_sqlite_uri_blocked(tid, s):
             extracted = body
     if not extracted:
         return True
-    return _guarded_hits(tid, extracted, _protected_all, _protected_all_inodes)
+    return _guarded_hits(tid, extracted, _protected_all, _protected_all_inodes, _trusted_ext_roots)
 
 
 def _guard_sqlite_blocked(tid, raw):
@@ -2063,8 +2077,98 @@ def _guard_sqlite_blocked(tid, raw):
         if s.lower().startswith('file:'):
             if _sqlite_uri_blocked(tid, s):
                 return True
-        elif _guarded_hits(tid, s, _protected_all, _protected_all_inodes):
+        elif _guarded_hits(tid, s, _protected_all, _protected_all_inodes, _trusted_ext_roots):
             return True
+    return False
+
+
+def _guard_import_blocked(tid, args):
+    if _type(args) is not _tuple or not args:
+        return False
+    mod = args[0]
+    if not _issubclass(_type(mod), _str):
+        return True
+    raw = _str_raw(mod)
+    if '\x00' in raw:
+        return True
+    for seg in raw.lower().split('.'):
+        if seg in _blocked_c_mods:
+            return True
+    if _len(args) >= 2 and args[1] is not None:
+        fn_arg = args[1]
+        ft = _type(fn_arg)
+        if _issubclass(ft, _str):
+            fn = _str_raw(fn_arg)
+        elif _issubclass(ft, _bytes):
+            try:
+                fn = _bytes_decode(fn_arg, _fs_enc, _fs_err)
+            except (_os_err, _val_err, _type_err):
+                return True
+        else:
+            return True
+        if not fn or '\x00' in fn:
+            return True
+        base = fn.replace('/', '\\').split('\\')[-1].lower()
+        if base.split(':')[0].split('.')[0] in _blocked_c_mods:
+            return True
+        if not _trusted_ext_roots:
+            return True
+        if _is_nt:
+            cand = _strip_win(fn.replace('/', '\\'))
+            if not cand or _is_win_device_ns(cand):
+                return True
+            colon_i = cand.find(':')
+            if colon_i != -1:
+                if colon_i != 1 or not (cand[0].isalpha() and cand[0].isascii()):
+                    return True
+                if ':' in cand[2:]:
+                    return True
+        else:
+            cand = fn
+        _in_guard_add(tid)
+        try:
+            try:
+                cwd_s = _getcwd()
+            except (_os_err, _val_err):
+                return True
+            if _is_nt:
+                cwd_norm = _strip_win(cwd_s.replace('/', '\\')) if cwd_s else ''
+                if not cwd_norm or _is_win_device_ns(cwd_norm):
+                    return True
+                cwd_drv = cwd_norm[:2].lower() if (_len(cwd_norm) >= 2 and cwd_norm[1] == ':') else ''
+                if not cand.startswith('\\\\') and _len(cand) >= 2 and cand[1] == ':' and (_len(cand) == 2 or cand[2] != '\\'):
+                    if not cwd_drv or cand[:2].lower() != cwd_drv:
+                        return True
+                    rel_part = cand[2:]
+                    abs_p = _collapse(cwd_norm + '\\' + rel_part) if rel_part else _collapse(cwd_norm)
+                else:
+                    abs_p = _join(cwd_norm, cand)
+            else:
+                if not cwd_s:
+                    return True
+                abs_p = _join(cwd_s, cand)
+            res_p = _resolve(abs_p)
+        except (_os_err, _val_err):
+            return True
+        finally:
+            _in_guard_discard(tid)
+        if not res_p:
+            return True
+        if _is_nt and _is_win_device_ns(res_p):
+            return True
+        res_base = res_p.replace('/', '\\').split('\\')[-1].lower()
+        if res_base.split(':')[0].split('.')[0] in _blocked_c_mods:
+            return True
+        if not _in_roots(_norm_case(res_p), _trusted_ext_roots, True):
+            return True
+    return False
+
+
+def _guard_extra_event_blocked(event, args, tid):
+    if event == 'sqlite3.connect' and _type(args) is _tuple and args:
+        return _sqlite_blocked(tid, args[0])
+    if event == 'import':
+        return _import_blocked(tid, args)
     return False
 
 
@@ -2139,7 +2243,7 @@ def _guard_dispatch(event, args):
             else:
                 _put(_violation)
                 _exit_now(89)
-        if is_write and _guarded_hits(tid, args[0], _protected_all, _protected_all_inodes):
+        if is_write and _guarded_hits(tid, args[0], _protected_all, _protected_all_inodes, _trusted_ext_roots):
             _put(_violation)
             _exit_now(89)
     elif event == '_winapi.CreateFile' and _type(args) is _tuple and _len(args) >= 5:
@@ -2158,14 +2262,14 @@ def _guard_dispatch(event, args):
         cd = _int_raw(cd_raw, 0)
         fa = _int_raw(fa_raw, 0)
         is_write = not ((da & ~_winapi_read_mask) == 0 and cd == 3 and (fa & 0x04000000) == 0)
-        if is_write and _guarded_hits(tid, args[0], _protected_all, _protected_all_inodes):
+        if is_write and _guarded_hits(tid, args[0], _protected_all, _protected_all_inodes, _trusted_ext_roots):
             _put(_violation)
             _exit_now(89)
     elif event in _single_mut and _type(args) is _tuple and _len(args) >= 1:
         if (
             (event in _dirfd_arg1 and _len(args) >= 2 and _has_rel_dirfd(args[0], args[1]))
             or (event == 'os.chmod' and _len(args) >= 3 and _has_rel_dirfd(args[0], args[2]))
-            or _guarded_hits(tid, args[0], _protected_all, _protected_all_inodes)
+            or _guarded_hits(tid, args[0], _protected_all, _protected_all_inodes, _trusted_ext_roots)
         ):
             _put(_violation)
             _exit_now(89)
@@ -2173,8 +2277,8 @@ def _guard_dispatch(event, args):
         if (
             (_len(args) >= 3 and _has_rel_dirfd(args[0], args[2]))
             or (_len(args) >= 4 and _has_rel_dirfd(args[1], args[3]))
-            or _guarded_hits(tid, args[0], _protected_all, _protected_all_inodes)
-            or _guarded_hits(tid, args[1], _protected_all, _protected_all_inodes)
+            or _guarded_hits(tid, args[0], _protected_all, _protected_all_inodes, _trusted_ext_roots)
+            or _guarded_hits(tid, args[1], _protected_all, _protected_all_inodes, _trusted_ext_roots)
         ):
             _put(_violation)
             _exit_now(89)
@@ -2183,16 +2287,15 @@ def _guard_dispatch(event, args):
             (event == 'os.link' and _len(args) >= 3 and _has_rel_dirfd(args[0], args[2]))
             or (event == 'os.link' and _len(args) >= 4 and _has_rel_dirfd(args[1], args[3]))
             or (event == 'os.symlink' and _len(args) >= 3 and _has_rel_dirfd(args[1], args[2]))
-            or (event == 'os.link' and _guarded_hits(tid, args[0], _protected_all, _protected_all_inodes))
+            or (event == 'os.link' and _guarded_hits(tid, args[0], _protected_all, _protected_all_inodes, _trusted_ext_roots))
             or ((_receipt_files or _receipt_inodes) and _guarded_hits(tid, args[0], _receipt_files, _receipt_inodes))
-            or _guarded_hits(tid, args[1], _protected_all, _protected_all_inodes)
+            or _guarded_hits(tid, args[1], _protected_all, _protected_all_inodes, _trusted_ext_roots)
         ):
             _put(_violation)
             _exit_now(89)
-    elif event == 'sqlite3.connect' and _type(args) is _tuple and _len(args) >= 1:
-        if _sqlite_blocked(tid, args[0]):
-            _put(_violation)
-            _exit_now(89)
+    elif _extra_event_blocked(event, args, tid):
+        _put(_violation)
+        _exit_now(89)
 
 
 def _guard_body(event, args):
@@ -2221,6 +2324,7 @@ def _install_guard(queue, violation, protected_files, protected_ancestors, recei
         'sys.addaudithook', 'sys.setprofile', 'sys.settrace',
         'sys.monitoring.register_callback',
         'ctypes.string_at', 'ctypes.wstring_at', 'ctypes.cdata',
+        'os.add_dll_directory',
     ))
     write_flags = (
         os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
@@ -2244,6 +2348,49 @@ def _install_guard(queue, violation, protected_files, protected_ancestors, recei
         (cls.__dict__, tuple((attr, cls.__dict__.get(attr, slot_sentinel)) for attr in watched_path_attrs))
         for cls in exact_path_classes
     )
+    sep = '\\' if is_nt else '/'
+    def _trim_sep(v):
+        if is_nt:
+            return v.rstrip('\\') if len(v) > 3 and v.endswith('\\') else v
+        return v.rstrip('/') if len(v) > 1 else v
+
+    protected_all_set = protected_files | protected_ancestors | receipt_files
+    excl_paths = set()
+    for ep in protected_all_set:
+        if ep:
+            excl_paths.add(_trim_sep(_norm_static_path(ep, is_nt)))
+    try:
+        cwd_abs = os.path.abspath(os.getcwd())
+        excl_paths.add(_trim_sep(_norm_static_path(cwd_abs, is_nt)))
+        excl_paths.add(_trim_sep(_norm_static_path(os.path.realpath(cwd_abs), is_nt)))
+    except OSError:
+        pass
+
+    def _paths_overlap(a, b):
+        if a == b:
+            return True
+        ap = a if a.endswith(sep) else (a + sep)
+        bp = b if b.endswith(sep) else (b + sep)
+        return a.startswith(bp) or b.startswith(ap)
+
+    trusted_ext_roots = set()
+    for pref in (sys.base_prefix, sys.prefix, sys.exec_prefix, sys.base_exec_prefix):
+        if not pref:
+            continue
+        for sub in ('DLLs', 'Lib', 'lib', 'lib64'):
+            cand = os.path.join(pref, sub)
+            try:
+                if not os.path.isdir(cand):
+                    continue
+                r_norm = _trim_sep(_norm_static_path(os.path.realpath(cand), is_nt))
+            except OSError:
+                continue
+            if not r_norm:
+                continue
+            if any(_paths_overlap(r_norm, ex) for ex in excl_paths):
+                continue
+            trusted_ext_roots.add(r_norm)
+
     in_guard = set()
     g_globals = {
         '__builtins__': {},
@@ -2270,6 +2417,9 @@ def _install_guard(queue, violation, protected_files, protected_ancestors, recei
         '_dirfd_arg1': frozenset(('os.remove', 'os.rmdir', 'shutil.rmtree')),
         '_dst_mut': frozenset(('os.link', 'os.symlink', 'shutil.copyfile', '_winapi.CopyFile2', '_winapi.CreateJunction')),
         '_sqlite_ok_params': frozenset(('mode', 'cache', 'psow', 'nolock', 'immutable')),
+        '_blocked_c_mods': frozenset(('_msi', '_tkinter', '_testcapi', '_testinternalcapi', '_ctypes_test')),
+        '_trusted_ext_roots': frozenset(trusted_ext_roots),
+        '_sep': sep,
         '_in_guard': in_guard,
         '_in_guard_add': in_guard.add,
         '_in_guard_discard': in_guard.discard,
@@ -2330,13 +2480,16 @@ def _install_guard(queue, violation, protected_files, protected_ancestors, recei
         ('_is_safe_win_device', _guard_is_safe_win_device),
         ('_strip_ads', _guard_strip_ads),
         ('_stat_hits_inodes', _guard_stat_hits_inodes),
+        ('_in_roots', _guard_in_roots),
         ('_hits', _guard_hits_body),
         ('_guarded_hits', _guarded_hits_body),
         ('_sqlite_uri_blocked', _guard_sqlite_uri_blocked),
         ('_sqlite_blocked', _guard_sqlite_blocked),
+        ('_import_blocked', _guard_import_blocked),
+        ('_extra_event_blocked', _guard_extra_event_blocked),
         ('_guard_dispatch', _guard_dispatch),
     ):
-        g_globals[name] = types.FunctionType(fn.__code__, g_globals)
+        g_globals[name] = types.FunctionType(fn.__code__, g_globals, fn.__name__, fn.__defaults__)
     guard = types.FunctionType(_guard_body.__code__, g_globals)
     profile = types.FunctionType(_profile_body.__code__, {'__builtins__': {}, '_audit': sys.audit})
     sys.setprofile(profile)

@@ -24,10 +24,23 @@ import sysconfig
 import tempfile
 import types
 
+GLOBAL_FLOOR = 85
+
 FLOORS = {
     "henke/agent_bootstrap.py": 85,
     "henke/skills_manifest.py": 85,
     "henke/metricas/ui_craft_scan.py": 85,
+}
+
+CRITICAL_FLOORS = {
+    "henke/cli_check.py": 92,
+    "henke/cli_exec.py": 92,
+    "henke/rs_custody.py": 92,
+    "henke/audit_ledger.py": 92,
+    "henke/metricas/coverage_ledger.py": 92,
+    "henke/auto_audit.py": 92,
+    "henke/auto_gates.py": 92,
+    "henke/spec_drift.py": 92,
 }
 
 
@@ -575,10 +588,14 @@ def _evaluate_floors(percent: float, files: dict, repo: Path | None = None) -> i
                 modules[rel] = pct
             except (OSError, ValueError):
                 pass
-    for name, minimum in FLOORS.items():
+    active_floors = dict(FLOORS)
+    for name, minimum in CRITICAL_FLOORS.items():
+        if (root is not None and (root / name).is_file()) or (root is None and name in modules):
+            active_floors[name] = minimum
+    for name, minimum in active_floors.items():
         print(f"{name}: {modules.get(name, 0):.2f}% (mínimo {minimum}%)")
-    floors_passed = all(modules.get(name, 0) >= minimum for name, minimum in FLOORS.items())
-    return int(percent < 60 or not floors_passed)
+    floors_passed = all(modules.get(name, 0) >= minimum for name, minimum in active_floors.items())
+    return int(percent < GLOBAL_FLOOR or not floors_passed)
 
 
 def _report_coverage(repo: Path, out: Path, config: Path) -> int:

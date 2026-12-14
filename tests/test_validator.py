@@ -4,6 +4,9 @@ Testes automatizados do validador (henke/validate_skills.py).
 Comprova que o validador rejeita exatamente as 4 adulterações auditadas pelo GPT Astra
 e aprova o repositório canônico legítimo.
 """
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import os
 from pathlib import Path
 import re
 import shutil
@@ -29,12 +32,33 @@ from henke.skills_manifest import (
 
 
 def run_validator(cwd: Path) -> subprocess.CompletedProcess:
+    cmd = [sys.executable, str(cwd / "henke" / "validate_skills.py")]
+    _prof = sys.getprofile()
+    if os.environ.get("HENKE_MUTATION_ACTIVE") == "1" or (
+        _prof is not None and getattr(_prof, "__name__", "") == "_profile_body"
+    ):
+        from henke import validate_skills
+
+        out_buf = io.StringIO()
+        err_buf = io.StringIO()
+        with (
+            patch.object(validate_skills, "_resolve_suite_root", return_value=cwd),
+            redirect_stdout(out_buf),
+            redirect_stderr(err_buf),
+        ):
+            raw_rc = validate_skills.main()
+        return subprocess.CompletedProcess(
+            args=cmd,
+            returncode=0 if raw_rc is None else raw_rc,
+            stdout=out_buf.getvalue(),
+            stderr=err_buf.getvalue(),
+        )
     return subprocess.run(
-        [sys.executable, str(cwd / "henke" / "validate_skills.py")],
+        cmd,
         cwd=str(cwd),
         capture_output=True,
         text=True,
-        encoding="utf-8"
+        encoding="utf-8",
     )
 
 

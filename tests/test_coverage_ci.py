@@ -249,6 +249,61 @@ class CoverageAttributionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "sem proveniência"):
                 attributable_source(linked_file, canonical_real, None)
 
+    def test_m9b_global_and_critical_floors_bilateral(self):
+        from evals.coverage_ci import CRITICAL_FLOORS, FLOORS, GLOBAL_FLOOR, _evaluate_floors
+
+        expected_critical = {
+            "henke/cli_check.py": 92,
+            "henke/cli_exec.py": 92,
+            "henke/rs_custody.py": 92,
+            "henke/audit_ledger.py": 92,
+            "henke/metricas/coverage_ledger.py": 92,
+            "henke/auto_audit.py": 92,
+            "henke/auto_gates.py": 92,
+            "henke/spec_drift.py": 92,
+        }
+        self.assertEqual(GLOBAL_FLOOR, 85)
+        self.assertEqual(CRITICAL_FLOORS, expected_critical)
+        self.assertEqual(set(FLOORS.keys()), {
+            "henke/agent_bootstrap.py",
+            "henke/skills_manifest.py",
+            "henke/metricas/ui_craft_scan.py",
+        })
+
+        base_ok = {name: {"summary": {"percent_covered": 85.0}} for name in FLOORS}
+        self.assertEqual(_evaluate_floors(84.9, base_ok), 1)
+        self.assertEqual(_evaluate_floors(85.0, base_ok), 0)
+
+        for legacy in FLOORS:
+            low = dict(base_ok)
+            low[legacy] = {"summary": {"percent_covered": 84.9}}
+            self.assertEqual(_evaluate_floors(90.0, low), 1, legacy)
+
+        # repo=None enforces CRITICAL_FLOORS only for critical modules present in files
+        for crit in expected_critical:
+            low_c = dict(base_ok)
+            low_c[crit] = {"summary": {"percent_covered": 91.9}}
+            self.assertEqual(_evaluate_floors(90.0, low_c), 1, f"repo=None low {crit}")
+            ok_c = dict(base_ok)
+            ok_c[crit] = {"summary": {"percent_covered": 92.0}}
+            self.assertEqual(_evaluate_floors(90.0, ok_c), 0, f"repo=None ok {crit}")
+
+        # repo is not None enforces CRITICAL_FLOORS based on (repo / name).is_file()
+        with tempfile.TemporaryDirectory(prefix="m9b_floors_") as td:
+            repo = Path(td)
+            non_disk = dict(base_ok)
+            non_disk["henke/cli_check.py"] = {"summary": {"percent_covered": 91.9}}
+            self.assertEqual(_evaluate_floors(90.0, non_disk, repo=repo), 0)
+
+            crit_path = repo / "henke" / "cli_check.py"
+            crit_path.parent.mkdir(parents=True, exist_ok=True)
+            crit_path.write_text("X = 1\n", encoding="utf-8")
+            self.assertEqual(_evaluate_floors(90.0, base_ok, repo=repo), 1)
+            self.assertEqual(_evaluate_floors(90.0, non_disk, repo=repo), 1)
+            ok_disk = dict(base_ok)
+            ok_disk["henke/cli_check.py"] = {"summary": {"percent_covered": 92.0}}
+            self.assertEqual(_evaluate_floors(90.0, ok_disk, repo=repo), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

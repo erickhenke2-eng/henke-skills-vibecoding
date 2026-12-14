@@ -252,6 +252,14 @@ def init_ledger(root: Path, out_path: Path, profile: str = "standard") -> dict:
     return ledger
 
 
+def _is_dir_unit(u: object) -> bool:
+    return (
+        isinstance(u, dict)
+        and u.get("status") in VALID_UNIT_STATUS
+        and isinstance(u.get("path", ""), str)
+    )
+
+
 def verify_ledger(
     ledger_path: Path,
     root_override: Path | None = None,
@@ -475,7 +483,7 @@ def verify_ledger(
     dir_totals: dict[str, set] = {}
     dir_oos: dict[str, set] = {}
     for u in units:
-        if u.get("status") not in VALID_UNIT_STATUS:
+        if not _is_dir_unit(u):
             continue
         parent = u.get("path", "").replace("\\", "/").rsplit("/", 1)[0] or "."
         dir_totals.setdefault(parent, set()).add(u.get("path", ""))

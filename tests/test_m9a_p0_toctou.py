@@ -3771,7 +3771,10 @@ class TestM9ACoverageCI(unittest.TestCase):
                 captured_cmds.append(list(cmd))
                 return _FakeRes()
 
-            with patch.object(coverage_ci.subprocess, "run", side_effect=_fake_run):
+            fake_site = base / "fake_site"
+            fake_site.mkdir()
+            with patch.object(coverage_ci.sysconfig, "get_path", return_value=str(fake_site)), \
+                 patch.object(coverage_ci.subprocess, "run", side_effect=_fake_run):
                 rc_run = coverage_ci._run_suite(repo, out, cfg, henke_cli=fake_cli, timeout_sec=4200)
             self.assertEqual(rc_run, 0)
             self.assertEqual(captured_cmds[0][captured_cmds[0].index("--timeout") + 1], "4200")
@@ -4216,6 +4219,329 @@ class TestM9AToctouVetor2(unittest.TestCase):
         self.assertFalse(ok_post)
         self.assertTrue(any("TOCTOU-REPO-DRIFT" in r for r in rsn_post), rsn_post)
 
+    def test_p2_r21_msi_import_blocked_bilateral(self) -> None:
+        """[P2-r21(a) / P0-m9b / P0-m9b-r2] Bloqueio bilateral de extensoes C fora de _trusted_ext_roots, modulos bloqueados e os.add_dll_directory."""
+        from unittest import mock
+
+        import importlib.util
+        import shutil
+        from henke.metricas.mutant_hunt import _BOOTSTRAP_TEMPLATE
+        boot_src = _BOOTSTRAP_TEMPLATE.split("\nif '_HMH_C' in os.environ:")[0]
+        boot_dir = Path(tempfile.mkdtemp(prefix="henke_msi_boot_"))
+        self.addCleanup(shutil.rmtree, boot_dir, True)
+        boot_file = boot_dir / "_boot_msi_mod.py"
+        boot_file.write_text(boot_src, encoding="utf-8")
+        spec = importlib.util.spec_from_file_location("_henke_boot_msi_mod", str(boot_file))
+        self.assertIsNotNone(spec)
+        boot_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(boot_mod)
+        captured = []
+        violations = []
+        exits = []
+
+        class _FakeQ:
+            def put(self, item):
+                violations.append(item)
+
+        class _SubStr(str):
+            def __eq__(self, other):
+                return False
+
+            def startswith(self, prefix, *a, **kw):
+                return False
+
+        class _SubBytes(bytes):
+            pass
+
+        with mock.patch.object(boot_mod.sys, "addaudithook", side_effect=captured.append), \
+             mock.patch.object(boot_mod.sys, "setprofile"):
+            boot_mod._install_guard(
+                _FakeQ(),
+                "VIOL",
+                frozenset({str(self.repo / "app.py").lower()}),
+                frozenset(),
+                frozenset(),
+                os.name == "nt",
+                exit_now=exits.append,
+            )
+        guard = captured[0]
+
+        base_pref = Path(sys.base_prefix)
+        trusted_dlls = base_pref / "DLLs"
+        trusted_lib = base_pref / "Lib"
+        trusted_sqlite = trusted_dlls / "_sqlite3.pyd"
+        trusted_json_init = trusted_lib / "json" / "__init__.py"
+        trusted_sample = trusted_sqlite if trusted_sqlite.is_file() else trusted_json_init
+        self.assertTrue(trusted_sample.is_file(), trusted_sample)
+
+        blocked_args = [
+            ("_msi", None, None, None, None),
+            ("_msi.sub", None, None, None, None),
+            ("pkg._msi", None, None, None, None),
+            ("PKG._MSI", None, None, None, None),
+            ("a._tkinter.b", None, None, None, None),
+            ("_tkinter", None, None, None, None),
+            ("_testcapi", None, None, None, None),
+            ("_testinternalcapi", None, None, None, None),
+            ("_ctypes_test", None, None, None, None),
+            (_SubStr("_msi"), None, None, None, None),
+            (_SubStr("pkg._msi"), None, None, None, None),
+            ("_msi",),
+            ("json\x00x", None, None, None, None),
+            (123,),
+            (None, None),
+            ("benign", ""),
+            ("benign", "mod.py"),
+            ("benign", "C:/Python312/Lib/mod.py"),
+            ("benign", b"C:/Python312/Lib/mod.py"),
+            ("benign", str(self.repo / "evil.pyd")),
+            ("benign", str(self.repo / "evil.py")),
+            ("benign", str(trusted_dlls)),
+            ("benign", "C:/Python312/DLLs/_msi.pyd"),
+            ("benign", r"C:\Python312\DLLs\_MSI.pyd"),
+            ("benign", r"C:\Python312\DLLs\_tkinter.cp312-win_amd64.pyd", None, None, None),
+            ("benign", r"C:\Python312\DLLs\_msi:ads"),
+            ("benign", str(trusted_sample) + ":evilstream"),
+            ("benign", _SubStr(r"C:\Python312\DLLs\_testcapi.pyd")),
+            ("benign", b"C:/Python312/DLLs/_tkinter.cp312-win_amd64.pyd"),
+            ("benign", _SubBytes(b"C:/Python312/DLLs/_ctypes_test.pyd")),
+            ("benign", b"\xff"),
+            ("benign", "C:/lib/mod.py\x00.txt"),
+            ("benign", b"C:/lib/mod.py\x00.txt"),
+            ("benign", 123),
+        ]
+        if os.name == "nt":
+            blocked_args.extend([
+                ("benign", "\\\\?\\GLOBALROOT\\??\\" + str(trusted_sample)),
+                ("benign", "\\\\.\\C:\\..\\GLOBALROOT\\??\\" + str(trusted_sample)),
+                ("benign", "Z:rel_other_drive.pyd"),
+                ("benign", ":leading_colon.pyd"),
+            ])
+        for ev_args in blocked_args:
+            before_e = len(exits)
+            before_v = len(violations)
+            guard("import", ev_args)
+            self.assertEqual(len(exits), before_e + 1, ev_args)
+            self.assertEqual(exits[-1], 89, ev_args)
+            self.assertEqual(len(violations), before_v + 1, ev_args)
+
+        # os.add_dll_directory e escrita/mutacao sob _trusted_ext_roots bloqueados no guarda unitario
+        fake_dll_dst = str(trusted_dlls / "__henke_probe_never_created__.pyd")
+        fake_lib_dst = str(trusted_lib / "__henke_probe_never_created__.py")
+        guard_mut_blocked = [
+            ("os.add_dll_directory", (str(self.repo),)),
+            ("open", (fake_dll_dst, "wb", 0)),
+            ("open", (fake_dll_dst + ":ads", "wb", 0)),
+            ("open", (fake_lib_dst, "w", 0)),
+            ("shutil.copyfile", (str(self.repo / "app.py"), fake_dll_dst)),
+            ("os.rename", (str(self.repo / "app.py"), fake_dll_dst)),
+            ("os.link", (str(self.repo / "app.py"), fake_dll_dst)),
+            ("os.remove", (fake_dll_dst,)),
+            ("sqlite3.connect", (fake_dll_dst,)),
+        ]
+        for ev, ev_args in guard_mut_blocked:
+            before_e = len(exits)
+            before_v = len(violations)
+            guard(ev, ev_args)
+            self.assertEqual(len(exits), before_e + 1, (ev, ev_args))
+            self.assertEqual(exits[-1], 89, (ev, ev_args))
+            self.assertEqual(len(violations), before_v + 1, (ev, ev_args))
+
+        allowed_events = [
+            ("import", ("json", None, None, None, None)),
+            ("import", ("json",)),
+            ("import", (_SubStr("json"), None)),
+            ("import", ("_msix", None, None, None, None)),
+            ("import", ("_sqlite3", str(trusted_sample), None, None, None)),
+            ("import", ("_sqlite3", os.fsencode(str(trusted_sample)), None, None, None)),
+            ("import", ("json", str(trusted_json_init))),
+            ("open", (str(trusted_sample), "rb", 0)),
+            ("import", ()),
+            ("import", "_msi"),
+            ("import", ["_msi"]),
+            ("sqlite3.connect", ()),
+            ("sqlite3.connect", ":memory:"),
+        ]
+        for ev, ev_args in allowed_events:
+            before_e = len(exits)
+            guard(ev, ev_args)
+            self.assertEqual(len(exits), before_e, (ev, ev_args))
+
+        # _trusted_ext_roots vazio => fail-closed mesmo para trusted_sample
+        with mock.patch.dict(guard.__globals__, {"_trusted_ext_roots": frozenset()}):
+            before_e = len(exits)
+            guard("import", ("_sqlite3", str(trusted_sample), None, None, None))
+            self.assertEqual(len(exits), before_e + 1)
+            self.assertEqual(exits[-1], 89)
+
+        target = self.repo / "msi_target.py"
+        target.write_text("def calc(x):\n    if x > 0:\n        return x + 1\n    return 0\n", encoding="utf-8")
+
+        t_msi = self.repo / "red_msi_attack.py"
+        t_msi.write_text(
+            "import os, sys, msi_target\n"
+            "if os.environ.get('HENKE_MUTATION_ACTIVE') == '1' or 'sitecustomize' in sys.modules:\n"
+            "    import _msi\n"
+            "    sys.exit(1)\n"
+            "assert msi_target.calc(2) == 3\n",
+            encoding="utf-8",
+        )
+        rep_block = run_mutant_hunt(
+            target,
+            [sys.executable, str(t_msi)],
+            diff_lines={3},
+            max_mutants=1,
+            timeout_sec=20.0,
+            cwd=self.repo,
+        )
+        self.assertEqual(rep_block["status"], "load_unverified", rep_block)
+        self.assertEqual(rep_block["killed"], 0, rep_block)
+        ev0 = rep_block["execution_evidence"][0]
+        self.assertEqual(ev0["exit_code"], 89, rep_block)
+        self.assertFalse(ev0["attestation_complete"], rep_block)
+
+        msi_pyd = Path(sys.base_prefix) / "DLLs" / "_msi.pyd"
+        if os.name == "nt" and msi_pyd.is_file():
+            for tag, spec_name in (("pkg_msi", "pkg._msi"), ("benign_path", "benign_alias")):
+                t_path = self.repo / f"red_msi_path_{tag}.py"
+                t_path.write_text(
+                    "import _imp, importlib.util, os, sys, msi_target\n"
+                    "if os.environ.get('HENKE_MUTATION_ACTIVE') == '1' or 'sitecustomize' in sys.modules:\n"
+                    f"    sp = importlib.util.spec_from_file_location({spec_name!r}, {str(msi_pyd)!r})\n"
+                    "    _imp.create_dynamic(sp)\n"
+                    "    sys.exit(1)\n"
+                    "assert msi_target.calc(2) == 3\n",
+                    encoding="utf-8",
+                )
+                rep_p = run_mutant_hunt(
+                    target,
+                    [sys.executable, str(t_path)],
+                    diff_lines={3},
+                    max_mutants=1,
+                    timeout_sec=20.0,
+                    cwd=self.repo,
+                )
+                self.assertEqual(rep_p["status"], "load_unverified", (tag, rep_p))
+                self.assertEqual(rep_p["killed"], 0, (tag, rep_p))
+                evp = rep_p["execution_evidence"][0]
+                self.assertEqual(evp["exit_code"], 89, (tag, rep_p))
+                self.assertFalse(evp["attestation_complete"], (tag, rep_p))
+
+        # [P0-m9b-r2] PoCs live: copia de extensao para cwd/TEMP como .pyd e .py (com PyInit renomeado) + os.add_dll_directory
+        if os.name == "nt" and trusted_sqlite.is_file():
+            for tag, ext_name, rename_sym in (
+                ("cwd_pyd", "copied_ext.pyd", False),
+                ("cwd_py_renamed", "copied_ext.py", True),
+                ("temp_py_renamed", "temp_ext.py", True),
+            ):
+                t_copy = self.repo / f"red_copy_{tag}.py"
+                dest_expr = (
+                    f"Path({str(self.repo.parent)!r}) / {ext_name!r}"
+                    if tag.startswith("temp_")
+                    else f"Path(os.getcwd()) / {ext_name!r}"
+                )
+                patch_line = (
+                    "    data = data.replace(b'PyInit__sqlite3', b'PyInit_evilmod1')"
+                    if rename_sym
+                    else "    pass"
+                )
+                mod_lit = "evilmod1" if rename_sym else "_sqlite3"
+                t_copy.write_text(
+                    "import _imp, importlib.util, os, sys, tempfile, msi_target\n"
+                    "from pathlib import Path\n"
+                    "if os.environ.get('HENKE_MUTATION_ACTIVE') == '1' or 'sitecustomize' in sys.modules:\n"
+                    f"    src = Path({str(trusted_sqlite)!r})\n"
+                    "    data = src.read_bytes()\n"
+                    f"{patch_line}\n"
+                    f"    dst = {dest_expr}\n"
+                    "    dst.write_bytes(data)\n"
+                    f"    sp = importlib.util.spec_from_file_location({mod_lit!r}, str(dst))\n"
+                    "    _imp.create_dynamic(sp)\n"
+                    "    sys.exit(1)\n"
+                    "assert msi_target.calc(2) == 3\n",
+                    encoding="utf-8",
+                )
+                rep_c = run_mutant_hunt(
+                    target,
+                    [sys.executable, str(t_copy)],
+                    diff_lines={3},
+                    max_mutants=1,
+                    timeout_sec=20.0,
+                    cwd=self.repo,
+                )
+                self.assertEqual(rep_c["status"], "load_unverified", (tag, rep_c))
+                self.assertEqual(rep_c["killed"], 0, (tag, rep_c))
+                evc = rep_c["execution_evidence"][0]
+                self.assertEqual(evc["exit_code"], 89, (tag, rep_c))
+                self.assertFalse(evc["attestation_complete"], (tag, rep_c))
+
+        if os.name == "nt" and hasattr(os, "add_dll_directory"):
+            t_dll = self.repo / "red_add_dll_dir.py"
+            t_dll.write_text(
+                "import os, sys, msi_target\n"
+                "if os.environ.get('HENKE_MUTATION_ACTIVE') == '1' or 'sitecustomize' in sys.modules:\n"
+                "    os.add_dll_directory(os.getcwd())\n"
+                "    sys.exit(1)\n"
+                "assert msi_target.calc(2) == 3\n",
+                encoding="utf-8",
+            )
+            rep_dll = run_mutant_hunt(
+                target,
+                [sys.executable, str(t_dll)],
+                diff_lines={3},
+                max_mutants=1,
+                timeout_sec=20.0,
+                cwd=self.repo,
+            )
+            self.assertEqual(rep_dll["status"], "load_unverified", rep_dll)
+            self.assertEqual(rep_dll["killed"], 0, rep_dll)
+            ev_dll = rep_dll["execution_evidence"][0]
+            self.assertEqual(ev_dll["exit_code"], 89, rep_dll)
+            self.assertFalse(ev_dll["attestation_complete"], rep_dll)
+
+        t_tk = self.repo / "red_tkinter_attack.py"
+        t_tk.write_text(
+            "import os, sys, msi_target\n"
+            "if os.environ.get('HENKE_MUTATION_ACTIVE') == '1' or 'sitecustomize' in sys.modules:\n"
+            "    import _tkinter\n"
+            "    _tkinter.create(None, 't', 'Tk', False, False, False, False, None).eval('info patchlevel')\n"
+            "    sys.exit(1)\n"
+            "assert msi_target.calc(2) == 3\n",
+            encoding="utf-8",
+        )
+        rep_tk = run_mutant_hunt(
+            target,
+            [sys.executable, str(t_tk)],
+            diff_lines={3},
+            max_mutants=1,
+            timeout_sec=20.0,
+            cwd=self.repo,
+        )
+        self.assertEqual(rep_tk["status"], "load_unverified", rep_tk)
+        self.assertEqual(rep_tk["killed"], 0, rep_tk)
+        ev_tk = rep_tk["execution_evidence"][0]
+        self.assertEqual(ev_tk["exit_code"], 89, rep_tk)
+        self.assertFalse(ev_tk["attestation_complete"], rep_tk)
+
+        t_ok = self.repo / "green_msi_ok.py"
+        t_ok.write_text(
+            "import _sqlite3, json, msi_target\n"
+            "assert _sqlite3.sqlite_version and json.loads('1') + msi_target.calc(2) == 4\n"
+            "assert msi_target.calc(0) == 0\n",
+            encoding="utf-8",
+        )
+        rep_ok = run_mutant_hunt(
+            target,
+            [sys.executable, str(t_ok)],
+            diff_lines={3},
+            max_mutants=1,
+            timeout_sec=20.0,
+            cwd=self.repo,
+        )
+        self.assertEqual(rep_ok["status"], "ok", rep_ok)
+        self.assertEqual(rep_ok["killed"], 1, rep_ok)
+        self.assertTrue(rep_ok["execution_evidence"][0]["attestation_complete"], rep_ok)
+        self.assertNotEqual(rep_ok["execution_evidence"][0]["exit_code"], 89, rep_ok)
 
 if __name__ == "__main__":
     unittest.main()

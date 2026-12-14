@@ -566,20 +566,29 @@ class TestM8CoverageRealAndTempAudit(unittest.TestCase):
     def test_coverage_ci_real_nonzero_under_henke_out_dir_and_removed_tmp_audit_ledger_and_floors_intact(self):
         import venv
         import coverage
-        from evals.coverage_ci import FLOORS, _evaluate_floors
+        from evals.coverage_ci import CRITICAL_FLOORS, FLOORS, GLOBAL_FLOOR, _evaluate_floors
 
-        # Controle negativo (pisos 60/85 intactos)
+        # Controle bilateral (pisos M9B: 85% global, 85% legados, 92% criticos)
+        self.assertEqual(GLOBAL_FLOOR, 85)
         self.assertEqual(FLOORS["henke/agent_bootstrap.py"], 85)
         self.assertEqual(FLOORS["henke/skills_manifest.py"], 85)
         self.assertEqual(FLOORS["henke/metricas/ui_craft_scan.py"], 85)
+        self.assertEqual(len(CRITICAL_FLOORS), 8)
         ok_files = {
             name: {"summary": {"percent_covered": 90.0}}
             for name in FLOORS
         }
-        self.assertEqual(_evaluate_floors(59.9, ok_files), 1)
+        self.assertEqual(_evaluate_floors(84.9, ok_files), 1)
+        self.assertEqual(_evaluate_floors(85.0, ok_files), 0)
         bad_floor = dict(ok_files)
         bad_floor["henke/agent_bootstrap.py"] = {"summary": {"percent_covered": 84.9}}
         self.assertEqual(_evaluate_floors(90.0, bad_floor), 1)
+        crit_bad = dict(ok_files)
+        crit_bad["henke/audit_ledger.py"] = {"summary": {"percent_covered": 91.9}}
+        self.assertEqual(_evaluate_floors(90.0, crit_bad), 1)
+        crit_ok = dict(ok_files)
+        crit_ok["henke/audit_ledger.py"] = {"summary": {"percent_covered": 92.0}}
+        self.assertEqual(_evaluate_floors(90.0, crit_ok), 0)
 
         # Controle positivo: --out sob pasta contendo 'henke' + copia temporaria removida tmp*/henke/audit_ledger.py
         with tempfile.TemporaryDirectory(prefix="m8_cov_") as td:
