@@ -64,8 +64,9 @@ def _cmd_gate(gate_name: str, extra_args: list[str], repo_root: Path = Path(".")
         else:
             args = [str(repo_root)]
 
-    cache_key = compute_cache_key(gate_name, script_path, args, repo_root)
+    cache_key: str | None = None
     if not no_cache:
+        cache_key = compute_cache_key(gate_name, script_path, args, repo_root)
         cached = get_cached_gate(cache_key, repo_root=repo_root)
         if cached is not None:
             code = cached.get("exit_code", cached.get("returncode", 0))
@@ -90,7 +91,7 @@ def _cmd_gate(gate_name: str, extra_args: list[str], repo_root: Path = Path(".")
         sys.stderr.write(err_text)
 
     if (
-        gate_name != "bootstrap"
+        cache_key is not None
         and res.returncode in (0, 1)
         and not res.timed_out
         and not getattr(res, "capture_incomplete", False)
@@ -1814,11 +1815,13 @@ def _cmd_check(
             )
             uncached: list[tuple[int, str, Path, list[str]]] = []
             cached_results: dict[int, dict] = {}
+            cache_keys: dict[int, str] = {}
             for idx, (name, script_path, gate_args) in enumerate(script_gates):
                 if effective_no_cache or name == "bootstrap":
                     uncached.append((idx, name, script_path, gate_args))
                     continue
                 key = compute_cache_key(name, script_path, gate_args, repo_root)
+                cache_keys[idx] = key
                 cached = get_cached_gate(key, repo_root=repo_root)
                 if cached is not None and cached.get("exit_code", cached.get("returncode", 0)) in (0, 1):
                     exit_code = cached.get("exit_code", cached.get("returncode", 0))
@@ -1854,16 +1857,16 @@ def _cmd_check(
                 if not passed:
                     overall_ok = False
                 out_text = ((gres.stdout or "") + (gres.stderr or "")).strip()
+                cache_key = cache_keys.get(idx)
                 cacheable = (
-                    not staged
-                    and name != "bootstrap"
+                    cache_key is not None
                     and gres.exit_code in (0, 1)
                     and not getattr(gres, "timed_out", False)
                     and not getattr(gres, "output_error", False)
                 )
                 if cacheable:
                     store_cached_gate(
-                        compute_cache_key(name, script_path, gate_args, repo_root),
+                        cache_key,
                         {
                             "gate": name,
                             "exit_code": gres.exit_code,
@@ -1877,8 +1880,7 @@ def _cmd_check(
                     )
                     enforce_ram_limit(500.0, repo_root=repo_root)
                     _mirror_event(repo_root, "gate_result", {
-                        "key": compute_cache_key(
-                            name, script_path, gate_args, repo_root),
+                        "key": cache_key,
                         "gate": name, "exit_code": gres.exit_code,
                         "passed": passed})
                 cached_results[idx] = {

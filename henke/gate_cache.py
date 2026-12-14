@@ -159,8 +159,31 @@ _IGNORED_DIRS = {
     ".venv",
     "venv",
     "dist",
+    "out",
+    "release",
     "build",
     "target",
+    ".runtime",
+    ".worktrees",
+    ".blindfold-cache",
+}
+
+_HENKE_IGNORED_SUBDIRS = {
+    "runs",
+    "evidence",
+    "sessions",
+    "quarantine",
+    "scan-manifests",
+    "cache",
+    "toolchains",
+}
+
+_HENKE_IGNORED_FILES = {
+    "events.jsonl",
+    "exec_log.jsonl",
+    "LEDGER.json",
+    "clean_log.jsonl",
+    "report.html",
 }
 
 _IGNORED_EXTS = {
@@ -225,113 +248,284 @@ def _read_json_safe(path: Path) -> Optional[Dict[str, Any]]:
 # Merkle Cache Key Generation
 # ---------------------------------------------------------------------------
 
-def _collect_files_to_hash(args: List[str], repo_root: Path) -> List[Tuple[str, str]]:
-    """
-    Identifies target files or directories referenced in command arguments.
-    Computes sorted list of (canonical_relative_path, sha256_hex).
-    """
-    repo_root = Path(repo_root).resolve()
-    explicit_targets: List[Path] = []
+_CompiledExcludes = Tuple[
+    frozenset[str],
+    frozenset[str],
+    Tuple[Tuple[str, bool], ...],
+    Tuple[Tuple[str, bool, bool], ...],
+]
 
+
+def _is_entry_reparse(entry: os.DirEntry[str]) -> bool:
+    """Detecta symlinks e NTFS junctions sem syscall extra via DirEntry."""
+    try:
+        if entry.is_symlink():
+            return True
+        st = entry.stat(follow_symlinks=False)
+        return bool(getattr(st, "st_file_attributes", 0) & 0x400)
+    except OSError:
+        return True
+
+
+def _load_repo_scan_excludes(repo_root: Path) -> Tuple[Tuple[str, ...], bytes]:
+    """Carrega padrões de `<repo>/.henke/scan-excludes` recusando symlink/reparse."""
+    from henke.winpath import is_reparse_entry
+
+    excludes_file = repo_root / ".henke" / "scan-excludes"
+    if not excludes_file.is_file() or excludes_file.is_symlink() or is_reparse_entry(excludes_file):
+        return (), b""
+    try:
+        raw = excludes_file.read_bytes()
+        lines = raw.decode("utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return (), b"UNREADABLE"
+    pats = tuple(ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("#"))
+    return pats, raw
+
+
+def _compile_scan_excludes(patterns: Tuple[str, ...]) -> _CompiledExcludes:
+    """Pré-compila `.henke/scan-excludes` em estruturas O(1)/prefixo/glob."""
+    any_segs: set[str] = set()
+    dir_segs: set[str] = set()
+    prefixes: list[Tuple[str, bool]] = []
+    globs: list[Tuple[str, bool, bool]] = []
+    for raw in patterns:
+        norm = raw.strip().replace("\\", "/")
+        while norm.startswith("./"):
+            norm = norm[2:]
+        dir_only = norm.endswith("/")
+        clean = norm.strip("/")
+        if not clean:
+            continue
+        has_wild = any(ch in clean for ch in ("*", "?", "["))
+        has_slash = "/" in clean
+        if has_wild:
+            globs.append((clean, has_slash, dir_only))
+        elif has_slash:
+            prefixes.append((clean, dir_only))
+        elif dir_only:
+            dir_segs.add(clean)
+        else:
+            any_segs.add(clean)
+    return frozenset(any_segs), frozenset(dir_segs), tuple(prefixes), tuple(globs)
+
+
+def _is_builtin_ignored(parts: List[str], is_dir: bool) -> bool:
+    """Verifica exclusões canônicas fixas fora de escopo."""
+    if any(seg in _IGNORED_DIRS for seg in parts):
+        return True
+    if len(parts) >= 2 and parts[0] == ".henke" and parts[1] in _HENKE_IGNORED_SUBDIRS:
+        return True
+    if not is_dir and len(parts) == 2 and parts[0] == ".henke":
+        fname = parts[1]
+        if fname in _HENKE_IGNORED_FILES or fname.endswith(".lock"):
+            return True
+    return False
+
+
+def _matches_glob_excludes(
+    rel_clean: str,
+    parts: List[str],
+    is_dir: bool,
+    globs: Tuple[Tuple[str, bool, bool], ...],
+) -> bool:
+    import fnmatch
+
+    for pat, has_slash, dir_only in globs:
+        if fnmatch.fnmatchcase(rel_clean, pat) and (is_dir or not dir_only):
+            return True
+        seg_targets = parts if (is_dir or not dir_only) else parts[:-1]
+        if not has_slash and any(fnmatch.fnmatchcase(seg, pat) for seg in seg_targets):
+            return True
+        if has_slash and any(fnmatch.fnmatchcase("/".join(parts[:idx]), pat) for idx in range(1, len(parts))):
+            return True
+    return False
+
+
+def _is_rel_excluded(rel_posix: str, is_dir: bool, compiled: _CompiledExcludes) -> bool:
+    """Retorna True se `rel_posix` deve ser podado/ignorado pela chave de cache."""
+    rel_clean = rel_posix.replace("\\", "/").strip("/")
+    if not rel_clean or rel_clean == ".henke/scan-excludes":
+        return False
+    parts = rel_clean.split("/")
+    if _is_builtin_ignored(parts, is_dir):
+        return True
+    any_segs, dir_segs, prefixes, globs = compiled
+    if any(seg in any_segs for seg in parts):
+        return True
+    dir_parts = parts if is_dir else parts[:-1]
+    if any(seg in dir_segs for seg in dir_parts):
+        return True
+    for pref, dir_only in prefixes:
+        if rel_clean.startswith(pref + "/") or (rel_clean == pref and (is_dir or not dir_only)):
+            return True
+    return bool(globs) and _matches_glob_excludes(rel_clean, parts, is_dir, globs)
+
+
+def _extract_explicit_targets(args: List[str], repo_root: Path) -> List[Path]:
+    targets: List[Path] = []
     for a in args:
         if not a or a.startswith("-"):
             continue
-        p = Path(a)
-        if not p.is_absolute():
-            p = (repo_root / p).resolve()
-        else:
-            p = p.resolve()
+        p = Path(a) if Path(a).is_absolute() else (repo_root / a)
+        p_res = p.resolve()
+        if p_res.exists():
+            targets.append(p_res)
+            continue
+        if " " not in a:
+            continue
+        for token in a.split():
+            if token.endswith(".py") or "/" in token or "\\" in token:
+                tp = Path(token) if Path(token).is_absolute() else (repo_root / token)
+                tp_res = tp.resolve()
+                if tp_res.exists():
+                    targets.append(tp_res)
+    return targets
 
-        if p.exists():
-            explicit_targets.append(p)
-        elif " " in a:
-            for token in a.split():
-                if token.endswith(".py") or "/" in token or "\\" in token:
-                    tp = Path(token)
-                    if not tp.is_absolute():
-                        tp = (repo_root / tp).resolve()
-                    else:
-                        tp = tp.resolve()
-                    if tp.exists():
-                        explicit_targets.append(tp)
 
+def _hash_single_file(
+    target: Path,
+    repo_root: Path,
+    compiled: _CompiledExcludes,
+    clean_blobs: Dict[str, str],
+    entries: Dict[str, str],
+) -> None:
+    try:
+        rel = target.relative_to(repo_root).as_posix()
+        if _is_rel_excluded(rel, False, compiled):
+            return
+    except ValueError:
+        rel = target.name
+    cb = clean_blobs.get(rel)
+    if cb is not None:
+        entries[rel] = cb
+        return
+    try:
+        entries[rel] = hashlib.sha256(target.read_bytes()).hexdigest()
+    except OSError:
+        entries[rel] = "UNREADABLE"
+
+
+def _collect_files_to_hash(
+    args: List[str],
+    repo_root: Path,
+    compiled: Optional[_CompiledExcludes] = None,
+    clean_blobs: Optional[Dict[str, str]] = None,
+) -> List[Tuple[str, str]]:
+    """
+    Identifies target files or directories referenced in command arguments.
+    Computes sorted list of (canonical_relative_path, content_digest).
+    """
+    repo_root = Path(repo_root).resolve()
+    if compiled is None:
+        pats, _ = _load_repo_scan_excludes(repo_root)
+        compiled = _compile_scan_excludes(pats)
+    blobs = clean_blobs or {}
+    explicit_targets = _extract_explicit_targets(args, repo_root)
     entries: Dict[str, str] = {}
 
-    if explicit_targets:
-        for target in explicit_targets:
-            if not target.exists():
-                rel = str(target)
-                try:
-                    rel = target.relative_to(repo_root).as_posix()
-                except ValueError:
-                    pass
-                entries[rel] = "MISSING"
-                continue
+    if not explicit_targets:
+        _scan_dir_files(repo_root, repo_root, entries, compiled, blobs)
+        return sorted(entries.items(), key=lambda x: x[0])
 
-            if target.is_file():
-                try:
-                    rel = target.relative_to(repo_root).as_posix()
-                except ValueError:
-                    rel = target.name
-                try:
-                    h = hashlib.sha256(target.read_bytes()).hexdigest()
-                    entries[rel] = h
-                except OSError:
-                    entries[rel] = "UNREADABLE"
-            elif target.is_dir():
-                _scan_dir_files(target, repo_root, entries)
-    else:
-        _scan_dir_files(repo_root, repo_root, entries)
+    for target in explicit_targets:
+        if target.is_file():
+            _hash_single_file(target, repo_root, compiled, blobs, entries)
+        elif target.is_dir():
+            _scan_dir_files(target, repo_root, entries, compiled, blobs)
 
     return sorted(entries.items(), key=lambda x: x[0])
 
 
-def _scan_dir_files(dir_path: Path, repo_root: Path, out_entries: Dict[str, str]) -> None:
-    """Recursively scans directory for source files, skipping ignored metadata."""
-    try:
-        for root, dirs, files in os.walk(str(dir_path)):
-            # Prune only explicitly ignored directories (never prune .github, .gitlab, etc.)
-            dirs[:] = [d for d in dirs if d not in _IGNORED_DIRS]
-            if Path(root).name == ".henke" and "cache" in dirs:
-                dirs.remove("cache")
+def _should_skip_filename(fname: str) -> bool:
+    if fname.endswith("~") or fname.startswith(".#"):
+        return True
+    dot = fname.rfind(".")
+    return dot != -1 and fname[dot:].lower() in _IGNORED_EXTS
 
-            # Estado operacional da própria suíte não altera o conteúdo
-            # auditável. Configurações de .henke continuam no digest.
-            if Path(root).resolve() == (repo_root / ".henke").resolve():
-                files = [f for f in files if f not in {
-                    "events.jsonl", "exec_log.jsonl", "LEDGER.json",
-                    "clean_log.jsonl", "report.html",
-                } and not f.endswith(".lock")]
-                dirs[:] = [d for d in dirs if d not in {
-                    "runs", "evidence", "sessions", "quarantine",
-                    "scan-manifests", "cache",
-                }]
-            for fname in files:
-                p = Path(root) / fname
-                if p.suffix.lower() in _IGNORED_EXTS:
-                    continue
-                if fname.endswith("~") or fname.startswith(".#"):
-                    continue
-                try:
-                    rel = p.relative_to(repo_root).as_posix()
-                except ValueError:
-                    rel = p.name
-                try:
-                    file_bytes = p.read_bytes()
-                    out_entries[rel] = hashlib.sha256(file_bytes).hexdigest()
-                except OSError:
-                    out_entries[rel] = "UNREADABLE"
+
+def _scan_one_dir_entry(
+    entry: os.DirEntry[str],
+    rel_cur: str,
+    inside_repo: bool,
+    compiled: _CompiledExcludes,
+    clean_blobs: Dict[str, str],
+    out_entries: Dict[str, str],
+    stack: List[Path],
+) -> None:
+    if _is_entry_reparse(entry):
+        return
+    name = entry.name
+    rel = f"{rel_cur}/{name}" if rel_cur else name
+    if entry.is_dir(follow_symlinks=False):
+        if name in _IGNORED_DIRS:
+            return
+        if inside_repo and _is_rel_excluded(rel, True, compiled):
+            return
+        stack.append(Path(entry.path))
+        return
+    if not entry.is_file(follow_symlinks=False) or _should_skip_filename(name):
+        return
+    if inside_repo and _is_rel_excluded(rel, False, compiled):
+        return
+    cb = clean_blobs.get(rel) if inside_repo else None
+    if cb is not None:
+        out_entries[rel] = cb
+        return
+    try:
+        out_entries[rel] = hashlib.sha256(Path(entry.path).read_bytes()).hexdigest()
     except OSError:
-        pass
+        out_entries[rel] = "UNREADABLE"
+
+
+def _scan_dir_files(
+    dir_path: Path,
+    repo_root: Path,
+    out_entries: Dict[str, str],
+    compiled: Optional[_CompiledExcludes] = None,
+    clean_blobs: Optional[Dict[str, str]] = None,
+) -> None:
+    """Recursively scans directory for source files, pruning excluded trees before descent."""
+    from henke.winpath import is_reparse_entry
+
+    dir_res = Path(dir_path).resolve()
+    repo_res = Path(repo_root).resolve()
+    if is_reparse_entry(dir_res):
+        return
+    if compiled is None:
+        pats, _ = _load_repo_scan_excludes(repo_res)
+        compiled = _compile_scan_excludes(pats)
+    blobs = clean_blobs or {}
+    try:
+        start_rel = dir_res.relative_to(repo_res).as_posix()
+        inside_repo = True
+    except ValueError:
+        start_rel = ""
+        inside_repo = False
+    if inside_repo and start_rel and start_rel != "." and _is_rel_excluded(start_rel, True, compiled):
+        return
+
+    stack: List[Path] = [dir_res]
+    while stack:
+        cur = stack.pop()
+        rel_cur = (
+            ("" if cur == repo_res else cur.relative_to(repo_res).as_posix())
+            if inside_repo
+            else ("" if cur == dir_res else cur.relative_to(dir_res).as_posix())
+        )
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    _scan_one_dir_entry(entry, rel_cur, inside_repo, compiled, blobs, out_entries, stack)
+        except OSError:
+            continue
 
 
 _SUITE_DIGEST_CACHE: Dict[str, str] = {}
 
 
 def _suite_scripts_digest(suite_root: Path) -> str:
-    """SHA-256 do fechamento de scripts da suíte (DS-19): a chave cobria só o
-    script do portão — corrigir `polyglot.py`/helper compartilhado reusava
-    veredito velho. Digest de TODOS os .py da suíte; cacheado por processo."""
+    """SHA-256 do fechamento de scripts da suíte (DS-19): cacheado por processo."""
     key = str(suite_root.resolve())
     cached = _SUITE_DIGEST_CACHE.get(key)
     if cached:
@@ -357,6 +551,122 @@ def _suite_scripts_digest(suite_root: Path) -> str:
     return digest
 
 
+def _parse_porcelain_z(raw_z: str, compiled: _CompiledExcludes) -> Tuple[set[str], str]:
+    """Extrai conjunto de paths sujos/untracked e status filtrado por exclusões."""
+    dirty: set[str] = set()
+    kept: list[str] = []
+    tokens = raw_z.split("\x00")
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        idx += 1
+        if len(tok) < 4:
+            continue
+        xy, path = tok[:2], tok[3:]
+        dirty.add(path)
+        orig = ""
+        if ("R" in xy or "C" in xy) and idx < len(tokens):
+            orig = tokens[idx]
+            idx += 1
+            if orig:
+                dirty.add(orig)
+        is_dir_tok = path.endswith("/")
+        if not _is_rel_excluded(path.rstrip("/"), is_dir_tok, compiled):
+            kept.append(f"{xy} {path}" + (f" <- {orig}" if orig else ""))
+    return dirty, "\n".join(kept)
+
+
+def _extract_clean_blobs(ls_s_out: str, dirty: set[str], blind: set[str]) -> Dict[str, str]:
+    """Mapeia arquivos rastreados limpos para seus blobs do índice Git."""
+    clean: Dict[str, str] = {}
+    for entry in ls_s_out.split("\x00"):
+        if "\t" not in entry:
+            continue
+        meta, path = entry.split("\t", 1)
+        parts = meta.split()
+        if len(parts) == 3 and parts[2] == "0" and parts[0] != "160000":
+            if path not in dirty and path not in blind:
+                clean[path] = f"git:{parts[0]}:{parts[1]}"
+    return clean
+
+
+def _hash_git_hooks(repo: Path, hk_out: str) -> str:
+    hk_raw = hk_out.strip()
+    if not hk_raw:
+        return ""
+    hk_dir = Path(hk_raw) if Path(hk_raw).is_absolute() else (repo / hk_raw)
+    if not hk_dir.is_dir():
+        return ""
+    parts: list[str] = []
+    for hp in sorted(hk_dir.iterdir()):
+        if hp.is_file() and not hp.name.endswith(".sample"):
+            try:
+                parts.append(f"{hp.name}:{hashlib.sha256(hp.read_bytes()).hexdigest()}")
+            except OSError:
+                parts.append(f"{hp.name}:UNREADABLE")
+    return "|".join(parts)
+
+
+def _read_repo_baseline_tip(repo: Path) -> str:
+    try:
+        tip_file = secret_dir(repo).resolve() / "baselines" / (secret_key_name(repo) + ".tip")
+        if tip_file.is_file():
+            return tip_file.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return "UNREADABLE_TIP"
+    return ""
+
+
+def _compute_git_context(repo: Path, compiled: _CompiledExcludes) -> Tuple[str, Dict[str, str]]:
+    """Coleta estado Git em paralelo e blobs limpos do índice."""
+    if not (repo / ".git").exists():
+        return "NOGIT", {}
+    try:
+        import concurrent.futures
+        import subprocess
+        from henke.state_paths import sanitized_child_env
+
+        ge = sanitized_child_env(repo)
+        gc_cmd = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.external="]
+        queries = {
+            "head": ([*gc_cmd, "rev-parse", "HEAD"], 30),
+            "st": ([*gc_cmd, "status", "--porcelain", "-z"], 30),
+            "diff": ([*gc_cmd, "diff", "--no-ext-diff", "--no-textconv", "HEAD"], 60),
+            "cfg": ([*gc_cmd, "config", "--local", "--list"], 30),
+            "hk": ([*gc_cmd, "rev-parse", "--git-path", "hooks"], 15),
+            "ls_v": ([*gc_cmd, "ls-files", "-v", "-z"], 30),
+            "ls_s": ([*gc_cmd, "ls-files", "-s", "-z"], 30),
+        }
+        with concurrent.futures.ThreadPoolExecutor(max_workers=7) as pool:
+            futs = {
+                k: pool.submit(
+                    subprocess.run, cmd, cwd=str(repo), capture_output=True,
+                    encoding="utf-8", errors="replace", env=ge, timeout=t_out,
+                )
+                for k, (cmd, t_out) in queries.items()
+            }
+            out = {k: (f.result().stdout if f.result().returncode == 0 else "") for k, f in futs.items()}
+
+        dirty, st_str = _parse_porcelain_z(out["st"], compiled)
+        blind_entries = [
+            e for e in out["ls_v"].split("\x00")
+            if e[:1] and (e[:1].islower() or e[:1] == "S")
+        ]
+        blind_paths = {e[2:] for e in blind_entries if len(e) > 2}
+        clean_blobs = _extract_clean_blobs(out["ls_s"], dirty, blind_paths)
+        cfg_lines = "\n".join(sorted(ln for ln in out["cfg"].splitlines() if ln.strip()))
+        extra_git = "\n".join([
+            cfg_lines,
+            _hash_git_hooks(repo, out["hk"]),
+            "\n".join(sorted(blind_entries)),
+            _read_repo_baseline_tip(repo),
+        ])
+        payload = f"{st_str}\n{out['diff']}\n{extra_git}".encode("utf-8")
+        return f"{out['head'].strip()}:{hashlib.sha256(payload).hexdigest()}", clean_blobs
+    except Exception:
+        return "NOGIT", {}
+
+
 def compute_cache_key(
     gate_name: str,
     script_path: Path | str,
@@ -365,17 +675,13 @@ def compute_cache_key(
 ) -> str:
     """
     Computes a deterministic 64-character SHA-256 Merkle cache key representing:
-      1. gate_name
-      2. SHA-256 hash of the gate script itself
-      3. Canonicalized argument vector
-      4. Merkle tree hash of target files or entire repository content
+      1. gate_name + gate script SHA-256 + suite closure digest
+      2. Canonicalized argument vector + `.henke/scan-excludes` digest
+      3. Merkle tree hash of non-excluded target/repository files + Git state
     """
     repo = Path(repo_root).resolve()
-    script_p = Path(script_path)
-    if not script_p.is_absolute():
-        script_p = (repo / script_p).resolve()
+    script_p = Path(script_path) if Path(script_path).is_absolute() else (repo / script_path).resolve()
 
-    # 1. Script hash
     script_hash = "NOSCRIPT"
     if script_p.is_file():
         try:
@@ -383,11 +689,12 @@ def compute_cache_key(
         except OSError:
             script_hash = "UNREADABLE_SCRIPT"
 
-    # 2. Argument list canonical representation
     canon_args = [str(a) for a in args]
+    raw_pats, raw_excludes = _load_repo_scan_excludes(repo)
+    compiled = _compile_scan_excludes(raw_pats)
+    git_state, clean_blobs = _compute_git_context(repo, compiled)
 
-    # 3. Target files Merkle tree hash
-    file_hashes = _collect_files_to_hash(args, repo)
+    file_hashes = _collect_files_to_hash(args, repo, compiled=compiled, clean_blobs=clean_blobs)
     files_merkle = hashlib.sha256()
     for rel_path, f_hash in file_hashes:
         files_merkle.update(rel_path.encode("utf-8", errors="replace"))
@@ -396,74 +703,16 @@ def compute_cache_key(
         files_merkle.update(b"\n")
     merkle_digest = files_merkle.hexdigest()
 
-    # 4. Git state (HEAD commit + porcelain status hash)
-    git_state = "NOGIT"
-    if (repo / ".git").exists():
-        try:
-            import os as _os
-            import subprocess
-            # Merge-Audit 2: env cru + git sem -c — core.fsmonitor/diff.external
-            # de .git/config executam código do repo auditado (RCE no check).
-            from henke.state_paths import sanitized_child_env
-            _ge = sanitized_child_env(repo)
-            # Banca-A 1: textconv/diff.<drv>.command de .git/config executam
-            # ao materializar o patch — --no-ext-diff E --no-textconv, mais
-            # timeout contra diff gigante/lock (DoS).
-            _gc = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.external="]
-            # banca r4 — H18: `text=True` sem encoding decodifica a saída do
-            # git com o locale (cp1252 no Windows); um diff com bytes fora do
-            # cp1252 (ex.: "Á" = 0xC3 0x81) estourava UnicodeDecodeError,
-            # engolido pelo `except Exception` abaixo, colapsando git_state
-            # para "NOGIT" — a chave de cache perdia TODO o sinal do git em
-            # silêncio. git emite UTF-8; decodifica UTF-8 explícito (mesma
-            # família do fix já aplicado em ls-tree no --staged).
-            res_head = subprocess.run([*_gc, "rev-parse", "HEAD"], cwd=str(repo), capture_output=True, encoding="utf-8", errors="replace", env=_ge, timeout=30)
-            head_str = res_head.stdout.strip() if res_head.returncode == 0 else ""
-            res_st = subprocess.run([*_gc, "status", "--porcelain"], cwd=str(repo), capture_output=True, encoding="utf-8", errors="replace", env=_ge, timeout=30)
-            st_str = res_st.stdout if res_st.returncode == 0 else ""
-            res_diff = subprocess.run([*_gc, "diff", "--no-ext-diff", "--no-textconv", "HEAD"], cwd=str(repo), capture_output=True, encoding="utf-8", errors="replace", env=_ge, timeout=60)
-            diff_str = res_diff.stdout if res_diff.returncode == 0 else ""
-            res_cfg = subprocess.run([*_gc, "config", "--local", "--list"], cwd=str(repo), capture_output=True, encoding="utf-8", errors="replace", env=_ge, timeout=30)
-            cfg_lines = "\n".join(sorted(ln for ln in res_cfg.stdout.splitlines() if ln.strip())) if res_cfg.returncode == 0 else ""
-            res_hk = subprocess.run([*_gc, "rev-parse", "--git-path", "hooks"], cwd=str(repo), capture_output=True, encoding="utf-8", errors="replace", env=_ge, timeout=15)
-            hooks_parts: list[str] = []
-            if res_hk.returncode == 0 and res_hk.stdout.strip():
-                hk_raw = res_hk.stdout.strip()
-                hk_dir = Path(hk_raw) if Path(hk_raw).is_absolute() else (repo / hk_raw)
-                if hk_dir.is_dir():
-                    for hp in sorted(hk_dir.iterdir()):
-                        if hp.is_file() and not hp.name.endswith(".sample"):
-                            try:
-                                hooks_parts.append(f"{hp.name}:{hashlib.sha256(hp.read_bytes()).hexdigest()}")
-                            except OSError:
-                                hooks_parts.append(f"{hp.name}:UNREADABLE")
-            res_lv = subprocess.run([*_gc, "ls-files", "-v", "-z"], cwd=str(repo), capture_output=True, encoding="utf-8", errors="replace", env=_ge, timeout=30)
-            blind_flags = "\n".join(sorted(
-                e for e in (res_lv.stdout.split("\0") if res_lv.returncode == 0 else ())
-                if e[:1] and (e[:1].islower() or e[:1] == "S")
-            ))
-            tip_val = ""
-            try:
-                tip_file = secret_dir(repo).resolve() / "baselines" / (secret_key_name(repo) + ".tip")
-                if tip_file.is_file():
-                    tip_val = tip_file.read_text(encoding="utf-8", errors="replace").strip()
-            except OSError:
-                tip_val = "UNREADABLE_TIP"
-            extra_git = "\n".join([cfg_lines, "|".join(hooks_parts), blind_flags, tip_val])
-            git_state = f"{head_str}:{hashlib.sha256((st_str + chr(10) + diff_str + chr(10) + extra_git).encode('utf-8')).hexdigest()}"
-        except Exception:
-            pass
-
-    # 5. Composite key hash — DS-19: + digest dos scripts da suíte (deps
-    # compartilhadas mudam o veredito) + versão de schema da chave.
     composite = hashlib.sha256()
-    composite.update(b"key-v2\x00")
+    composite.update(b"key-v3\x00")
     composite.update(gate_name.encode("utf-8"))
     composite.update(b"|")
     composite.update(script_hash.encode("utf-8"))
     composite.update(b"|")
     suite_root = Path(__file__).resolve().parent.parent
     composite.update(_suite_scripts_digest(suite_root).encode("utf-8"))
+    composite.update(b"|")
+    composite.update(hashlib.sha256(raw_excludes).hexdigest().encode("utf-8"))
     composite.update(b"|")
     composite.update(json.dumps(canon_args, sort_keys=True).encode("utf-8"))
     composite.update(b"|")

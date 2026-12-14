@@ -119,6 +119,21 @@ def _ensure_isolated_main() -> None:
     _ib_mod.ensure_isolated(__file__, sys.argv[1:])
 
 
+def _cli_version() -> str:
+    """Resolve a versão canônica do pacote (checkout local ou metadados instalados)."""
+    import re
+    pyp = Path(__file__).resolve().parent.parent / "pyproject.toml"
+    if pyp.is_file():
+        m = re.search(r'(?m)^version\s*=\s*["\']([^"\']+)["\']', pyp.read_text(encoding="utf-8", errors="replace"))
+        if m:
+            return m.group(1)
+    from importlib.metadata import PackageNotFoundError, version
+    try:
+        return version("henke-skills")
+    except PackageNotFoundError:
+        return "unknown"
+
+
 def main(argv: list[str] | None = None) -> int:
     # Console-script `henke` (pyproject): o shim gerado pelo pip importa
     # henke.henke_cli e chama main() DIRETO — o guarda do __main__ nunca
@@ -243,6 +258,7 @@ def main(argv: list[str] | None = None) -> int:
         epilog="Também disponíveis: 'henke exec [--timeout N] -- <cmd>', 'henke gate <portão>', "
                "'henke run <init|record-gate|amend-scope|approve|verify|list>'.",
     )
+    parser.add_argument("-V", "--version", action="version", version=f"henke {_cli_version()}")
     sub = parser.add_subparsers(dest="subcmd", required=True)
 
     p_doc = sub.add_parser("doctor", help="Verifica ambiente, scripts e skills instaladas")

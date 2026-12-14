@@ -1,0 +1,225 @@
+"""Testes unitários e de integração do hotfix:
+1. `--no-cache` em `cli_check` não chama `compute_cache_key`, `get_cached_gate` nem `store_cached_gate`.
+2. `gate_cache.compute_cache_key` respeita `.henke/scan-excludes` e ignora sempre diretórios pesados
+   (`.runtime`, `.worktrees`, `node_modules`, `.git`, `.henke/toolchains`, `.henke/runs`, `target`,
+   `dist`, `out`, `release`, `build`, `.venv`, `venv`, `.blindfold-cache`) em < 300ms.
+3. `henke --version` e `henke -V` na CLI raiz retornam a versão do pacote com `exit 0`.
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+from henke import cli_check, gate_cache, henke_cli
+from henke.state_paths import cache_root
+
+
+MANDATORY_HEAVY_DIRS = (
+    ".runtime",
+    ".worktrees",
+    "node_modules",
+    ".henke/toolchains",
+    ".henke/runs",
+    "target",
+    "dist",
+    "out",
+    "release",
+    "build",
+    ".venv",
+    "venv",
+    ".blindfold-cache",
+)
+
+
+class TestHotfixNoCacheAndExcludes(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp_repo = tempfile.TemporaryDirectory()
+        self._tmp_state = tempfile.TemporaryDirectory()
+        self.repo = Path(self._tmp_repo.name).resolve()
+        self.state = Path(self._tmp_state.name).resolve()
+        gate_cache.clear_cache(self.repo)
+
+    def tearDown(self) -> None:
+        gate_cache.clear_cache(self.repo)
+        self._tmp_repo.cleanup()
+        self._tmp_state.cleanup()
+
+    def _init_git_repo(self) -> None:
+        subprocess.run(["git", "init", "-q"], cwd=str(self.repo), check=True)
+        subprocess.run(["git", "config", "user.email", "test@henke.local"], cwd=str(self.repo), check=True)
+        subprocess.run(["git", "config", "user.name", "Henke Test"], cwd=str(self.repo), check=True)
+
+    def test_cmd_gate_and_cmd_check_no_cache_never_touch_cache_or_key(self) -> None:
+        """Com `--no-cache`, nem `_cmd_gate` nem `_cmd_check` chamam `compute_cache_key` ou lêem/gravam cache."""
+        self._init_git_repo()
+        (self.repo / "app.py").write_text("def ok() -> int:\n    return 1\n", encoding="utf-8")
+        dummy_gate = self.repo / "dummy_gate.py"
+        dummy_gate.write_text("import sys\nprint('OK')\nsys.exit(0)\n", encoding="utf-8")
+        subprocess.run(["git", "add", "app.py", "dummy_gate.py"], cwd=str(self.repo), check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=str(self.repo), check=True)
+
+        fake_map = {
+            "bootstrap": dummy_gate,
+            "hazard": dummy_gate,
+            "assertless": dummy_gate,
+            "a11y": dummy_gate,
+            "ui-craft": dummy_gate,
+        }
+
+        with mock.patch.dict(os.environ, {"HENKE_STATE_DIR": str(self.state)}), \
+             mock.patch.dict("henke.cli_check.GATE_MAP", fake_map), \
+             mock.patch("henke.cli_check.compute_cache_key", side_effect=AssertionError("compute_cache_key proibido em --no-cache")) as m_key, \
+             mock.patch("henke.cli_check.get_cached_gate", side_effect=AssertionError("get_cached_gate proibido em --no-cache")) as m_get, \
+             mock.patch("henke.cli_check.store_cached_gate", side_effect=AssertionError("store_cached_gate proibido em --no-cache")) as m_store, \
+             contextlib.redirect_stdout(io.StringIO()):
+            rc_gate = cli_check._cmd_gate("ui-craft", ["--no-cache"], repo_root=self.repo)
+            self.assertEqual(rc_gate, 0)
+            rc_check = cli_check._cmd_check(self.repo, no_cache=True)
+            self.assertEqual(rc_check, 0)
+            self.assertEqual(m_key.call_count, 0)
+            self.assertEqual(m_get.call_count, 0)
+            self.assertEqual(m_store.call_count, 0)
+
+        gates_cache_dir = cache_root(self.repo) / "gates"
+        cached_files = list(gates_cache_dir.glob("*.json")) if gates_cache_dir.is_dir() else []
+        self.assertEqual(cached_files, [])
+
+        # Controle bilateral: sem --no-cache, grava no cache e faz hit na segunda chamada
+        out_first = io.StringIO()
+        out_second = io.StringIO()
+        with mock.patch.dict(os.environ, {"HENKE_STATE_DIR": str(self.state)}), \
+             mock.patch.dict("henke.cli_check.GATE_MAP", fake_map):
+            with contextlib.redirect_stdout(out_first):
+                self.assertEqual(cli_check._cmd_gate("ui-craft", [], repo_root=self.repo), 0)
+            with contextlib.redirect_stdout(out_second):
+                self.assertEqual(cli_check._cmd_gate("ui-craft", [], repo_root=self.repo), 0)
+        self.assertIn("[CACHE HIT]", out_second.getvalue())
+
+    def test_compute_cache_key_prunes_heavy_dirs_and_scan_excludes_under_300ms(self) -> None:
+        """`compute_cache_key` ignora os 14 diretórios pesados e `.henke/scan-excludes` em < 300ms."""
+        self._init_git_repo()
+        (self.repo / "src").mkdir(parents=True, exist_ok=True)
+        src_file = self.repo / "src" / "engine.py"
+        src_file.write_text("VALUE = 42\n", encoding="utf-8")
+
+        (self.repo / ".henke").mkdir(parents=True, exist_ok=True)
+        excludes_file = self.repo / ".henke" / "scan-excludes"
+        excludes_file.write_text(
+            "# Exclusoes customizadas do projeto\n"
+            "anime-corpus/\n"
+            "backend/.venv/\n"
+            "*.weights\n"
+            "models_blob\n",
+            encoding="utf-8",
+        )
+        gate_script = self.repo / "gate_probe.py"
+        gate_script.write_text("print('probe')\n", encoding="utf-8")
+
+        subprocess.run(
+            ["git", "add", "src/engine.py", ".henke/scan-excludes", "gate_probe.py"],
+            cwd=str(self.repo),
+            check=True,
+        )
+        subprocess.run(["git", "commit", "-q", "-m", "seed"], cwd=str(self.repo), check=True)
+
+        # Popula todos os diretórios pesados canônicos + diretórios/arquivos de .henke/scan-excludes
+        for rel_dir in MANDATORY_HEAVY_DIRS:
+            d = self.repo / rel_dir / "deep" / "nested"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "heavy_payload.bin").write_bytes(b"X" * 65536)
+
+        for custom_path in (
+            self.repo / "anime-corpus" / "clip01.mp4",
+            self.repo / "backend" / ".venv" / "Lib" / "pkg.py",
+            self.repo / "src" / "checkpoint.weights",
+            self.repo / "models_blob" / "shard.safetensors",
+        ):
+            custom_path.parent.mkdir(parents=True, exist_ok=True)
+            custom_path.write_bytes(b"Y" * 32768)
+
+        collected_paths = {rel for rel, _ in gate_cache._collect_files_to_hash([str(self.repo)], self.repo)}
+        self.assertIn("src/engine.py", collected_paths)
+        self.assertIn(".henke/scan-excludes", collected_paths)
+        for rel_dir in MANDATORY_HEAVY_DIRS:
+            self.assertFalse(
+                any(p == rel_dir or p.startswith(rel_dir + "/") for p in collected_paths),
+                f"Diretório pesado vazou para a chave de cache: {rel_dir}",
+            )
+        self.assertFalse(any(p.startswith("anime-corpus/") for p in collected_paths))
+        self.assertFalse(any(p.startswith("backend/.venv/") for p in collected_paths))
+        self.assertNotIn("src/checkpoint.weights", collected_paths)
+        self.assertFalse(any(p.startswith("models_blob/") for p in collected_paths))
+
+        # Warm-up do digest da suíte e medição estrita (< 300ms)
+        k1 = gate_cache.compute_cache_key("ui_craft_scan", gate_script, [str(self.repo)], self.repo)
+        t0 = time.perf_counter()
+        k2 = gate_cache.compute_cache_key("ui_craft_scan", gate_script, [str(self.repo)], self.repo)
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        self.assertEqual(k1, k2)
+        self.assertLess(elapsed_ms, 300.0, f"compute_cache_key excedeu 300ms: {elapsed_ms:.1f}ms")
+
+        # Mutar arquivos dentro de .runtime/, .blindfold-cache/, .henke/toolchains/ ou scan-excludes NÃO altera a chave
+        (self.repo / ".runtime" / "blender_24gb.bin").write_bytes(b"Z" * 131072)
+        (self.repo / ".blindfold-cache" / "snap.png").write_bytes(b"P" * 16384)
+        (self.repo / ".henke" / "toolchains" / "uv.exe").write_bytes(b"U" * 16384)
+        (self.repo / "anime-corpus" / "clip02.mp4").write_bytes(b"M" * 16384)
+        k_after_heavy = gate_cache.compute_cache_key("ui_craft_scan", gate_script, [str(self.repo)], self.repo)
+        self.assertEqual(k_after_heavy, k1)
+
+        # Controle bilateral 1: editar código-fonte auditado invalida imediatamente a chave
+        src_file.write_text("VALUE = 99\n", encoding="utf-8")
+        k_after_src = gate_cache.compute_cache_key("ui_craft_scan", gate_script, [str(self.repo)], self.repo)
+        self.assertNotEqual(k_after_src, k1)
+
+        # Controle bilateral 2: editar .henke/scan-excludes invalida imediatamente a chave
+        excludes_file.write_text("anime-corpus/\n", encoding="utf-8")
+        k_after_excludes = gate_cache.compute_cache_key("ui_craft_scan", gate_script, [str(self.repo)], self.repo)
+        self.assertNotEqual(k_after_excludes, k_after_src)
+
+
+class TestCliVersionFlag(unittest.TestCase):
+    def _expected_version(self) -> str:
+        pyp = Path(__file__).resolve().parents[1] / "pyproject.toml"
+        m = re.search(r'(?m)^version\s*=\s*["\']([^"\']+)["\']', pyp.read_text(encoding="utf-8"))
+        self.assertIsNotNone(m)
+        return m.group(1)  # type: ignore[union-attr]
+
+    def test_main_version_and_short_flag_in_process(self) -> None:
+        expected = self._expected_version()
+        for flag in ("--version", "-V"):
+            with self.subTest(flag=flag):
+                out = io.StringIO()
+                err = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    rc = henke_cli.main([flag])
+                self.assertEqual(rc, 0)
+                self.assertEqual(err.getvalue(), "")
+                self.assertEqual(out.getvalue().strip(), f"henke {expected}")
+
+    def test_cli_subprocess_version_exits_zero(self) -> None:
+        expected = self._expected_version()
+        cli_script = Path(__file__).resolve().parents[1] / "henke" / "henke_cli.py"
+        for flag in ("--version", "-V"):
+            with self.subTest(flag=flag):
+                res = subprocess.run(
+                    [sys.executable, "-Es", str(cli_script), flag],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=30,
+                )
+                self.assertEqual(res.returncode, 0)
+                self.assertEqual(res.stdout.strip(), f"henke {expected}")
+
+
+if __name__ == "__main__":
+    unittest.main()
