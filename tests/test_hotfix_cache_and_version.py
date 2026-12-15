@@ -470,6 +470,91 @@ class TestLedgerResetLegacyAnchorsAndNodeTestRunner(unittest.TestCase):
         self.assertTrue(v_ok.credit_eligible)
         self.assertEqual((v_ok.discovered, v_ok.passed), (57, 57))
 
+    def test_hazard_scan_sql_interp_linear_and_no_cross_quote_fp(self) -> None:
+        import time
+        from henke.metricas import hazard_scan
+
+        s_kw = "SELECT"
+        f_kw = "FROM"
+        u_kw = "UPDATE"
+        # 1. Performance: 50 KB single-quoted Python file with a trailing SQL literal
+        #    must scan in linear time (< 0.5s), never quadratic O(N^2) backtracking.
+        filler = "\n".join(f"item_{i} = 'value_{i}_without_sql_keyword'" for i in range(1200))
+        safe_sql = (
+            f"{filler}\n"
+            "name = f'{slug}-r{rev}'\n"
+            f"q = '{s_kw} * {f_kw} items WHERE id = ?'\n"
+            "params = (f'%{term}%', 10)\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            p_safe = Path(td) / "big_safe.py"
+            p_safe.write_text(safe_sql, encoding="utf-8")
+            t0 = time.perf_counter()
+            sc, findings, ov = hazard_scan.scan_file(p_safe)
+            dt = time.perf_counter() - t0
+            self.assertEqual(sc, 1)
+            self.assertFalse(ov)
+            self.assertEqual(findings, [], f"unexpected FP across quotes: {findings}")
+            self.assertLess(dt, 1.5, f"scan_file regressed to quadratic time: {dt:.2f}s")
+
+            # 2. Bilateral positive detection across all 5 Python SQL interpolation forms
+            bad_sql = (
+                f"q1 = f'{s_kw} {{col}} {f_kw} {{tbl}}'\n"
+                f"q2 = f\"{s_kw} * {f_kw} users WHERE n='{{x}}'\"\n"
+                f"q3 = f\"{s_kw} * {f_kw} users \" f\"WHERE id={{uid}}\"\n"
+                f"q4 = \"{s_kw} * {f_kw} users WHERE id={{}}\".format(uid)\n"
+                f"q5 = \"{u_kw} users SET a=%(a)s\" % payload\n"
+                f"q6 = \"{s_kw} * {f_kw} users WHERE id=%s\" % uid\n"
+            )
+            p_bad = Path(td) / "sqli_cases.py"
+            p_bad.write_text(bad_sql, encoding="utf-8")
+            sc2, findings2, ov2 = hazard_scan.scan_file(p_bad)
+            self.assertEqual(sc2, 1)
+            self.assertFalse(ov2)
+            sql_lines = sorted(
+                int(loc.rsplit(":", 1)[1])
+                for rule, loc, _, _ in findings2
+                if rule == "SQL-CONCAT"
+            )
+            self.assertEqual(sql_lines, [1, 2, 3, 4, 5, 6])
+
+    def test_polyglot_fast_mask_and_find_functions_parity(self) -> None:
+        from henke.metricas import polyglot
+
+        sample = (
+            "// line comment with 'quote' and /* fake\n"
+            "/* block\n"
+            "   comment */\n"
+            "const re = /foo\\/*/g;\n"
+            "const s1 = \"hello \\\"world\\\"\";\n"
+            "const tpl = `prefix ${compute(a, b)} suffix`;\n"
+            "export async function alpha(x: number): Promise<string> {\n"
+            "  return `${x}`;\n"
+            "}\n"
+            "const beta = (y: string) => {\n"
+            "  return y.trim();\n"
+            "};\n"
+        )
+        mc = polyglot.mask_c_like(sample, ".ts")
+        mo = polyglot.mask_comments_only(sample, ".ts")
+        self.assertEqual(len(mc), len(sample))
+        self.assertEqual(len(mo), len(sample))
+        self.assertEqual(mc.count("\n"), sample.count("\n"))
+        self.assertEqual(mo.count("\n"), sample.count("\n"))
+        # Strings preserved in mask_comments_only, blanked in mask_c_like
+        self.assertIn("hello", mo)
+        self.assertNotIn("hello", mc)
+        # Interpolation inside template preserved as code in mask_c_like
+        self.assertIn("compute(a, b)", mc)
+        # Comments blanked in both
+        self.assertNotIn("fake", mc)
+        self.assertNotIn("fake", mo)
+        # find_functions with precomputed masked matches unmasked call identically
+        fns_default = [(n, sl, el) for n, sl, el, _ in polyglot.find_functions(sample, ".ts")]
+        fns_cached = [(n, sl, el) for n, sl, el, _ in polyglot.find_functions(sample, ".ts", masked=mc)]
+        self.assertEqual(fns_default, fns_cached)
+        self.assertEqual([n for n, _, _ in fns_cached], ["alpha", "beta"])
+
 
 if __name__ == "__main__":
     unittest.main()

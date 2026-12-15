@@ -123,21 +123,54 @@ def iter_source_files(root: Path, exts=None):
                 yield fp
 
 
+_C_LIKE_TOK_RE = re.compile(r"[/'\"`<]")
+_STR_END_RE = {
+    "'": re.compile(r"(?:\\[\s\S]|[^'\\\n])*(?:['\n]|\\?$)"),
+    '"': re.compile(r'(?:\\[\s\S]|[^"\\\n])*(?:["\n]|\\?$)'),
+}
+
+
+def _blank_span(out: list[str], text: str, start: int, end: int, preserve_nl: bool = True) -> None:
+    if end <= start:
+        return
+    if not preserve_nl or "\n" not in text[start:end]:
+        out[start:end] = [" "] * (end - start)
+    else:
+        out[start:end] = ["\n" if ch == "\n" else " " for ch in text[start:end]]
+
+
+def _line_starts(text: str) -> list[int]:
+    starts = [0]
+    pos = text.find("\n")
+    while pos != -1:
+        starts.append(pos + 1)
+        pos = text.find("\n", pos + 1)
+    return starts
+
+
+def _line_of(starts: list[int], pos: int) -> int:
+    return bisect.bisect_right(starts, pos)
+
+
 def mask_c_like(text: str, lang: str = "") -> str:
     """Mascara comentários/strings/template-literals preservando \n e colunas.
     Saída tem o mesmo comprimento; código vive, conteúdo textual vira espaço."""
     lang = lang.lstrip(".").lower()
     out = list(text)
     i, n = 0, len(text)
-    prev = ""  # último char significativo (heurística p/ regex literal JS)
+    is_js = lang in ("js", "jsx", "ts", "tsx", "mjs", "cjs")
+    is_js_re = is_js or lang in ("mts", "cts")
     while i < n:
+        m = _C_LIKE_TOK_RE.search(text, i)
+        if m is None:
+            break
+        i = m.start()
         c = text[i]
         nxt = text[i + 1] if i + 1 < n else ""
         if c == "/" and nxt == "/":
             j = text.find("\n", i)
             j = n if j == -1 else j
-            for k in range(i, j):
-                out[k] = " "
+            _blank_span(out, text, i, j, preserve_nl=False)
             i = j
         elif c == "/" and nxt == "*":
             j = text.find("*/", i + 2)
@@ -147,22 +180,18 @@ def mask_c_like(text: str, lang: str = "") -> str:
                 # engolia todo o arquivo seguinte (falso-verde, banca v10 A3).
                 j = text.find("\n", i)
                 j = n if j == -1 else j
-                for k in range(i, j):
-                    out[k] = " "
+                _blank_span(out, text, i, j, preserve_nl=False)
                 i = j
             else:
-                for k in range(i, j + 2):
-                    if out[k] != "\n":
-                        out[k] = " "
+                _blank_span(out, text, i, j + 2, preserve_nl=True)
                 i = j + 2
-        elif text.startswith("<!--", i):
-            if lang in ("js", "jsx", "ts", "tsx", "mjs", "cjs"):
+        elif c == "<" and text.startswith("<!--", i):
+            if is_js:
                 # Annex B: `<!--` em JS é comentário de LINHA — tratá-lo como
                 # bloco até `-->` mascara o resto do arquivo (falso-verde A1).
                 j = text.find("\n", i)
                 j = n if j == -1 else j
-                for k in range(i, j):
-                    out[k] = " "
+                _blank_span(out, text, i, j, preserve_nl=False)
                 i = j
             elif lang not in ("rs", "go"):
                 j = text.find("-->", i + 4)
@@ -171,40 +200,28 @@ def mask_c_like(text: str, lang: str = "") -> str:
                     # igual ao caso '/*': só a linha corrente some.
                     j = text.find("\n", i)
                     j = n if j == -1 else j
-                    for k in range(i, j):
-                        out[k] = " "
+                    _blank_span(out, text, i, j, preserve_nl=False)
                     i = j
                 else:
-                    for k in range(i, j + 3):
-                        if out[k] != "\n":
-                            out[k] = " "
+                    _blank_span(out, text, i, j + 3, preserve_nl=True)
                     i = j + 3
             else:
-                if not c.isspace():
-                    prev = c
                 i += 1
         elif c in "'\"":
             # 'a/'static é lifetime — existe só em Rust. Fora de rs, ' é string.
             if c == "'" and lang == "rs" and _looks_like_lifetime(text, i):
-                prev = c
                 i += 1
                 continue
             j = _string_end(text, i, c)
-            for k in range(i, j):
-                if out[k] != "\n":
-                    out[k] = " "
+            _blank_span(out, text, i, j, preserve_nl=True)
             i = j
         elif c == "`":
             i = _mask_template(text, out, i)
-        elif c == "/" and lang in ("js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts") and _regex_ctx_ok(text, i):
+        elif c == "/" and is_js_re and _regex_ctx_ok(text, i):
             j = _regex_end(text, i)
-            for k in range(i, j):
-                if out[k] != "\n":
-                    out[k] = " "
+            _blank_span(out, text, i, j, preserve_nl=True)
             i = j
         else:
-            if not c.isspace():
-                prev = c
             i += 1
     return "".join(out)
 
@@ -226,6 +243,10 @@ def _looks_like_lifetime(text, i):
 
 
 def _string_end(text, i, q):
+    pat = _STR_END_RE.get(q)
+    if pat is not None:
+        m = pat.match(text, i + 1)
+        return m.end() if m is not None else len(text)
     n = len(text)
     j = i + 1
     while j < n:
@@ -307,14 +328,19 @@ def mask_comments_only(text: str, lang: str = "") -> str:
     lang = lang.lstrip(".").lower()
     out = list(text)
     i, n = 0, len(text)
+    is_js = lang in ("js", "jsx", "ts", "tsx", "mjs", "cjs")
+    is_js_re = is_js or lang in ("mts", "cts")
     while i < n:
+        m = _C_LIKE_TOK_RE.search(text, i)
+        if m is None:
+            break
+        i = m.start()
         c = text[i]
         nxt = text[i + 1] if i + 1 < n else ""
         if c == "/" and nxt == "/":
             j = text.find("\n", i)
             j = n if j == -1 else j
-            for k in range(i, j):
-                out[k] = " "
+            _blank_span(out, text, i, j, preserve_nl=False)
             i = j
         elif c == "/" and nxt == "*":
             j = text.find("*/", i + 2)
@@ -324,20 +350,16 @@ def mask_comments_only(text: str, lang: str = "") -> str:
                 # engolia todo o arquivo seguinte (falso-verde, banca v10 A3).
                 j = text.find("\n", i)
                 j = n if j == -1 else j
-                for k in range(i, j):
-                    out[k] = " "
+                _blank_span(out, text, i, j, preserve_nl=False)
                 i = j
             else:
-                for k in range(i, j + 2):
-                    if out[k] != "\n":
-                        out[k] = " "
+                _blank_span(out, text, i, j + 2, preserve_nl=True)
                 i = j + 2
-        elif text.startswith("<!--", i):
-            if lang in ("js", "jsx", "ts", "tsx", "mjs", "cjs"):
+        elif c == "<" and text.startswith("<!--", i):
+            if is_js:
                 j = text.find("\n", i)
                 j = n if j == -1 else j
-                for k in range(i, j):
-                    out[k] = " "
+                _blank_span(out, text, i, j, preserve_nl=False)
                 i = j
             elif lang not in ("rs", "go"):
                 j = text.find("-->", i + 4)
@@ -345,17 +367,14 @@ def mask_comments_only(text: str, lang: str = "") -> str:
                     # F2 (banca v11): '<!--' não fechado mascarava até EOF.
                     j = text.find("\n", i)
                     j = n if j == -1 else j
-                    for k in range(i, j):
-                        out[k] = " "
+                    _blank_span(out, text, i, j, preserve_nl=False)
                     i = j
                 else:
-                    for k in range(i, j + 3):
-                        if out[k] != "\n":
-                            out[k] = " "
+                    _blank_span(out, text, i, j + 3, preserve_nl=True)
                     i = j + 3
             else:
                 i += 1
-        elif c == "/" and lang in ("js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts") and _regex_ctx_ok(text, i):
+        elif c == "/" and is_js_re and _regex_ctx_ok(text, i):
             # Regex literal: pula sem mascarar — `/*` dentro não pode abrir
             # comentário (A2: antes, máscara comia até EOF).
             i = _regex_end(text, i)
@@ -690,9 +709,11 @@ def _angle_end(masked: str, open_idx: int) -> int:
     return -1
 
 
-def find_functions(text: str, lang: str):
+def find_functions(text: str, lang: str, masked: str | None = None):
     """yield (nome, start_line, end_line, corpo_mascarado). O(N), fronteiras por chaves."""
-    masked = mask_c_like(text, lang)
+    if masked is None:
+        masked = mask_c_like(text, lang)
+    starts = _line_starts(masked)
     seen = set()
     for m in _FUNC_RE.finditer(masked):
         name = next((g for g in m.groups() if g), None)
@@ -722,8 +743,8 @@ def find_functions(text: str, lang: str):
             e = _brace_end(masked, b)
             if e == -1:
                 continue
-            sl = masked.count("\n", 0, m.start() + len(seg) - len(seg.lstrip())) + 1
-            el = masked.count("\n", 0, e) + 1
+            sl = _line_of(starts, m.start() + len(seg) - len(seg.lstrip()))
+            el = _line_of(starts, e)
             key = (sl, name)
             if key not in seen:
                 seen.add(key)
@@ -756,8 +777,8 @@ def find_functions(text: str, lang: str):
                         break
             if e == -1 or e < sb:
                 continue
-            sl = masked.count("\n", 0, m.start() + len(seg) - len(seg.lstrip())) + 1
-            el = masked.count("\n", 0, e) + 1
+            sl = _line_of(starts, m.start() + len(seg) - len(seg.lstrip()))
+            el = _line_of(starts, e)
             key = (sl, name)
             if key not in seen:
                 seen.add(key)
@@ -776,8 +797,8 @@ def find_functions(text: str, lang: str):
         e = _brace_end(masked, b)
         if e == -1:
             continue
-        sl = masked.count("\n", 0, m.start() + len(seg) - len(seg.lstrip())) + 1
-        el = masked.count("\n", 0, e) + 1
+        sl = _line_of(starts, m.start() + len(seg) - len(seg.lstrip()))
+        el = _line_of(starts, e)
         key = (sl, name)
         if key in seen:
             continue
@@ -805,6 +826,7 @@ def complexity_masked(body: str, lang: str) -> int:
 def find_test_blocks(text: str, lang: str):
     """yield (nome, start_line, end_line, corpo_mascarado) de testes não-Python."""
     masked = mask_c_like(text, lang)
+    starts = _line_starts(masked)
     bare = lang.lstrip(".").lower()
     if lang in JS_EXTS or bare in ("ts", "tsx", "js", "mjs", "jsx"):
         for m in _TESTCALL_RE.finditer(masked):
@@ -844,8 +866,8 @@ def find_test_blocks(text: str, lang: str):
                 body = masked[after:pend]
             nm = re.search(r"[\"'`]([^\"'`]+)[\"'`]", text[pos:pend])
             name = nm.group(1)[:60] if nm else "(anon)"
-            sl = masked.count("\n", 0, m.start()) + 1
-            el = masked.count("\n", 0, e) + 1
+            sl = _line_of(starts, m.start())
+            el = _line_of(starts, e)
             yield name, sl, el, body
     elif bare == "rs":
         for m in _RUST_TEST_RE.finditer(masked):
@@ -855,8 +877,8 @@ def find_test_blocks(text: str, lang: str):
             e = _brace_end(masked, b)
             if e == -1:
                 continue
-            yield m.group(1), masked.count("\n", 0, m.start()) + 1, \
-                masked.count("\n", 0, e) + 1, masked[b:e + 1]
+            yield m.group(1), _line_of(starts, m.start()), \
+                _line_of(starts, e), masked[b:e + 1]
     elif bare == "go":
         for m in _GO_TEST_RE.finditer(masked):
             b = masked.find("{", m.end())
@@ -865,8 +887,8 @@ def find_test_blocks(text: str, lang: str):
             e = _brace_end(masked, b)
             if e == -1:
                 continue
-            yield m.group(1), masked.count("\n", 0, m.start()) + 1, \
-                masked.count("\n", 0, e) + 1, masked[b:e + 1]
+            yield m.group(1), _line_of(starts, m.start()), \
+                _line_of(starts, e), masked[b:e + 1]
 
 
 _JS_IMPORT = re.compile(

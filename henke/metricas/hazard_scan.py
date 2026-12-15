@@ -198,6 +198,39 @@ _SQL_KW_WIDE = (
     r"|EXECUTE\s+IMMEDIATE"
 )
 _SQL_KW = _SQL_KW_CRUD + "|" + _SQL_KW_WIDE
+_SQL_KW_ANY_RE = re.compile(r"(?i)\b(?:" + _SQL_KW + r")")
+_PY_STR_LIT_RE = re.compile(
+    r"""(?P<pfx>\b[rfbuRFBU]{0,2})?(?:"""
+    r'''"""(?P<b3d>(?:\\.|[^\\])*?)"""'''
+    r"""|'''(?P<b3s>(?:\\.|[^\\])*?)'''"""
+    r'''|"(?P<b1d>(?:\\.|[^"\\\n])*)"'''
+    r"""|'(?P<b1s>(?:\\.|[^'\\\n])*)'"""
+    r""")""",
+    re.DOTALL,
+)
+_PY_FSTR_BRACE_RE = re.compile(r"\{[^}]+\}")
+_PY_NESTED_FSTR_RE = re.compile(
+    r"""(?i)\b[r]?f(?:'[^'\n]*\{[^}\n]+\}[^'\n]*'|"[^"\n]*\{[^}\n]+\}[^"\n]*")"""
+)
+_PY_ADJ_FSTR_RE = re.compile(
+    r"""\s+[rR]?[fF](?:"""
+    r'''"""(?:\\.|[^\\])*?"""'''
+    r"""|'''(?:\\.|[^\\])*?'''"""
+    r'''|"(?:\\.|[^"\\\n])*"'''
+    r"""|'(?:\\.|[^'\\\n])*'"""
+    r""")""",
+    re.DOTALL,
+)
+_PY_DOT_FORMAT_RE = re.compile(r"\s*\.format(?:_map)?\s*\(")
+_PY_PCT_NAMED_RE = re.compile(r"%\(\w+\)[a-zA-Z]")
+_PY_PCT_POS_RE = re.compile(r"%[sd]")
+_PY_MOD_OP_RE = re.compile(r"\s*%\s*[\w({]")
+_SQL_VAR_ASSIGN_RE = re.compile(
+    r"""(?im)\b(\w+)\s*=\s*['"][^'"\n]*\b(?:""" + _SQL_KW + r""")\b"""
+)
+_MERGE_STR_PLUS_RE = re.compile(r"(['\"])([^'\"\n]*)\1\s*\+\s*(['\"])([^'\"\n]*)\3")
+_MERGE_STR_PAREN_RE = re.compile(r"\(\s*((['\"])[^'\"\n]*\2)\s*\)")
+
 _SQL_INTERP_PY_RE = re.compile(
     # A1 (banca v16): SQL canônica tem `'` dentro da f-string —
     # `WHERE n='{x}'` quebrava o [^'"]*; tail tolera ' e cobre .format/%(.
@@ -212,11 +245,11 @@ _SQL_INTERP_PY_RE = re.compile(
     # o 2º literal não tem keyword mas interpola). Residual documentado:
     # concat implícita literal-para+f (`"..." f"...{v}"`) não coberta.
     r"""(?ix)(?:
-         \bf['"]{1,3}[^"]*\b(?:""" + _SQL_KW + r""")[^"]*\{[^}]+\}
-       | \bf['"]{1,3}[^"]*\b(?:""" + _SQL_KW + r""")[^"]*['"]{1,3}\s+f['"]{1,3}[^"]*\{[^}]*\}
-       | ['"]{1,3}[^"]*\b(?:""" + _SQL_KW + r""")[^"]*['"]{1,3}\s*\.format(?:_map)?\s*\(
-       | ['"]{1,3}[^"]*\b(?:""" + _SQL_KW + r""")[^"]*%\(\w+\)[a-zA-Z][^'"]*['"]{1,3}\s*%\s*[\w({]
-       | ['"]{1,3}[^"]*\b(?:""" + _SQL_KW + r""")[^"]*%[sd][^'"]*['"]{1,3}\s*%\s*[\w(]
+         \bf['"]{1,3}[^"\n]*\b(?:""" + _SQL_KW + r""")[^"\n]*\{[^}\n]+\}
+       | \bf['"]{1,3}[^"\n]*\b(?:""" + _SQL_KW + r""")[^"\n]*['"]{1,3}\s+f['"]{1,3}[^"\n]*\{[^}\n]*\}
+       | ['"]{1,3}[^"\n]*\b(?:""" + _SQL_KW + r""")[^"\n]*['"]{1,3}\s*\.format(?:_map)?\s*\(
+       | ['"]{1,3}[^"\n]*\b(?:""" + _SQL_KW + r""")[^"\n]*%\(\w+\)[a-zA-Z][^'"\n]*['"]{1,3}\s*%\s*[\w({]
+       | ['"]{1,3}[^"\n]*\b(?:""" + _SQL_KW + r""")[^"\n]*%[sd][^'"\n]*['"]{1,3}\s*%\s*[\w(]
        )""",
 )
 _SQL_INTERP_JS_RE = re.compile(
@@ -225,30 +258,88 @@ _SQL_INTERP_JS_RE = re.compile(
 _SQL_CONCAT_RE = re.compile(
     # banca-v18 (rev C-N): dois caminhos — CRUD ancorado no início (perfil
     # original) OU token inequivocamente-SQL em qualquer posição da string
-    # (`[^'"]*?\b` cobre "WHERE a=1 UNION SELECT ..."). Operando parentizado
+    # (`[^'"\n]*?\b` cobre "WHERE a=1 UNION SELECT ..."). Operando parentizado
     # `+ (var)` — `(` que não abre literal é suspeita.
-    r"""(?ix)['"](?:\s*(?:""" + _SQL_KW_CRUD + r""")|[^'"]*?\b(?:""" + _SQL_KW_WIDE
-    + r"""))[^'"]*['"]\s*\+\s*(?:[A-Za-z_$]|\((?!\s*['"]))"""
-    # banca-v20 (K2): literal SQL + literal de continuação + var —
-    # `"SELECT * FROM users" + " WHERE id = " + uid` evadia por partir o
-    # concat em dois literais.
-    r"""|['"](?:\s*(?:""" + _SQL_KW_CRUD + r""")|[^'"]*?\b(?:""" + _SQL_KW_WIDE
-    + r"""))[^'"]*['"]\s*\+\s*['"][^'"]*['"]\s*\+\s*(?:[A-Za-z_$]|\((?!\s*['"]))"""
+    # banca-v20 (K2): literal SQL + opcional literal de continuação + var —
+    # `"SELECT * FROM users" + " WHERE id = " + uid` fatorado num único prefixo O(N).
+    r"""(?ix)['"](?:\s*(?:""" + _SQL_KW_CRUD + r""")|[^'"\n]*?\b(?:""" + _SQL_KW_WIDE
+    + r"""))[^'"\n]*['"]\s*\+\s*(?:['"][^'"\n]*['"]\s*\+\s*)?(?:[A-Za-z_$]|\((?!\s*['"]))"""
 )
 _SQL_SPRINTF_RE = re.compile(
-    r"""(?ix)\bfmt\.Sprintf\s*\(\s*['"`][^'"`]*\b(?:""" + _SQL_KW + r""")[^'"`]*%[svq]"""
+    r"""(?ix)\bfmt\.Sprintf\s*\(\s*['"`][^'"`\n]*\b(?:""" + _SQL_KW + r""")[^'"`\n]*%[svq]"""
 )
 _SQL_JOIN_RE = re.compile(
     # "".join(["SELECT ...", var]) — lista com literal SQL + elemento nome.
-    r"""(?is)\.join\s*\(\s*\[[^\]]*['"][^'"]*\b(?:""" + _SQL_KW
-    + r""")\b[^'"]*['"][^\]]*?,\s*[\w(]"""
+    r"""(?is)\.join\s*\(\s*\[[^\]]*['"][^'"\n]*\b(?:""" + _SQL_KW
+    + r""")\b[^'"\n]*['"][^\]]*?,\s*[\w(]"""
 )
+
+
+def _iter_py_sql_interp_offsets(sql_src: str) -> list[int]:
+    """Varredura linear O(N) de interpolação SQL em literais Python (evita backtracking)."""
+    hits: list[int] = []
+    for m in _PY_STR_LIT_RE.finditer(sql_src):
+        body = m.group("b3d") or m.group("b3s") or m.group("b1d") or m.group("b1s")
+        if not body:
+            continue
+        m_kw = _SQL_KW_ANY_RE.search(body)
+        if m_kw is None:
+            continue
+        tail = body[m_kw.start():]
+        pfx = (m.group("pfx") or "").lower()
+        end_pos = m.end()
+        if "f" in pfx:
+            if _PY_FSTR_BRACE_RE.search(tail):
+                hits.append(m.start())
+                continue
+            adj = _PY_ADJ_FSTR_RE.match(sql_src, end_pos)
+            if adj is not None and "{" in adj.group(0) and "}" in adj.group(0):
+                hits.append(m.start())
+                continue
+        elif any(_SQL_KW_ANY_RE.search(nm.group(0)) for nm in _PY_NESTED_FSTR_RE.finditer(body)):
+            hits.append(m.start())
+            continue
+        if _PY_DOT_FORMAT_RE.match(sql_src, end_pos):
+            hits.append(m.start())
+            continue
+        if (_PY_PCT_NAMED_RE.search(tail) or _PY_PCT_POS_RE.search(tail)) and _PY_MOD_OP_RE.match(sql_src, end_pos):
+            hits.append(m.start())
+    return hits
+
+
+def _scan_sql_hazards(no_comments: str, is_python: bool, add) -> None:
+    """Executa detecção de SQL-CONCAT em O(N) com pré-filtro de palavras-chave SQL."""
+    sql_src = _merge_string_lits(no_comments)
+    if not _SQL_KW_ANY_RE.search(sql_src):
+        return
+    if is_python:
+        for pos in _iter_py_sql_interp_offsets(sql_src):
+            lineno = sql_src.count("\n", 0, pos) + 1
+            add("SQL-CONCAT", lineno, f"line:{lineno}", "SQL query built via string interpolation/concatenation")
+        sql_pats = (_SQL_CONCAT_RE,)
+    else:
+        sql_pats = (_SQL_INTERP_JS_RE, _SQL_CONCAT_RE, _SQL_SPRINTF_RE)
+    for sp in sql_pats:
+        for m in sp.finditer(sql_src):
+            lineno = sql_src.count("\n", 0, m.start()) + 1
+            add("SQL-CONCAT", lineno, f"line:{lineno}", "SQL query built via string interpolation/concatenation")
+    _sql_names = {m.group(1) for m in _SQL_VAR_ASSIGN_RE.finditer(sql_src)}
+    if _sql_names:
+        _sql_var_re = re.compile(r"\b(?:" + "|".join(map(re.escape, _sql_names)) + r")\s*\+")
+        for m in _sql_var_re.finditer(sql_src):
+            lineno = sql_src.count("\n", 0, m.start()) + 1
+            add("SQL-CONCAT", lineno, f"line:{lineno}", "SQL query built via string interpolation/concatenation")
+    for m in _SQL_JOIN_RE.finditer(sql_src):
+        lineno = sql_src.count("\n", 0, m.start()) + 1
+        add("SQL-CONCAT", lineno, f"line:{lineno}", "SQL query built via string interpolation/concatenation")
 
 
 def _merge_string_lits(src: str) -> str:
     """banca-v20r2 (V9): funde `"a" + "b"` → `"ab"` e desembrulha `("a")` →
     `"a"` para as regexes SQL enxergarem concat partido em N literais.
     Newlines consumidas pelo `+` são reemitidas — `line:` segue correto."""
+    if ("'" not in src and '"' not in src) or ("+" not in src and "(" not in src):
+        return src
     def _m(m):
         if m.group(1) != m.group(3):
             return m.group(0)
@@ -257,8 +348,8 @@ def _merge_string_lits(src: str) -> str:
     prev = None
     while prev != src:
         prev = src
-        src = re.sub(r"(['\"])([^'\"]*)\1\s*\+\s*(['\"])([^'\"]*)\3", _m, src)
-        src = re.sub(r"\(\s*((['\"])[^'\"]*\2)\s*\)", r"\1", src)
+        src = _MERGE_STR_PLUS_RE.sub(_m, src)
+        src = _MERGE_STR_PAREN_RE.sub(r"\1", src)
     return src
 
 # Regras de Pass 1 (código mascarado)
@@ -667,6 +758,8 @@ def _extract_suppressions(raw: str, path_str: str, ext: str = "",
     supressão válida — inventário PT-13: supressão nunca é invisível."""
     suppressed: dict[int, set[str]] = {}
     bad_findings: list[tuple[str, str, str, str]] = []
+    if "hazard-ok" not in raw:
+        return suppressed, bad_findings
 
     lang = ext.lstrip(".").lower() if ext else (path_str.rsplit(".", 1)[-1].lower() if "." in path_str else "yaml")
     comment_spans = _pg.find_comment_spans(raw, lang)
@@ -1362,28 +1455,7 @@ def scan_file(path: Path, extra_exts: set | None = None,
         _scan_config_file(path, no_comments, suppressed, add)
         return 1, findings, False
 
-    sql_pats = (_SQL_INTERP_PY_RE, _SQL_CONCAT_RE) if is_python else (_SQL_INTERP_JS_RE, _SQL_CONCAT_RE, _SQL_SPRINTF_RE)
-    # banca-v20r2 (V9): normaliza concat literal-literal e literal parentizado
-    # ANTES das regexes — `"SELECT" + " * FROM u"`, `("...")+var` e cadeias de
-    # N literais viram 1 literal. Preserva a contagem de linhas do original.
-    sql_src = _merge_string_lits(no_comments)
-    for sp in sql_pats:
-        for m in sp.finditer(sql_src):
-            lineno = sql_src.count("\n", 0, m.start()) + 1
-            add("SQL-CONCAT", lineno, f"line:{lineno}", "SQL query built via string interpolation/concatenation")
-    # var-first: nome atrelado a literal SQL reutilizado em concat —
-    # `q = "SELECT..."; execute(q + " WHERE " + uid)`.
-    _sql_names = {m.group(1) for m in re.finditer(
-        r"""(?im)\b(\w+)\s*=\s*['"][^'"]*\b(?:""" + _SQL_KW + r""")\b""", sql_src)}
-    if _sql_names:
-        _sql_var_re = re.compile(r"\b(?:" + "|".join(map(re.escape, _sql_names)) + r")\s*\+")
-        for m in _sql_var_re.finditer(sql_src):
-            lineno = sql_src.count("\n", 0, m.start()) + 1
-            add("SQL-CONCAT", lineno, f"line:{lineno}", "SQL query built via string interpolation/concatenation")
-    # "".join(["SELECT ...", var]) — join concatena os elementos da lista.
-    for m in _SQL_JOIN_RE.finditer(sql_src):
-        lineno = sql_src.count("\n", 0, m.start()) + 1
-        add("SQL-CONCAT", lineno, f"line:{lineno}", "SQL query built via string interpolation/concatenation")
+    _scan_sql_hazards(no_comments, is_python, add)
 
     if legacy_file_scope:
         if not _IMDS_SAFE_RE.search(no_comments):
@@ -1584,7 +1656,7 @@ def scan_file(path: Path, extra_exts: set | None = None,
         if top_level_body.strip() or top_level_nc_body.strip():
             fn_iter.append(("<top-level>", 1, len(py_lines), top_level_body, top_level_nc_body))
     else:
-        fn_raw_iter = list(_pg.find_functions(raw, ext))
+        fn_raw_iter = list(_pg.find_functions(raw, ext, masked=masked))
         c_lines = masked.splitlines(keepends=True)
         fn_iter = []
         top_level_lines = list(c_lines)
