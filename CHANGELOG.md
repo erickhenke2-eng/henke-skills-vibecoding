@@ -6,9 +6,31 @@ O formato baseia-se em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0
 
 ---
 
-## [Unreleased] — Operação Fênix RC3 (operação G: governança)
+## [Unreleased] — Wave 9 + Licença Proprietária + Hotfixes de Estabilidade e Performance (`main`)
 
-Candidata em staging da governança RC3 (`docs/designs/henke-rc3-governanca.md`), sobre a base RC2 `144af5e4`. **Nenhuma publicação/release**: a versão em `pyproject.toml` permanece `5.1.0rc2`.
+Evolução consolidada na branch `main` sobre a série `5.1.0-rc.2` (mantendo `version = "5.1.0rc2"` em `pyproject.toml` e a tag histórica `v5.1.0-rc2` imutável em `80dc5ea` conforme `RELEASE_POLICY.md`). Validação oficial **Windows-first** (Windows 11 + Python 3.12); matriz CI multi-SO Linux/GitHub Actions e endurecimento adicional do fluxo manual permanecem mapeados para o próximo ciclo.
+
+### Added
+- **Wave 9 (M8 + M9A + M9B — `80dc5ea`):** cobertura real elevada para **`85,13%` global** (`21.014/24.685` statements) com pisos `>= 85%` nos 3 legados e **`>= 92%` nos 8 módulos críticos** (`cli_check`, `cli_exec`, `rs_custody`, `audit_ledger`, `coverage_ledger`, `auto_audit`, `auto_gates`, `spec_drift`), estágio hermético e confinamento reforçado em `henke/metricas/mutant_hunt.py` (`_trusted_ext_roots`, bloqueio de `os.add_dll_directory` e módulos C de escape), `93/93` canários bilaterais e bateria Red Team Windows `8/8 PASS`.
+- **Licença Proprietária de Uso Gratuito (`cbb9d7f`):** substituição de `LICENSE` por licença proprietária gratuita com atribuição obrigatória e vedação de venda/embutimento (PT-BR + EN), trava do campo `license:` no frontmatter de todas as `61` `henke-*/SKILL.md` e atualização de `pyproject.toml` (`LicenseRef-Henke-Proprietary-FreeUse`).
+- **Flags `--version` / `-V` e `__version__` embutida (`7ec3471`, `125325c`):** `henke --version` / `-V` na CLI raiz com fallback `henke/__init__.py::__version__ = "5.1.0rc2"` para espelhos sincronizados executados sob `-I -S` fora do checkout.
+- **Flag `--refresh-baseline` em `henke install-hook` (`125325c`):** atualiza `hooks` e `git_config_sha256` apenas sobre `.henke/gate-baseline.json` já autenticada pelo `.tip` externo (fail-closed contra baseline adulterada).
+- **Suporte nativo a `node --test` no ledger (`81a79e1`):** `henke exec` e `henke/audit_ledger.py` classificam e contabilizam execuções de `node --test` (blocos spec `ℹ` e TAP `#`, somando encadeamentos `&&` e excluindo `skipped`/`todo` sem enfraquecer o bloqueio a `-e`/`--eval`/stdin `-`).
+
+### Changed
+- **Performance linear O(N) em `hazard_scan` e `polyglot` (`0ad81b6`):** substituição do regex com backtracking quadrático `_SQL_INTERP_PY_RE` por varredura linear de literais Python com pré-filtro SQL (`anime-build/backend` `25,09s -> 3,87s`, `6,5x`), fatoração de `_SQL_CONCAT_RE`, reuso do buffer mascarado em `find_functions`, salto em C (`re`) em `mask_c_like`/`mask_comments_only` e busca binária `bisect_right` O(log N) para números de linha em `find_functions`/`find_test_blocks` (saída bit-a-bit idêntica).
+- **Poda unificada por `.henke/scan-excludes` e diretórios pesados (`7ec3471`, `125325c`):** aplicada de forma consistente em `gate_cache.compute_cache_key` (`key-v3`, `< 300ms` com `.runtime/` de `24,3 GB`), `run init` / `rs_git._git_ignored` (`~12 min` -> `1,39s` preservando `.env*` e metaconfigs), `polyglot.iter_source_files` (`repo_signals`) e `hazard_scan` (inclusive quando invocado sobre subpastas).
+
+### Fixed
+- **`--no-cache` realmente sem cache (`7ec3471`):** `_cmd_gate` e `_cmd_check` deixam de chamar `compute_cache_key`, `get_cached_gate` e `store_cached_gate` quando `--no-cache` está ativo.
+- **`henke ledger reset` completo (`81a79e1`):** remove todas as variantes legadas de `exec-tips` (`_legacy_repo_key_variants` e `<repo_anchor_key>.json`) pertencentes ao repositório/state_dir alvo, preservando âncoras de outros repositórios.
+- **Falsos positivos cross-quote em `hazard_scan` Python (`0ad81b6`):** corrigido casamento indevido entre literais de aspas simples separados em arquivos `.py`.
+
+---
+
+## [5.1.0-rc.2-fenix-rc3] — Operação Fênix RC3 (operação G: governança — incorporado na Wave 9)
+
+Base da governança RC3 (`docs/designs/henke-rc3-governanca.md`), integrada sobre `144af5e4` (`ad6180f`) antes do fechamento da Wave 9 (`80dc5ea`).
 
 ### Added
 - **Vínculo de execução de portão (§2.14.2):** `exec_log.jsonl` passa a ter **um único escritor** (`henke/cli_exec.py::append_exec_log_entry`), que grava a linha **no momento da execução efetiva** e carrega `run_id` + `gate` quando a execução é de portão. `record_gate` confere os cinco campos (`run_id`, `gate`, `command`, `exit_code`, `stdout_sha256` == hash do artefato de evidência) contra a linha apontada por `exec_log_seq` e recusa com `GATE-EXEC-UNLINKED` na ausência ou divergência de qualquer um deles. `record_gate` **não** cria a linha (seria prova circular).

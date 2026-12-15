@@ -55,7 +55,7 @@ Qualquer uma das alterações abaixo exigirá obrigatoriamente incremento de ver
 2. **Incompatibilidade de Estado Persistente:** introdução de `run_state` `version: 2` ou novo formato de `LEDGER.json` / `exec_log.jsonl` / `events.jsonl` que recuse leitura de repositórios íntegros gerados na série `5.x` sem comando automático de migração.
 3. **Remoção dos Fallbacks Legados de Sidecars `5.0.0`:** desligamento definitivo da leitura de chaves simples legadas em `exec-tips/`, `anchors/` e `evidence-manifest/`.
 4. **Remoção ou Renomeação de Macro-Skills:** exclusão ou troca de identificador de qualquer uma das 61 macro-skills distribuídas na série `5.1.x`.
-5. **Elevação de Piso de Plataforma ou Build Backend:** remoção do suporte oficial ao Python `3.10` (`requires-python >= 3.11`) ou adoção obrigatória de metadados PEP 639 (`license = "MIT"` / `license-files`) exigindo `setuptools >= 77.0`.
+5. **Elevação de Piso de Plataforma ou Build Backend:** remoção do suporte oficial ao Python `3.10` (`requires-python >= 3.11`) ou adoção obrigatória de metadados PEP 639 (`license = "LicenseRef-Henke-Proprietary-FreeUse"` / `license-files`) exigindo `setuptools >= 77.0`.
 
 ---
 

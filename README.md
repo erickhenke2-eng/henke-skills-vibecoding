@@ -5,7 +5,8 @@
 
 A **Suíte Henke** usa o padrão aberto **Agent Skills (`SKILL.md`)** e é compatível nativamente com **Google Antigravity**, **Gemini CLI**, **Claude Code**, **Codex**, **Devin**, **Cursor** e qualquer harness de IA agentic moderno.
 
-> 📦 **Release Atual:** [`v5.1.0-rc2` (Download Direto)](https://github.com/erickhenke2-eng/henke-skills-vibecoding/releases/tag/v5.1.0-rc2) · 🖥️ **Plataforma Homologada:** **Windows-first** (validada em Windows 11 + Python 3.12 com `1.293` testes, `17` portões, `85,13%` de cobertura e Red Team `8/8 PASS`; Linux/macOS em fase experimental)  
+> 📦 **Versão Atual (`main` — `v5.1.0-rc2` + Hotfixes):** [`Releases`](https://github.com/erickhenke2-eng/henke-skills-vibecoding/releases/tag/v5.1.0-rc2) · 🖥️ **Plataforma Homologada:** **Windows-first** (Windows 11 + Python 3.12 com `1.293+` testes, `93/93` canários bilaterais, `17` portões, `85,13%` de cobertura e Red Team `8/8 PASS`; Linux/macOS e CI multi-SO em fase experimental)  
+> ⚡ **Instale pela branch `main`:** já inclui a Licença Proprietária e os **4 hotfixes cumulativos pós-Wave 9** (`--no-cache`, `.henke/scan-excludes`, `--version`/`-V`, `--refresh-baseline`, `ledger reset` v2/v3, suporte nativo a `node --test` e `hazard_scan`/`polyglot` em tempo linear O(N)).  
 > 🔒 **Licença Proprietária de Uso Gratuito ([`LICENSE`](./LICENSE)):** **100% gratuita para usar** nos seus projetos com **atribuição obrigatória** a **Erick Henke**. **Proibido vender, revender ou embutir em outros harnesses/produtos.**
 
 ---
@@ -104,12 +105,15 @@ A eficácia da Suíte Henke é testada contra um corpus físico de **defeitos re
 | **Cobertura Instrumental de Defeitos** | `3/15` (20,0%) | `11/15` (73,3%) | **`100,0%`** |
 | **Defeitos Detectados (Recall)** | `3/15` (20,0%) | `11/15` (73,3%) | **`100,0%`** |
 | **Controles Legítimos Aprovados (Zero Falso-Positivo)** | `0` | `1/1` (100%) | **`100%`** |
-| **Canários Bilaterais (`canaries_metricas.py`)** | `5/5` | `38/38` | **`85/85` (100% PASS)** |
+| **Canários Bilaterais (`canaries_metricas.py`)** | `5/5` | `38/38` | **`93/93` (100% PASS)** |
 | **Inventário Validado (`validate_skills.py`)** | `49/49` | `49/49` | **`61/61` (100% PASS)** |
-| **Suíte Unitária & Cobertura Real (Windows 11 / Py 3.12)** | — | — | **`1.293 passed` · `85,13%` global (`>= 92%` nos 8 módulos críticos)** |
+| **Suíte Unitária & Cobertura Real (Windows 11 / Py 3.12)** | — | — | **`1.293+ passed` · `85,13%` global (`>= 92%` nos 8 módulos críticos)** |
 | **Bateria Adversarial Red Team Windows (TOCTOU/NTFS/Hooks)** | — | — | **`8/8 PASS` (`17` portões ativos)** |
 
-> **Prova física em monorepo real (`virusclip`):** O scanner varreu **491 arquivos** em segundos sem estourar limites, indexou **264 unidades de código** no `coverage_ledger.py` com SHA-256 e priorizou automaticamente as 3 superfícies mais perigosas sem nenhuma intervenção humana.
+> **Provas físicas em repositórios reais (dogfooding pós-Wave 9):**
+> - **`anime-build` (`833` arquivos + `.runtime/` de `24,3 GB`):** `compute_cache_key` em `~0,5s` (zero leitura de `.runtime/`), `hazard_scan` do backend (`76` arquivos Python) caiu de **`25,09s` para `3,87s` (`6,5x`)**, `fence_check` `894` arestas `GREEN` e `henke exec` contabilizando `node --test` + `unittest` no ledger canônico (`exit 0`).
+> - **`VANGUARD CARD PROJETO`:** `henke run init` caiu de **`~12 min` (`7,36 MB`) para `1,39s` (`34,6 KB`)**, `repo_signals edges` em `8,81s` (`1.637` arestas, podando `research/` via `.henke/scan-excludes`) e `hazard_scan electron/` em `0,78s`.
+> - **`virusclip` e `nucleon`:** com `.henke/scan-excludes` e o hotfix O(N), `compute_cache_key` saiu de timeout (`> 6s`) para `0,70s` e `3,29s`, respectivamente.
 
 ---
 
@@ -203,7 +207,7 @@ A eficácia da Suíte Henke é testada contra um corpus físico de **defeitos re
 
 ### 1. Instalação Oficial (CLI `henke` + 61 Macro-Skills)
 
-> 💡 Você também pode baixar os pacotes prontos (`.whl`, `.tar.gz` e `.zip`) direto na página de [**Releases (`v5.1.0-rc2`)**](https://github.com/erickhenke2-eng/henke-skills-vibecoding/releases/tag/v5.1.0-rc2).
+> 💡 **Recomendado:** instale diretamente da branch `main` (comandos abaixo) para receber a **Licença Proprietária** e todos os **hotfixes cumulativos de estabilidade e performance** pós-`v5.1.0-rc2`. Os pacotes congelados do checkpoint Wave 9 (`80dc5ea`) seguem arquivados em [**Releases (`v5.1.0-rc2`)**](https://github.com/erickhenke2-eng/henke-skills-vibecoding/releases/tag/v5.1.0-rc2).
 
 **Windows (PowerShell — Plataforma Homologada Oficial):**
 ```powershell
@@ -264,23 +268,28 @@ Execute na raiz Git do projeto consumidor. O `henke init` registra exclusões lo
 henke init --repo "<projeto>"
 henke setup "<projeto>"
 henke sync-agents --repo "<projeto>" --check
-henke install-hook --repo "<projeto>"
+henke install-hook --repo "<projeto>" --force --refresh-baseline
 ```
 
-O hook `pre-commit` instalado por `henke install-hook` exige modo `EXECUTAR`, recusa índices alternativos externos / commits parciais por caminho e executa `henke check --staged --no-cache --full`. Para recapturar intencionalmente uma baseline antiga, revise o estado do Git e rode `henke gate custody baseline --force`.
+O hook `pre-commit` instalado por `henke install-hook` exige modo `EXECUTAR`, recusa índices alternativos externos / commits parciais por caminho e executa `henke check --staged --no-cache --full`. A flag `--refresh-baseline` atualiza com segurança os hashes de hooks e `git config` apenas sobre uma `.henke/gate-baseline.json` já autenticada pelo `.tip` externo (fail-closed); para recapturar do zero uma baseline antiga após revisão humana, rode `henke gate custody baseline --force`.
+
+> **Dica de performance em repositórios grandes (`.henke/scan-excludes`):** além da poda automática de `.runtime`, `node_modules`, `.git`, `dist`, `build`, `.venv` e `.worktrees`, você pode listar diretórios pesados específicos do projeto (ex.: `vendor/`, `assets/`, `data/`, `research/`, `apps/desktop/resources/`) em `.henke/scan-excludes` (um caminho por linha). `gate_cache`, `run init`, `polyglot`/`repo_signals` e `hazard_scan` respeitam esse arquivo preservando sempre a fiscalização de `.env*` e metaconfigs.
 
 ---
 
 ### 4. Diagnóstico, Custódia e Higiene
 
 ```bash
+henke --version                                             # Exibe a versão da CLI (-V funciona também em espelhos isolados)
 henke doctor --repo "<projeto>" --json                      # Verifica Python, Git, 17 portões e 61 skills
 henke status --repo "<projeto>" --json                      # Lista runs com outcome derivado mecanicamente
 henke clean --repo "<projeto>"                              # Faxina segura (dry-run padrão; --execute move p/ quarentena)
 henke session gc --workspace "<projeto>"                    # Reapa sentinels expirados e diretórios efêmeros vencidos
 henke audit-copy --repo "<projeto>" --out "<dir_externo>"   # Cópia congelada isolada com manifesto tree_sha256
-henke ledger reset --repo "<projeto>" --reason "<motivo>"   # Reinicia LEDGER/exec_log com trilha auditada em events.jsonl
+henke ledger reset --repo "<projeto>" --reason "<motivo>"   # Reinicia LEDGER, exec_log e âncoras exec-tips (v2/v3) do repo
 ```
+
+> **Runners de teste suportados nativamente em `henke exec` / `LEDGER.json`:** `unittest`, `pytest`, `node --test` (saídas spec `ℹ` e TAP `#`, inclusive encadeadas com `&&`), `jest`, `vitest`, `mocha`, `cargo test` e `go test`.
 
 ---
 
@@ -341,7 +350,7 @@ python henke/validate_skills.py
 # 2. Roda os 5 canários comportamentais do PROTOCOLO
 python evals/canaries.py
 
-# 3. Roda os 85 canários bilaterais dos portões métricos (reprova o ruim e aprova o bom)
+# 3. Roda os 93 canários bilaterais dos portões métricos (reprova o ruim e aprova o bom)
 python evals/canaries_metricas.py
 
 # 4. Executa a suíte de testes unitários de integração
@@ -350,6 +359,15 @@ python -m unittest discover -s tests -v
 # 5. Roda o Benchmark Adversarial oficial
 python evals/bench_corpus.py --suite-dir .
 ```
+
+---
+
+## ⚠️ Ressalvas e Limites Conhecidos (`v5.1.0-rc2`)
+
+1. **Plataforma Homologada Windows-first:** a bateria completa Wave 9 (`1.293+` testes, cobertura `85,13%`, Red Team `8/8 PASS` e dogfooding em 5 repositórios reais) foi certificada em **Windows 11 + Python 3.12**. Linux/macOS e a matriz multi-SO do GitHub Actions seguem em fase experimental (isolamento de `HENKE_STATE_DIR` em `tests/test_gate_exec_binding.py` sob `ci.yml` está fora do escopo desta pré-release).
+2. **Fluxo Manual (`henke run init`) vs `henke auto`:** no fluxo manual, passe explicitamente `--mandatory-gates`, valide o ledger com `henke gate ledger --require-exec-log` (`exit 0`) e aplique revisão funcional independente (`Goldfish`). O endurecimento adicional da camada de relatório/fluxo manual está mapeado para o próximo ciclo (`5.1.1` / Wave 10).
+3. **Pastas Pesadas de Mídia/Build:** declare diretórios pesados próprios do projeto em `.henke/scan-excludes` para manter `compute_cache_key`, `run init`, `repo_signals` e `hazard_scan` rápidos sem abrir mão da fiscalização de `.env*` e metaconfigs.
+4. **Tag `v5.1.0-rc2` Imutável:** conforme [`RELEASE_POLICY.md`](./RELEASE_POLICY.md), a tag histórica `v5.1.0-rc2` permanece congelada no checkpoint Wave 9 (`80dc5ea`). Use a branch **`main`** para obter a licença proprietária vigente e todos os hotfixes cumulativos posteriores.
 
 ---
 

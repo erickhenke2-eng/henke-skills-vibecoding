@@ -1,6 +1,6 @@
 # Guia Oficial de Instalação, Atualização e Operação (`docs/USO_OFICIAL_E_OPERACAO.md`)
 
-Este guia (`docs/USO_OFICIAL_E_OPERACAO.md`) documenta os procedimentos oficiais da **Suíte Henke** (`5.1.0-rc.2` / `5.1.0`) para **Windows (PowerShell)** e **Linux / macOS (Bash)**, cobrindo instalação, atualização, ativação em repositórios Git, diagnóstico/higiene de custódia (incluindo `migrate-v2` / `rollback-v2`) e utilização cotidiana nos três modos da máquina de estados (`ANALISAR`, `PLANEJAR` e `EXECUTAR`).
+Este guia (`docs/USO_OFICIAL_E_OPERACAO.md`) documenta os procedimentos oficiais da **Suíte Henke** (`5.1.0-rc.2` + hotfixes na `main`) para **Windows (PowerShell — plataforma homologada Windows-first)** e **Linux / macOS (Bash — experimental)**, cobrindo instalação, atualização, ativação em repositórios Git, `.henke/scan-excludes`, diagnóstico/higiene de custódia (incluindo `migrate-v2` / `rollback-v2`) e utilização cotidiana nos três modos da máquina de estados (`ANALISAR`, `PLANEJAR` e `EXECUTAR`).
 
 ---
 
@@ -117,7 +117,8 @@ Para blindar um projeto existente sem poluir `.gitignore` compartilhado:
 
 1. **`henke init --repo "<projeto>"`**: cria `.henke/runs/`, `.henke/POLICY.json` (`"enforce_bootstrap": true`), copia `docs/designs/TEMPLATE.md`, registra exclusões locais em `.git/info/exclude` (`.henke/gate-baseline.json` e `.henke/session_ack.json`), sincroniza os 7 entrypoints de agentes (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`, `.cursor/rules/henke-protocolo.mdc`, `.windsurfrules` e `.kiro/steering/henke-protocolo.md`) e grava o baseline Git inicial.
 2. **`henke setup "<projeto>"`**: detecta a stack do repositório em `.henke/PROJECT.json` e cria stubs idempotentes (`.henke/DIARIO.md`, `.henke/DECISOES.md`, `.henke/CONFIG.json`) **sem sobrescrever** arquivos já existentes.
-3. **`henke install-hook --repo "<projeto>"`**: instala o hook `pre-commit` nativo (fazendo backup `.legacy` se já houver hook prévio, salvo `--force`), que impõe `henke check --staged --no-cache --full` em todo commit.
+3. **`henke install-hook --repo "<projeto>" [--force] [--refresh-baseline]`**: instala o hook `pre-commit` nativo (fazendo backup `.legacy` se já houver hook prévio, salvo `--force`), que impõe `henke check --staged --no-cache --full` em todo commit. Com `--refresh-baseline`, atualiza de forma fail-closed os hashes de hooks e `git config` apenas sobre uma `.henke/gate-baseline.json` já autenticada pelo `.tip` externo.
+4. **`.henke/scan-excludes` (opcional, recomendado em monorepos):** liste um caminho relativo por linha para podar diretórios pesados próprios do projeto (ex.: `vendor/`, `assets/`, `data/`, `research/`) em `gate_cache`, `run init`, `repo_signals`/`polyglot` e `hazard_scan`, mantendo ativa a proteção contra `.env*` e metaconfigs.
 
 ### Windows (PowerShell)
 
@@ -145,12 +146,13 @@ henke install-hook --repo "$PROJ"
 
 | Operação | Comando Oficial (PowerShell / Bash) | Efeito e Garantias |
 |---|---|---|
+| **Versão da CLI / espelhos** | `henke --version` (ou `-V`) | Exibe a versão instalada (`henke 5.1.0rc2`), funcionando inclusive em espelhos isolados sob `-I -S` via `__version__` embutida. |
 | **Diagnóstico completo** | `henke doctor --repo "<projeto>" --json` | Verifica Python `>= 3.10`, Git, integridade dos 17 portões, inventário exato das 61 skills (`status: "ok"`), stacks detectadas e inicialização `.henke/`. |
 | **Estado real das runs** | `henke status --repo "<projeto>" --json` | Lista `.henke/runs/*.json` recalculando o `outcome` **derivado mecanicamente** (`verified`, `failed`, `blocked`), ignorando qualquer auto-atestado manual adulterado. |
 | **Faxina segura (dry-run)** | `henke clean --repo "<projeto>"` | Lista artefatos temporários elegíveis na allowlist sem alterar nada; use `--execute` para mover à quarentena reversível, `--restore <batch_id>` para restaurar ou `--purge-expired --confirm-batch <batch_id>` para purgar. |
 | **GC de sessões e efêmeros** | `henke session gc --workspace "<projeto>"` | Reapa exclusivamente sentinels de sessão expirados (`> 1h` sem heartbeat) e workspaces efêmeros vencidos do repositório; nunca toca em sessões vivas nem encerra processos por PID. |
 | **Cópia congelada p/ auditoria** | `henke audit-copy --repo "<projeto>" --out "<dir_novo_externo>"` | Materializa cópia isolada fora do repositório com manifesto criptográfico `tree_sha256` (PROTOCOLO §2/§6), recusando reparse points, symlinks e destinos internos ao repo. |
-| **Reinício auditado do Ledger** | `henke ledger reset --repo "<projeto>" --reason "<motivo>"` | Reinicializa `LEDGER.json`, `exec_log.jsonl` e sidecar `exec-tips` registrando `previous_tip` e justificativa (`>= 5` caracteres) no journal `events.jsonl` (bloqueado em `ANALISAR` sobre o próprio repo). |
+| **Reinício auditado do Ledger** | `henke ledger reset --repo "<projeto>" --reason "<motivo>"` | Reinicializa `LEDGER.json`, `exec_log.jsonl` e todas as variantes de sidecars `exec-tips` (v2/v3) do repo alvo (preservando âncoras de outros repositórios), registrando `previous_tip` e justificativa (`>= 5` caracteres) em `events.jsonl` (bloqueado em `ANALISAR` sobre o próprio repo). |
 | **Migração HMAC v2 -> v3** | `henke ledger migrate-v2 --repo "<projeto>" --reason "<motivo>"` | Sela prefixo histórico `pipe_v2` byte-a-byte em `_config_dir()/ledger-v2-seals/` + chave em `secret_dir(repo)` (com reversão via `rollback-v2`). Sem âncora `exec-tips`, `--allow-unanchored` exige `--human-approved --approver <id> --reason <>=10 chars> --yes` e mantém `certified=false` (`[UNVERIFIED]`) permanentemente no `audit_ledger`. |
 | **Pré-commit `--staged` escopado** | `henke check --repo "<projeto>" --staged --no-cache --full` | Escaneia apenas arquivos modificados/adicionados do índice staged enquanto verifica `.env`/secrets em 100% do índice (`staged_integrity`) e bloqueia novos achados, duplicações ou agravamentos contra `HEAD`. |
 
@@ -260,6 +262,7 @@ henke run init --repo $proj --run-id $runId --mode EXECUTAR --archetype CARPINTE
 #    henke scope amend "$proj\.henke\runs\$runId.json" caminho/novo.py --reason "ajuste de contrato X"
 
 # 3. Executar a suíte real de testes gravando stdout_sha256 e contagem auditada
+#    (suporta unittest, pytest, node --test, jest, vitest, mocha, cargo test, go test)
 henke exec --repo $proj -- python -B -m unittest discover -s tests -v
 
 # 4. Rodar todos os portões obrigatórios gravando tríade física confinada na run

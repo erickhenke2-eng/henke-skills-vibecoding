@@ -87,12 +87,25 @@ O hotfix `5.1.0-rc.2` manteve integralmente os thresholds originais (`ratchet --
 
 ---
 
+### 2.4 Wave 9 (`80dc5ea`) e Hotfixes Pós-Wave 9 (`cbb9d7f..0ad81b6`)
+
+A integração da **Wave 9 (`M8` + `M9A` + `M9B`)** e dos 4 hotfixes de estabilidade/performance na `main` elevou substancialmente a cobertura física e reduziu CRAP nos módulos tocados sem nenhuma regressão no `ratchet`:
+
+- **Cobertura e testes certificados em Windows 11 + Python 3.12 (`80dc5ea` + hotfixes):** **`85,13%` global** (`21.014/24.685` statements), `>= 85%` nos 3 pisos legados, **`>= 92%` nos 8 módulos críticos**, **`93/93` canários bilaterais**, Red Team Windows **`8/8 PASS`** e testes bilaterais dedicados adicionados em `tests/test_hotfix_cache_and_version.py`.
+- **Reduções verificadas no `ratchet` (`0` regressões nos 4 hotfixes):** `hazard_scan.py` (`28056 -> 25760`), `cli_check.py` (`29412 -> 29070`), `auto_audit.py` (`8930 -> 8742`), `henke_cli.py` (`8190 -> 8010`), `gate_cache.py` (`870 -> 342`), `cli_exec_proc.py` (`506 -> 342`) e `install_hook.py` (`342 -> 306`).
+- **Ressalvas explícitas aceitas nesta janela Windows-first:**
+  1. **Matriz CI multi-SO (`ubuntu-latest`/`windows-latest` × `3.10`/`3.11`/`3.12`):** o run `49281359483` aprovou o job `packaging`, mas falhou na matriz de cobertura porque `tests/test_gate_exec_binding.py` herda `HENKE_STATE_DIR` do ambiente do `ci.yml`; Linux/CI seguem fora do escopo desta pré-release Windows-first até o ciclo `5.1.0-rc.3`/`5.1.0` GA.
+  2. **Fluxo manual (`henke run init`) e camada de relatório:** recomenda-se passar `--mandatory-gates` e exigir `henke gate ledger --require-exec-log` (`exit 0`) + revisão independente (`Goldfish`); o alinhamento de `risk_level` (`low|medium|high` vs `"alto"`), filtragem de `henke report` por `run_id` e `_cap_by_verifier` em `cli_runs`/`report_generator` ficam rastreados para o próximo ciclo.
+  3. **Operadores de mutação para `_guard_dispatch` (`P2-1`):** as guardas de confinamento de `henke/metricas/mutant_hunt.py` são cobertas por testes bilaterais ao vivo em `tests/test_m9a_p0_toctou.py`, ficando a expansão de operadores AST de mutação sobre esse bloco como melhoria futura.
+
+---
+
 ## 3. Itens Residuais Não-Bloqueantes Rastreáveis para `5.2.0` / `6.0.0`
 
 1. **Hotspots de cobertura interna por função (`5.2.0`):** expansão de suíte unitária direta para `henke/auto_audit.py::_audit_driver_changes` (`0,92%` de linhas na função), `henke/auto_gates.py::_execute_project_tests` (`2,63%`) e `henke/cli_banca.py::_cmd_dossier` (`4,0%`), reduzindo CRAP sem fatiamento artificial.
 2. **Itens futuros `[A CONSTRUIR]` e `[PROSA]` em `PROTOCOLO.md` (`5.2.0+`):** vinculação criptográfica de binários nativos compilados em projetos consumidores Rust/C++ (`PROTOCOLO.md:126`), mutação poliglota externa JS/TS/Rust (`PROTOCOLO.md:289`; em Python `mutant_hunt.py` já está ativo) e `13` diretrizes semânticas `[PROSA]` auditadas por revisão Goldfish.
 3. **Orquestração externa em `henke banca` (`5.2.0+`):** montagem de dossiê (`init`) e apuração de quórum $M/N$ (`tally`) são determinísticas e locais; chamadas pagas a provedores LLM externos permanecem desacopladas sem chaves embutidas.
-4. **Migração PEP 639 em `pyproject.toml` (`6.0.0` / janela 2027):** transição futura de `license = { text = "MIT" }` para expressão SPDX `license = "MIT"` + `license-files` sob `setuptools >= 77.0` (`VERSIONING.md` §4 e `ROADMAP.md` §3).
+4. **Migração PEP 639 em `pyproject.toml` (`6.0.0` / janela 2027):** transição futura da tabela `license = { text = "LicenseRef-Henke-Proprietary-FreeUse ..." }` para o formato PEP 639 (`license = "LicenseRef-Henke-Proprietary-FreeUse"` + `license-files`, mantendo a Licença Proprietária de Uso Gratuito) sob `setuptools >= 77.0` (`VERSIONING.md` §4 e `ROADMAP.md` §4).
 
 ---
 

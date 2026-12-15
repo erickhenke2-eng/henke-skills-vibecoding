@@ -1,16 +1,16 @@
 # Roadmap Técnico e Evolutivo (`ROADMAP.md`)
 
-Este documento (`ROADMAP.md`) estabelece o horizonte planejado de evolução da **Suíte Henke** a partir da Release Candidate `5.1.0-rc.2` (PEP 440: `5.1.0rc2`), ancorada sobre `main` (`7590b632`, hotfix `release/5.1.0-rc.2`), separando entregas imediatas de estabilização, evoluções compatíveis da série `5.x`, o horizonte arquitetural do **Henke Guard** e mudanças estruturais reservadas à futura série `6.0.0`.
+Este documento (`ROADMAP.md`) estabelece o horizonte planejado de evolução da **Suíte Henke** a partir da série `5.1.0-rc.2` (PEP 440: `5.1.0rc2`), integrada na `main` com a Wave 9 (`80dc5ea`), Licença Proprietária de Uso Gratuito (`cbb9d7f`) e os 4 hotfixes cumulativos de estabilidade e performance (`7ec3471`, `125325c`, `81a79e1`, `0ad81b6`), separando entregas imediatas de estabilização, evoluções compatíveis da série `5.x`, o horizonte arquitetural do **Henke Guard** e mudanças estruturais reservadas à futura série `6.0.0`.
 
 ---
 
 ## 1. Curto Prazo — Fechamento `5.1.0` GA (Série Estável Atual)
 
-1. **Fundação Certificada Integrada na `main` (`7590b632`) + Hotfix `5.1.0-rc.2`:**
-   - Matriz remota do GitHub Actions aprovada na fundação (`run 47688726289`, `7/7` jobs `success`), seguida pela restauração integral dos contratos Wave 10 / Wave 11 R2 na `release/5.1.0-rc.2` com homologação retrocompatível e migração HMAC v2 -> v3.
-2. **Revisão dos PRs Modulares Pós-Fundação:**
-   - Avaliação independente da `release/5.1.0-rc.2` e manutenção do PR isolado de performance `5.2.0` em linha própria.
-3. **Promoção `5.1.0-rc.2` -> `5.1.0` GA:**
+1. **Wave 9 + Hotfixes Integrados na `main` (Homologação Windows-first):**
+   - Wave 9 (`80dc5ea`) validada em Windows 11 + Python 3.12 (`1.293+` testes, `85,13%` de cobertura global, `>= 92%` nos 8 módulos críticos, `93/93` canários bilaterais, Red Team `8/8 PASS`), seguida pela adoção da Licença Proprietária de Uso Gratuito e pelos hotfixes de cache/`scan-excludes`, `--version`/`--refresh-baseline`, `ledger reset`/`node --test` e otimização O(N) de `hazard_scan`/`polyglot`.
+2. **Endurecimento do Fluxo Manual & Matriz CI Multi-SO (Pré-GA):**
+   - Quando priorizado para emissão de `5.1.0-rc.3` / `5.1.0` GA: isolar `HENKE_STATE_DIR` em `tests/test_gate_exec_binding.py` sob `.github/workflows/ci.yml` para recolocar a matriz Linux/Windows (`3.10`/`3.11`/`3.12`) verde, e fechar o pacote de hardening do fluxo manual (`henke run init`, `henke report` filtrado por `run_id`, alinhamento de `risk_level`).
+3. **Promoção `5.1.0-rc.N` -> `5.1.0` GA:**
    - Após aprovação humana explícita da Release Candidate e do registro transparente de dívida técnica (`docs/audit/DIVIDA_TECNICA_ACEITA_5_1_0.md`), atualização única de `version = "5.1.0"` em `pyproject.toml`, tag `v5.1.0` e publicação controlada conforme `RELEASE_POLICY.md`.
 
 ---
@@ -54,7 +54,7 @@ O **Henke Guard** projetará a evolução da Suíte Henke de uma CLI invocada so
 Mudanças incompatíveis agrupadas para minimizar atrito de migração (`VERSIONING.md` §4):
 
 1. **Migração PEP 639 em `pyproject.toml` (`setuptools >= 77.0`):**
-   - Substituição da tabela legada `license = { text = "MIT" }` pela expressão SPDX `license = "MIT"` + `license-files = ["LICENSE", "henke-ui-antislop/LICENSE.demolab", "henke-ui-antislop/NOTICE.demolab"]` antes do prazo de remoção do `setuptools` previsto para 2027.
+   - Substituição da tabela legada `license = { text = "LicenseRef-Henke-Proprietary-FreeUse ..." }` pelo formato PEP 639 (`license = "LicenseRef-Henke-Proprietary-FreeUse"` + `license-files = ["LICENSE", "henke-ui-antislop/LICENSE.demolab", "henke-ui-antislop/NOTICE.demolab"]`, preservando integralmente a Licença Proprietária de Uso Gratuito) antes do prazo de remoção do `setuptools` previsto para 2027.
 2. **Revisão do Piso `requires-python` Pós-EOL do Python 3.10:**
    - Avaliação de elevação do piso mínimo para `requires-python >= 3.11` (permitindo uso nativo de `tomllib` da stdlib sem parser auxiliar Py 3.10 em `metaconfig_diff.py`).
 3. **Remoção do Fallback Legado de Sidecars `5.0.0`:**
